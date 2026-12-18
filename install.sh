@@ -37,6 +37,11 @@ if [[ -z "$update" ]]; then
   [[ -d "$home_dir/box/.git" ]] || git clone -q "$mailbox" "$home_dir/box"
   git -C "$home_dir/box" config user.name "$me"
   git -C "$home_dir/box" config user.email "${me:l}@breg.local"
+  # 空仓库没有 main 分支，先放一个空提交；对方抢先放了也没关系，之后会自动合上
+  if [[ -z "$(git ls-remote "$mailbox" refs/heads/main)" ]]; then
+    git -C "$home_dir/box" commit -q --allow-empty -m "建信箱"
+    git -C "$home_dir/box" push -q origin HEAD:main || true
+  fi
   # 另留一份源码，设置页用它看有没有新版本
   origin=$(git -C "$source_dir" remote get-url origin)
   [[ -d "$home_dir/src/.git" ]] || git clone -q "$origin" "$home_dir/src"

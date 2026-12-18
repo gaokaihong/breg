@@ -5,6 +5,7 @@ python3 -m unittest discover tests
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -184,6 +185,30 @@ class BregTest(unittest.TestCase):
         self.assertNotIn("secret-name", sent, "完整路径里有用户名，不能记")
         self.bob.respond()
         self.assertIn("对话：登录页", self.bob.calls()[0]["text"], "对方的代理要知道是在哪个对话里说的")
+
+    def test_install_with_an_empty_mailbox(self):
+        root = self.temp.name
+        empty, source, home, stubs = (os.path.join(root, name) for name in ("empty.git", "source", "home", "stubs"))
+        for folder in (home, stubs):
+            os.makedirs(folder)
+        with open(os.path.join(stubs, "launchctl"), "w") as file:
+            file.write("#!/bin/sh\n")  # 不碰这台电脑真正的自启项
+        os.chmod(file.name, 0o755)
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", empty], check=True)
+        subprocess.run(["git", "clone", "-q", os.path.dirname(CORE), source], check=True)
+        shutil.copy2(os.path.join(os.path.dirname(CORE), "install.sh"), source)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("BREG_")}
+        env.update(HOME=home, PATH=stubs + ":" + env["PATH"])
+        command = [source + "/install.sh", "--me", "Ann", "--peer", "Bob", "--mailbox", empty]
+        result = subprocess.run(command, capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ask = [sys.executable, os.path.join(home, ".breg/core/breg.py"), "ask", "空信箱能不能用"]
+        result = subprocess.run(ask, capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sent = subprocess.run(
+            ["git", "-C", empty, "ls-tree", "-r", "--name-only", "main"], capture_output=True, text=True
+        )
+        self.assertIn("q/bob/", sent.stdout)
 
     def test_comments_stay_out_of_other_conversations_and_respect_switch(self):
         self.ann.set(mode="after", scope="all", inject=False)

@@ -46,5 +46,5 @@ done
 iconutil -c icns "$iconset" -o "$bundle/Resources/BREG.icns"
 codesign -s - --force "$work/BREG.app" 2>/dev/null
 rm -f dist/BREG.zip
-ditto -c -k --keepParent "$work/BREG.app" dist/BREG.zip
+ditto -c -k --norsrc --noextattr --keepParent "$work/BREG.app" dist/BREG.zip
 echo "已编好 $version：dist/BREG.zip"

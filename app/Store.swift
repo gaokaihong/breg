@@ -198,7 +198,7 @@ final class Store: ObservableObject {
     func poke() { FileManager.default.createFile(atPath: home + "/run/poke", contents: nil) }
     func say(_ s: String) {
         toast = s
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { if self.toast == s { self.toast = nil } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if self.toast == s { self.toast = nil } }
     }
     func setMode(_ m: String) {
         set("mode", m)
@@ -208,7 +208,9 @@ final class Store: ObservableObject {
                     ok
                         ? (self.str("harness") == "codex"
                             ? self.t(
-                                "钩子已装，请在 Codex 里输入 /hooks 点信任", "Hooks installed. Type /hooks in Codex to trust them")
+                                "钩子已装。到 Codex 的“设置 → Hooks”点信任，命令行里是 /hooks",
+                                "Hooks installed. Trust them in Codex under Settings → Hooks, or type /hooks in the CLI"
+                            )
                             : self.t("钩子已装，新发的话开始生效", "Hooks installed; applies from your next message")) : s)
             }
         }

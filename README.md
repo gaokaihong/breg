@@ -55,13 +55,13 @@ turn: "…"
 需要 macOS 13 以上，装好并登录了 Claude Code 或 Codex，以及一个两边都能推的空 Git 仓库当信箱。
 
 ```zsh
-git clone <本仓库地址> breg && cd breg
+git clone https://github.com/gaokaihong/breg.git && cd breg
 ./install.sh --me Ann --peer Bob --mailbox <信箱地址> --agent claude --workdir ~/work
 ```
 
-对方把 `--me` 和 `--peer` 对调，再装一次。名字之后可以在设置里随便改，两个人的称呼都能改，只影响自己这边的显示。装完屏幕右上角会出现图标，以后开机自己起来，不用再开终端。
+对方把 `--me` 和 `--peer` 对调，再装一次。装完屏幕右上角会出现图标，以后开机自己起来，不用再开终端。
 
-用 Codex 的人第一次打开旁听后，要在 Codex 里输入 `/hooks`，点一次信任。
+信箱放哪、两边网络不通怎么办、怎么让代理替你装、装好以后怎么用，都在[配置指南](docs/setup.md)里。
 
 停用：`./uninstall.sh`，往来记录和设置会留在 `~/.breg`。
 
@@ -85,11 +85,13 @@ git clone <本仓库地址> breg && cd breg
 
 ## 以后
 
-现在支持 Claude Code 和 Codex，两个人。往后想做到任意两种代理、多个人都能互通。要接一种新的代理，只需要告诉 BREG 三件事：怎么只读地叫它一次，怎么在它发话和答完时得到通知，对话名存在哪。对应的代码在 `agent.py`、`hooks.py`、`record.py`。
+现在支持 Claude Code 和 Codex，两个人。往后想做到任意两种代理、多个人都能互通。怎么接一种新的代理，见[配置指南的第五节](docs/setup.md#五接一种新的代理)。
 
 ## 许可
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md)：可以看、可以用、可以 fork、可以改、可以分发，但不能用于商业目的。想商用请先联系作者。
+[Apache License 2.0](LICENSE)。Copyright 2026 The BREG Authors。
+
+可以使用、修改、分发，也可以商用。再分发时要保留许可证和版权声明，并注明改过哪些文件。
 
 所有代码都在这个仓库里，只用到系统自带的框架和 Python 标准库，没有接任何闭源的 SDK。`dist/BREG.zip` 就是用这里的源码编出来的，不放心可以自己运行 `build.sh` 重编。
 
