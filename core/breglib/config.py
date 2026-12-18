@@ -41,6 +41,7 @@ DEFAULTS = {
     "reflect": {"model": "opus", "effort": "low"},
     "daily": {"on": False, "time": "19:30"},
     "lang": "auto",
+    "theme": "cloud",  # 界面的底色
 }
 
 

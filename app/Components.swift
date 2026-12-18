@@ -1,22 +1,5 @@
 import SwiftUI
 
-// 一套很小的视觉语言：一种强调色、两级底色、三级文字，其余交给系统。
-enum Palette {
-    static func dyn(_ l: (Double, Double, Double), _ d: (Double, Double, Double)) -> Color {
-        Color(
-            nsColor: NSColor(name: nil) { a in
-                let c = a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? d : l
-                return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
-            })
-    }
-    static let accent = dyn((0.05, 0.48, 0.40), (0.29, 0.79, 0.66))
-    static let warn = dyn((0.72, 0.42, 0.05), (0.94, 0.70, 0.33))
-    static let bg = dyn((0.965, 0.967, 0.965), (0.115, 0.122, 0.122))
-    static let card = dyn((1, 1, 1), (0.168, 0.176, 0.176))
-    static let well = dyn((0.925, 0.93, 0.927), (0.225, 0.235, 0.235))
-    static let line = Color.primary.opacity(0.08)
-}
-
 struct Card<C: View>: View {
     var pad: CGFloat = 12
     @ViewBuilder var content: C
@@ -29,7 +12,7 @@ struct Card<C: View>: View {
 struct SectionTitle: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).padding(.leading, 4)
+        Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.onBase).padding(.leading, 4)
     }
 }
 
@@ -62,7 +45,7 @@ struct NumberField: View {
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.well))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(
-                        f ? Palette.accent : .clear, lineWidth: 1.5)
+                        f ? Palette.accentText : .clear, lineWidth: 1.5)
                 )
                 .focused($f).onSubmit(commit).accessibilityLabel(label)
             Stepper(label, value: $v, in: range, step: step).labelsHidden().controlSize(.small)
@@ -108,6 +91,7 @@ struct SwitchStyle: ToggleStyle {
             withAnimation(.easeOut(duration: 0.15)) { c.isOn.toggle() }
         } label: {
             Capsule().fill(c.isOn ? Palette.accent : Color.primary.opacity(0.18)).frame(width: w, height: h)
+                .overlay(Capsule().strokeBorder(c.isOn ? Palette.accentText.opacity(0.35) : .clear, lineWidth: 0.5))
                 .overlay(alignment: c.isOn ? .trailing : .leading) {
                     Circle().fill(.white).shadow(color: .black.opacity(0.18), radius: 1, y: 0.5).padding(2)
                 }
@@ -118,4 +102,27 @@ struct SwitchControl: View {
     let l: String
     @Binding var on: Bool
     var body: some View { Toggle(l, isOn: $on).toggleStyle(SwitchStyle()) }
+}
+
+/// 可以直接改的一行文字。改完回车或点别处就生效。
+struct NameField: View {
+    let label: String
+    @Binding var name: String
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+    var body: some View {
+        TextField(label, text: $text).textFieldStyle(.plain).font(.system(size: 13)).multilineTextAlignment(.trailing)
+            .padding(.horizontal, 8).frame(width: 130, height: 24)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.well))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(
+                    isFocused ? Palette.accentText : .clear, lineWidth: 1.5)
+            )
+            .focused($isFocused).onSubmit(commit).accessibilityLabel(label)
+            .onAppear { text = name }.onChange(of: isFocused) { if !$0 { commit() } }
+    }
+    private func commit() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { text = name } else { name = String(trimmed.prefix(20)) }
+    }
 }

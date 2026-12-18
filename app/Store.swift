@@ -48,7 +48,10 @@ final class Store: ObservableObject {
     }
     func reload() {
         if frozen { return }
-        if let c = load("config.json", &confStamp) { conf = c }
+        if let c = load("config.json", &confStamp) {
+            conf = c
+            Palette.theme = Theme.named(str("theme", "cloud"))
+        }
         if let s = load("state.json", &stateStamp) { state = s }
         onChange?()
     }
@@ -67,6 +70,7 @@ final class Store: ObservableObject {
             return d
         }
         conf = put(conf, path.split(separator: ".").map(String.init)[...])
+        Palette.theme = Theme.named(str("theme", "cloud"))
         if frozen { return }
         if let data = try? JSONSerialization.data(
             withJSONObject: conf, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])

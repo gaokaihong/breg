@@ -9,14 +9,14 @@ struct SubPage<C: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.onBase)
                 HStack {
                     Button(action: back) {
                         HStack(spacing: 3) {
                             Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
                             Text(store.t("返回", "Back")).font(.system(size: 12))
                         }.padding(.horizontal, 7).frame(height: 26)
-                    }.buttonStyle(HoverButtonStyle()).foregroundStyle(Palette.accent)
+                    }.buttonStyle(HoverButtonStyle()).foregroundStyle(Palette.onBase)
                     Spacer()
                 }
             }.padding(.horizontal, 8).padding(.top, 9).padding(.bottom, 5)
@@ -57,7 +57,7 @@ struct ConversationPage: View {
                     t.out
                         ? store.t("还没回。对方在线的话，一般一分钟内到。", "No reply yet. Usually within a minute if they're online.")
                         : store.t("还没答。", "Not answered yet.")
-                ).font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, 4)
+                ).font(.system(size: 12)).foregroundStyle(Palette.onBase).padding(.leading, 4)
             }
             if !t.meta.isEmpty {
                 Text(t.meta.replacingOccurrences(of: "｜", with: "  ")).font(.system(size: 11)).foregroundStyle(
@@ -78,9 +78,9 @@ struct ConversationPage: View {
                 ) { _, l in line(l) }
             }.textSelection(.enabled).padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(
-                        tint ? Palette.accent.opacity(0.10) : Palette.card)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.accent.opacity(tint ? 0.30 : 0))
                 )
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.card))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
         }

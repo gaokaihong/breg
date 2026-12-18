@@ -9,6 +9,20 @@ struct SettingsPage: View {
             "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max", "ultra": "Ultra",
         ]
     var body: some View {
+        sec(store.t("称呼", "Names")) {
+            SettingRow(title: store.t("我", "Me")) {
+                NameField(label: store.t("我的称呼", "My name"), name: store.bind("me_name", "Me"))
+            }
+            SettingRow(title: store.t("对方", "Partner")) {
+                NameField(label: store.t("对方的称呼", "Partner's name"), name: store.bind("peer_name", "Peer"))
+            }
+        }
+        sec(store.t("底色", "Background")) {
+            HStack(spacing: 8) { ForEach(Theme.all) { theme in swatch(theme) } }
+            Text(Palette.theme.name + store.t("，配 Aqua Splash", " with Aqua Splash")).font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .padding(.top, 3)
+        }
         sec(store.t("我的代理，替我回 \(store.peer)", "My agent, replying to \(store.peer)")) {
             SettingRow(
                 title: store.t("允许 \(store.peer) 那一侧问我", "Let \(store.peer)'s side ask me"),
@@ -96,6 +110,22 @@ struct SettingsPage: View {
                 Button(store.t("退出", "Quit")) { NSApp.terminate(nil) }
             }.controlSize(.small).padding(.top, 3)
         }
+    }
+    func swatch(_ theme: Theme) -> some View {
+        let isOn = Palette.theme.id == theme.id
+        return Button {
+            store.set("theme", theme.id)
+        } label: {
+            HStack(spacing: 0) {
+                Rectangle().fill(Color(nsColor: Palette.color(theme.swatch)))
+                Rectangle().fill(Palette.accent).frame(width: 18)
+            }
+            .frame(height: 34).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(
+                    isOn ? Palette.accentText : Palette.line, lineWidth: isOn ? 2 : 1))
+        }.buttonStyle(.plain).help(theme.name).accessibilityLabel(theme.name).accessibilityAddTraits(
+            isOn ? .isSelected : [])
     }
     func sec<C: View>(_ t: String, @ViewBuilder _ c: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 6) {

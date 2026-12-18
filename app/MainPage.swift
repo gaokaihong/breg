@@ -25,9 +25,11 @@ struct RootView: View {
                 case .thread(let id):
                     SubPage(store: store, title: "", back: { page = .main }) { ConversationPage(store: store, id: id) }
                 }
-            }
+            }.id(Palette.theme.id)  // 换配色时整页重画
             if let m = store.toast {
-                Text(m).font(.system(size: 12)).foregroundStyle(Palette.card).padding(.horizontal, 12).padding(
+                Text(m).font(.system(size: 12)).foregroundStyle(Color(nsColor: .windowBackgroundColor)).padding(
+                    .horizontal, 12
+                ).padding(
                     .vertical, 8
                 )
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.88)))
@@ -35,7 +37,7 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
-        .frame(width: 348).background(Palette.bg).tint(Palette.accent).environment(
+        .frame(width: 348).background(store.frozen ? Palette.base : .clear).tint(Palette.accentText).environment(
             \.locale, Locale(identifier: store.zh ? "zh-Hans" : "en")
         )
         .onChange(of: page) { _ in calm() }.onAppear { if page != .main { calm() } }
@@ -76,12 +78,15 @@ struct MainPage: View {
         let (line, warn) = status
         return Card(pad: 14) {
             HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(store.on ? (warn ? Palette.warn : Palette.accent).opacity(0.14) : Palette.well)
-                    Image(systemName: store.on ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
-                        .font(.system(size: 16)).foregroundStyle(
-                            store.on ? (warn ? Palette.warn : Palette.accent) : .secondary)
-                }.frame(width: 40, height: 40)
+                LogoView(isMoving: isBusy, color: store.on ? Palette.onAccent : .secondary)
+                    .frame(width: 24, height: 24).frame(width: 42, height: 42)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous).fill(
+                            store.on ? Palette.accent : Palette.well)
+                    )
+                    .overlay(alignment: .topTrailing) {
+                        if warn { Circle().fill(Palette.signal).frame(width: 10, height: 10).offset(x: 3, y: -3) }
+                    }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(
                         store.on
@@ -97,6 +102,8 @@ struct MainPage: View {
             }
         }
     }
+    /// 正在连接、正在替我回对方、正在发问时，标志里的水会流动。
+    var isBusy: Bool { store.on && (store.link == "connecting" || store.working != nil || sending) }
     var status: (String, Bool) {
         switch store.link {
         case "off": return (store.t("不收、不发、不旁听", "Nothing is sent, received or shared"), false)
@@ -116,7 +123,7 @@ struct MainPage: View {
                 .textFieldStyle(.plain).font(.system(size: 13)).lineLimit(1...5).onSubmit(send)
             Button(action: send) {
                 Image(systemName: sending ? "ellipsis" : "arrow.up").font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(empty ? Color.secondary : Palette.card).frame(width: 24, height: 24)
+                    .foregroundStyle(empty ? Color.secondary : Palette.onAccent).frame(width: 24, height: 24)
                     .background(Circle().fill(empty ? Palette.well : Palette.accent))
             }.buttonStyle(.plain).disabled(empty || sending).accessibilityLabel(store.t("发送", "Send"))
         }
@@ -157,7 +164,8 @@ struct MainPage: View {
                         HStack {
                             Text(store.t("旁听范围", "Shared conversations")).font(.system(size: 12))
                             Spacer()
-                            Text(scope).font(.system(size: 12)).foregroundStyle(picked == 0 ? Palette.warn : .secondary)
+                            Text(scope).font(.system(size: 12)).foregroundStyle(
+                                picked == 0 ? Palette.signalText : .secondary)
                             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.tertiary)
                         }
@@ -179,17 +187,20 @@ struct MainPage: View {
             store.setMode(m)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(on ? Palette.accent : .secondary).frame(
-                    width: 18)
+                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(on ? Palette.accentText : .secondary)
+                    .frame(
+                        width: 18)
                 Text(a).font(.system(size: 13, weight: on ? .medium : .regular)).lineLimit(1).fixedSize()
                 Spacer(minLength: 6)
                 Text(b).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.accent)
-                    .opacity(on ? 1 : 0)
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(
+                    Palette.accentText
+                )
+                .opacity(on ? 1 : 0)
             }.padding(.horizontal, 9).frame(height: 34)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
-                        on ? Palette.accent.opacity(0.11) : .clear))
+                        on ? Palette.accent.opacity(0.32) : .clear))
         }.buttonStyle(HoverButtonStyle()).accessibilityAddTraits(on ? .isSelected : [])
     }
     var recentHead: some View {
@@ -197,7 +208,7 @@ struct MainPage: View {
             SectionTitle(text: store.t("最近往来", "Recent"))
             Spacer()
             Button(store.t("全部", "See all")) { page = .all }.buttonStyle(.plain).font(.system(size: 11))
-                .foregroundStyle(Palette.accent).padding(.trailing, 4)
+                .foregroundStyle(Palette.onBase).padding(.trailing, 4)
         }
     }
     var recent: some View {
@@ -217,17 +228,19 @@ struct MainPage: View {
                     "Today for \(store.peer): \(store.used("answer"))/\(store.int("caps.answer", 40)) answers, \(store.used("reflect"))/\(store.int("caps.reflect", 80)) comments"
                 )
             )
-            .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+            .font(.system(size: 11).monospacedDigit()).foregroundStyle(Palette.onBase)
             Spacer()
             Button {
                 page = .settings
             } label: {
-                Image(systemName: "gearshape").font(.system(size: 14)).frame(width: 28, height: 26)
-                    .overlay(alignment: .topTrailing) {
-                        if !store.news.isEmpty {
-                            Circle().fill(Palette.accent).frame(width: 6, height: 6).offset(x: -3, y: 3)
-                        }
+                Image(systemName: "gearshape").font(.system(size: 14)).foregroundStyle(Palette.onBase).frame(
+                    width: 28, height: 26
+                )
+                .overlay(alignment: .topTrailing) {
+                    if !store.news.isEmpty {
+                        Circle().fill(Palette.signal).frame(width: 7, height: 7).offset(x: -3, y: 3)
                     }
+                }
             }.buttonStyle(HoverButtonStyle()).accessibilityLabel(store.t("设置", "Settings"))
         }.padding(.leading, 4)
     }
@@ -241,7 +254,7 @@ struct ConversationRow: View {
     var body: some View {
         Button(action: tap) {
             HStack(alignment: .top, spacing: 9) {
-                Circle().fill(t.isNew ? Palette.accent : .clear).frame(width: 6, height: 6).padding(.top, 6)
+                Circle().fill(t.isNew ? Palette.signal : .clear).frame(width: 6, height: 6).padding(.top, 6)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(who).font(.system(size: 12, weight: .medium))
