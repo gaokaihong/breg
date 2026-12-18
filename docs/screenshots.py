@@ -1,0 +1,64 @@
+"""用示例数据给挂件出图：python3 docs/screenshots.py 输出目录。不碰真的设置和往来。"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+
+
+def conversation(key, minutes, kind, ask, reply, new=False, direction="out"):
+    item = {"id": key, "dir": direction, "kind": kind, "title": ask, "ask": ask, "reply": reply, "quiet": False}
+    return {**item, "new": new, "meta": "Bob｜claude-opus｜12 秒", "at": int(time.time()) - minutes * 60}
+
+
+THREADS = [
+    conversation(
+        "1",
+        2,
+        "reflect",
+        "把登录改成只用短信验证码",
+        "【已定】上周定过保留密码登录，短信只作找回用。\n我的看法：先确认海外用户收不收得到短信。",
+        True,
+    ),
+    conversation(
+        "2",
+        26,
+        "answer",
+        "你们那边的接口超时设的多少？",
+        "**结论**：10 秒，重试两次。\n- 【已定】超过 10 秒一律按失败处理。\n- 【没有记载】大文件上传有没有例外，已记下转 Bob。",
+    ),
+    conversation("3", 95, "answer", "新版什么时候上线？", "周四。还差两项测试没跑完。", direction="in"),
+]
+STATE = {
+    "at": int(time.time()),
+    "version": "1.0.0",
+    "link": "ok",
+    "presence": {"at": int(time.time()), "on": True, "accept": True},
+    "used": {"answer": 3, "reflect": 12},
+    "threads": THREADS,
+    "unread": 1,
+    "hooks": True,
+    "models": [{"id": name.lower(), "name": name, "efforts": EFFORTS} for name in ("Opus", "Sonnet", "Haiku")],
+    "actual": {"answer": "claude-opus"},
+    "sessions": [
+        {"id": "s1", "title": "登录页改版", "cwd": "/work/web", "at": int(time.time()) - 240},
+        {"id": "s2", "title": "整理测试数据", "cwd": "/work/data", "at": int(time.time()) - 1700},
+    ],
+}
+CONFIG = {"me_name": "Ann", "peer_name": "Bob", "connected": True, "mode": "after", "sessions": ["s1"]}
+CONFIG["answer"] = {"model": "opus", "effort": "medium"}
+CONFIG["reflect"] = {"model": "opus", "effort": "low"}
+
+with tempfile.TemporaryDirectory() as temp:
+    for name, data in (("config", CONFIG), ("state", STATE)):
+        with open(os.path.join(temp, name + ".json"), "w", encoding="utf-8") as file:
+            json.dump(data, file, ensure_ascii=False)
+    subprocess.run(["ditto", "-x", "-k", os.path.join(ROOT, "dist", "BREG.zip"), temp], check=True)
+    binary = os.path.join(temp, "BREG.app", "Contents", "MacOS", "BREG")
+    os.makedirs(sys.argv[1], exist_ok=True)
+    subprocess.run([binary, "--snapshot", sys.argv[1]], check=True, env={**os.environ, "BREG_HOME": temp})
