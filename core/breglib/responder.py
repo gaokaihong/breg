@@ -1,12 +1,12 @@
-"""替我回对方：回答提问、给旁听评论、写每日小结。"""
+"""Replies to the peer: answers, comments and the daily summary."""
 
 import os
 import time
 
 from breglib.access import reach
 from breglib.agent import ask_agent
-from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
-from breglib.mailbox import NOTHING_TO_ADD, publish, read_text, title_of
+from breglib.config import FileLock, load_config, log, read_json, run_path, stale_after, write_json
+from breglib.mailbox import NOTHING_TO_ADD, publish, read_text, sent_time, title_of
 from breglib.record import now, split_record, with_record
 from breglib.redact import redact
 
@@ -15,15 +15,15 @@ TIMEOUTS = {"answer": 900, "reflect": 300, "daily": 900}
 LABELS = {"answer": "答", "reflect": "评"}
 NO_PROGRESS = "没有新的推进"
 
-# 小结不去翻的大目录，免得每次扫半天
-SKIP_DIRS = (".", "node_modules", "_env", "_models", "_写标", "mvp-test", "hermes")
+# noisy directories the summary doesn't need to walk
+SKIP_DIRS = (".", "node_modules", "venv", "__pycache__", "build", "dist")
 
-# 给界面看的进展：正在回哪一条，最近一次实际用了哪个模型
+# progress for the UI: what's being answered now, and which model was actually used last
 progress = {"current": None, "models": {}, "problem": ""}
 
 
 def today_usage(add=None):
-    """今天替对方答了、评了几条。记在本机，到第二天清零。"""
+    """How many replies and comments we've done for the peer today. Kept locally, resets at midnight."""
     with FileLock("usage"):
         path, today = run_path("usage.json"), time.strftime("%Y-%m-%d")
         usage = read_json(path, {})
@@ -39,7 +39,7 @@ def today_usage(add=None):
 
 
 def respond(name, path, channel):
-    """回对方的一条。没答成也要回一句，不让对方干等。"""
+    """Reply to one item. Even a failure gets a reply, so the peer isn't left waiting."""
     kind, label, started = channel.kind, LABELS[channel.kind], time.time()
     asked, text = split_record(read_text(path))
     body, model = _compose(name, _with_context(asked, text), kind)
@@ -55,21 +55,42 @@ def respond(name, path, channel):
         "answered_at": now(),
         "seconds": int(time.time() - started),
     }
-    if model:  # 到上限或没答成时没叫代理，就不写
+    if model:  # absent when the cap was hit or the run failed, since no agent answered
         choice = config["reflect" if kind == "reflect" else "answer"]
         fields.update(agent=config["harness"], model=model, effort=choice["effort"])
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
     publish({reply_path: with_record(fields, body, config)}, "%s：%s" % (label, title_of(name)))
 
 
+def is_stale(config, name, path, channel):
+    """Only shared turns go stale. A direct question is always answered, however late."""
+    limit = stale_after(config)
+    if limit is None or channel.kind != "reflect":
+        return False
+    record, _ = split_record(read_text(path))
+    return time.time() - sent_time(record, name) > limit
+
+
+def skip_stale(jobs):
+    """Close out stale turns in a single commit, without calling the agent, so the sender isn't left hanging."""
+    config, files = load_config(), {}
+    for name, _, channel in jobs:
+        fields = {"kind": "comment", "reply_to": name[:-3], "from": config["me_name"], "to": config["peer_name"]}
+        fields.update(answered_at=now(), skipped="stale")
+        body = NOTHING_TO_ADD + "：隔得太久才看到，按这边的设置没有再评。"
+        files["%s/%s/%s" % (channel.outbox, config["side"], name)] = with_record(fields, body, config)
+    publish(files, "跳过 %d 条过期的旁听" % len(files))
+    log("跳过 %d 条过期的旁听" % len(files))
+
+
 def _with_context(asked, text):
-    """告诉代理这句话是在哪个对话、哪个项目里说的，同一句话在不同地方意思可能不同。"""
+    """Tell the agent where this was said. The same sentence can mean different things in different projects."""
     where = [label + asked[key] for key, label in (("conversation", "对话："), ("project", "项目：")) if asked.get(key)]
     return "（%s）\n\n%s" % ("，".join(where), text) if where and text else text
 
 
 def _compose(name, text, kind):
-    """返回 (正文, 实际用的模型)。"""
+    """Returns (body, model actually used)."""
     config, label = load_config(), LABELS[kind]
     used = today_usage()[kind]
     if used >= config["caps"][kind]:
@@ -83,7 +104,7 @@ def _compose(name, text, kind):
     tag = "turn" if kind == "reflect" else "question"
     try:
         answer, model = ask_agent(kind, "<%s>\n%s\n</%s>" % (tag, text[:MAX_INPUT_CHARS], tag), TIMEOUTS[kind])
-    except Exception as error:  # 代理可能超时、没登录、没额度，原因记日志
+    except Exception as error:  # timeout, not signed in, out of quota: the log has the reason
         log("没%s成 %s：%s" % (label, name, str(error)[:200]))
         progress["problem"] = str(error)[:200]
         return "这一条没%s成，已记下转 %s。" % (label, config["me_name"]), ""
@@ -97,7 +118,7 @@ def _compose(name, text, kind):
 
 
 def send_daily_summary():
-    """把近一天改动过的记录写成一页小结。没有新推进就不发。"""
+    """Summarize the notes changed in the last day. Sends nothing if there's no progress."""
     config = load_config()
     files = _recent_notes(config)
     if not files:

@@ -1,5 +1,6 @@
 #!/bin/zsh
-# 停用 BREG：取下钩子、停掉自启、移走挂件。往来记录和设置留在 ~/.breg，不删。
+# Turns BREG off: removes the hooks, stops the launchd agents, moves the app away. History and settings stay in
+# ~/.breg.
 home_dir="$HOME/.breg"
 /usr/bin/python3 "$home_dir/core/breg.py" hooks remove
 for name in app serve; do

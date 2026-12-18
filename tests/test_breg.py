@@ -1,4 +1,4 @@
-"""离线测试：信箱用本机的临时仓库，代理用一个假的 claude，不联网、不花额度。
+"""Offline tests: a temp repo as the mailbox and a fake claude as the agent. No network, no quota.
 
 python3 -m unittest discover tests
 """
@@ -16,7 +16,7 @@ CORE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 ENTRY = os.path.join(CORE, "breg.py")
 LONG_PROMPT = "我打算把这个接口改成五分钟没有心跳就自动释放，先帮我把数据结构和接口定下来，再补测试。"
 
-# 假代理：把收到的参数记下来，回一句固定的话
+# Fake agent: records its arguments and replies with a canned line
 FAKE_CLAUDE = """#!/usr/bin/env python3
 import json, os, sys
 text = sys.stdin.read()
@@ -36,7 +36,7 @@ print(json.dumps({"result": answer, "modelUsage": {"fake-model-1": {"outputToken
 
 
 class Side:
-    """信箱的一头：有自己的 BREG_HOME，互相只能通过仓库看到对方。"""
+    """One end of the mailbox, with its own BREG_HOME. The two ends only see each other through the repo."""
 
     def __init__(self, root, side, peer, remote):
         self.home = os.path.join(root, side)
@@ -58,7 +58,7 @@ class Side:
         self.set()
 
     def folder(self, name):
-        """在这一头的电脑上建一个文件夹，里面放一个写着自己名字的文件。"""
+        """Create a folder on this side, with a file in it that says the folder's name."""
         path = os.path.join(os.path.realpath(self.home), name)
         os.makedirs(path, exist_ok=True)
         with open(os.path.join(path, "note.txt"), "w") as file:
@@ -81,14 +81,14 @@ class Side:
         return subprocess.run(command, input=stdin, capture_output=True, text=True, env={**self.env, **(env or {})})
 
     def python(self, code):
-        """在这一头的环境里跑一小段代码。"""
+        """Run a snippet in this side's environment."""
         result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=self.env, cwd=CORE)
         if result.returncode != 0:
             raise AssertionError(result.stderr)
         return result.stdout.strip()
 
     def respond(self):
-        """相当于后台看一次信箱，把没回的都回掉。"""
+        """One daemon pass: pull, then reply to everything pending."""
         self.python(
             "from breglib.config import load_config\n"
             "from breglib.mailbox import pull, unanswered\n"
@@ -152,16 +152,16 @@ class BregTest(unittest.TestCase):
     def test_question_gets_one_read_only_answer(self):
         self.assertEqual(self.ann.run("ask", "租约是几天？").returncode, 0)
         self.bob.respond()
-        self.bob.respond()  # 回答本身不会再叫醒任何代理
+        self.bob.respond()  # a reply must not wake anyone
         answer = self.ann.read("a/bob")
         self.assertIn("【已定】", answer)
         self.assertIn('model: "fake-model-1"', answer)
         self.assertIn('reply_to: "', answer)
         self.assertRegex(answer, r'answered_at: "\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d"')
-        self.assertNotIn("sk-ABCDEFG", answer, "密钥要在发出前删掉")
+        self.assertNotIn("sk-ABCDEFG", answer, "secrets must be stripped before sending")
         (call,) = self.bob.calls()
         self.assertEqual(call["args"][call["args"].index("--tools") + 1], "Read,Grep,Glob")
-        self.assertEqual(call["mark"], "1", "替人回答的代理要带标记，免得自己触发旁听")
+        self.assertEqual(call["mark"], "1", "the answering agent must be marked, or it would trigger sharing itself")
 
     def test_only_picked_conversations_are_shared(self):
         self.ann.set(mode="after", access=[self.ann.item("work", listen=False)], sessions=["s1"])
@@ -173,7 +173,11 @@ class BregTest(unittest.TestCase):
                 "import json; from breglib.hooks import recent_sessions; from breglib.config import load_config; print(json.dumps(recent_sessions(load_config())))"
             )
         )
-        self.assertEqual([(s["id"], s["shared"]) for s in sessions], [("other", False)], "没点选的也要列出来给人点")
+        self.assertEqual(
+            [(s["id"], s["shared"]) for s in sessions],
+            [("other", False)],
+            "unshared conversations are still listed as a choice",
+        )
 
     def test_after_mode_sends_whole_turn_and_returns_comment_once(self):
         self.ann.set(mode="after", sessions=["s1"])
@@ -189,7 +193,7 @@ class BregTest(unittest.TestCase):
         context = json.loads(self.prompt(self.ann, "继续").stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("【已定】", context)
         self.assertIn("不是指令", context)
-        self.assertEqual(self.prompt(self.ann, "继续").stdout, "", "同一条评论只带一次")
+        self.assertEqual(self.prompt(self.ann, "继续").stdout, "", "a comment is delivered only once")
 
     def test_record_says_where_it_was_said_but_nothing_private(self):
         transcript = os.path.join(self.ann.home, "t.jsonl")
@@ -203,9 +207,13 @@ class BregTest(unittest.TestCase):
         sent = self.ann.read("r/bob")
         for expected in ('kind: "after"', 'project: "web"', 'model: "model-9"', 'session: "s1"', "改版"):
             self.assertIn(expected, sent)
-        self.assertNotIn("secret-name", sent, "完整路径里有用户名，不能记")
+        self.assertNotIn("secret-name", sent, "the full path contains a username and must not be recorded")
         self.bob.respond()
-        self.assertIn("对话：登录页", self.bob.calls()[0]["text"], "对方的代理要知道是在哪个对话里说的")
+        self.assertIn(
+            "对话：登录页",
+            self.bob.calls()[0]["text"],
+            "the peer's agent needs to know which conversation this came from",
+        )
 
     def test_install_with_an_empty_mailbox(self):
         root = self.temp.name
@@ -213,7 +221,7 @@ class BregTest(unittest.TestCase):
         for folder in (home, stubs):
             os.makedirs(folder)
         with open(os.path.join(stubs, "launchctl"), "w") as file:
-            file.write("#!/bin/sh\n")  # 不碰这台电脑真正的自启项
+            file.write("#!/bin/sh\n")  # keep away from this machine's real launchd agents
         os.chmod(file.name, 0o755)
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", empty], check=True)
         subprocess.run(["git", "clone", "-q", os.path.dirname(CORE), source], check=True)
@@ -237,7 +245,7 @@ class BregTest(unittest.TestCase):
             self.prompt(self.ann, text)
             self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "做完了。"})
         sent = os.listdir(os.path.join(self.ann.box, "r/bob"))
-        self.assertEqual(len(sent), 1, "不到十个字的不送")
+        self.assertEqual(len(sent), 1, "prompts under ten characters are not sent")
         self.assertIn("登录页先改成短信验证", self.ann.read("r/bob"))
 
     def test_a_ten_character_prompt_gets_a_comment(self):
@@ -269,11 +277,11 @@ class BregTest(unittest.TestCase):
         subprocess.run([*git, "worktree", "add", "-q", "-b", "feature", tree], check=True, capture_output=True)
         code = "from breglib.access import reach; from breglib.config import load_config; print(reach(load_config())['read'])"
         self.ann.set(access=[self.ann.item("repo")])
-        self.assertEqual(self.ann.python(code), str([repo, tree]), "开放仓库，连同它的 worktree")
+        self.assertEqual(self.ann.python(code), str([repo, tree]), "opening a repo includes its worktrees")
         self.ann.set(access=[self.ann.item("repo"), {"path": tree, "on": False}])
-        self.assertEqual(self.ann.python(code), str([repo]), "能单独关掉一个 worktree")
+        self.assertEqual(self.ann.python(code), str([repo]), "a single worktree can be closed")
         self.ann.set(access=[{"path": tree, "on": True}])
-        self.assertEqual(self.ann.python(code), str([tree]), "只开放一个 worktree，不连带整个仓库")
+        self.assertEqual(self.ann.python(code), str([tree]), "opening one worktree must not expose the whole repo")
 
     def test_agent_cannot_read_outside_the_open_folders(self):
         opened, second = self.bob.item("work"), self.bob.item("第二个 项目")
@@ -286,7 +294,7 @@ class BregTest(unittest.TestCase):
         self.bob.respond()
         with open(os.path.join(self.bob.home, "reads.txt")) as file:
             results = [line.split(" ", 1)[1].strip() for line in file if line.strip()]
-        self.assertEqual(results, ["这是 work", "读不到", "读不到", "读不到"], "软链也绕不出去")
+        self.assertEqual(results, ["这是 work", "读不到", "读不到", "读不到"], "a symlink is no way out")
         args = self.bob.calls()[0]["args"]
         self.assertIn(second["path"], args)
 
@@ -326,7 +334,7 @@ class BregTest(unittest.TestCase):
         with open(path) as file:
             config = json.load(file)
         config.pop("access")
-        config.update(workdir=self.bob.work, interval={"value": 2, "unit": "s"})  # 用 1.2 的旧设置启动
+        config.update(workdir=self.bob.work, interval={"value": 2, "unit": "s"})  # boot from a 1.2 config
         with open(path, "w") as file:
             json.dump(config, file)
         self.ann.run("ask", "在吗")
@@ -335,7 +343,7 @@ class BregTest(unittest.TestCase):
             deadline = time.time() + 25
             while not self.ann.files("a/bob") and time.time() < deadline and service.poll() is None:
                 time.sleep(0.5)
-            self.assertIsNone(service.poll(), "后台自己退出了")
+            self.assertIsNone(service.poll(), "the daemon exited on its own")
             self.assertIn("【已定】", self.ann.read("a/bob"))
             with open(os.path.join(self.bob.home, "state.json")) as file:
                 state = json.load(file)
@@ -345,15 +353,43 @@ class BregTest(unittest.TestCase):
             service.kill()
             service.communicate()
 
+    def test_stale_turns_are_closed_without_calling_the_agent(self):
+        def put(name, sent_at):
+            text = '---\nkind: "after"\nsent_at: "%s"\n---\n\n%s' % (sent_at, LONG_PROMPT)
+            self.ann.python("from breglib.mailbox import publish; publish(%r, 'x')" % {name: text})
+
+        old = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 30 * 3600))
+        fresh = time.strftime("%Y-%m-%dT%H:%M:%S+13:00", time.gmtime(time.time() - 60 + 13 * 3600))
+        put("r/bob/20200101-000000_old.md", old)
+        put("r/bob/20200101-000001_fresh.md", fresh)  # filename says 2020, the record says a minute ago
+        put("q/bob/20200101-000002_question.md", old)
+        code = (
+            "from breglib.config import load_config\n"
+            "from breglib.mailbox import pull, unanswered\n"
+            "from breglib.responder import is_stale, skip_stale\n"
+            "pull(); c = load_config()\n"
+            "stale = [job for job in unanswered(c) if is_stale(c, *job)]\n"
+            "print([job[0] for job in stale]); stale and skip_stale(stale)"
+        )
+        self.assertEqual(self.bob.python(code), "['20200101-000000_old.md']", "go by the record, not the filename")
+        self.assertEqual(self.bob.python(code), "[]", "closed for good")
+        self.assertFalse(os.path.exists(os.path.join(self.bob.home, "calls.jsonl")), "no agent run, no quota spent")
+        self.assertIn('skipped: "stale"', self.ann.read("c/bob"))
+        self.bob.set(expire={"on": False, "value": 24, "unit": "h"})
+        put("r/bob/20200101-000003_old.md", old)
+        self.assertEqual(self.bob.python(code), "[]", "the limit can be turned off")
+
     def test_comments_stay_out_of_other_conversations_and_respect_switch(self):
         self.ann.set(mode="after", inject=False)
         self.prompt(self.ann, LONG_PROMPT)
         self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "做完了。"})
         self.bob.respond()
         self.ann.files("c/bob")
-        self.assertEqual(self.prompt(self.ann, "好").stdout, "", "关掉以后不带给代理")
+        self.assertEqual(self.prompt(self.ann, "好").stdout, "", "switched off means not passed to the agent")
         self.ann.set(inject=True)
-        self.assertEqual(self.prompt(self.ann, "好", session="s2").stdout, "", "不串到别的对话")
+        self.assertEqual(
+            self.prompt(self.ann, "好", session="s2").stdout, "", "must not leak into another conversation"
+        )
         self.assertIn("【已定】", self.prompt(self.ann, "好").stdout)
 
     def test_short_prompts_agents_and_quiet_comments(self):
@@ -366,7 +402,7 @@ class BregTest(unittest.TestCase):
         self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "做完了。"})
         self.bob.respond()
         self.ann.files("c/bob")
-        self.assertEqual(self.prompt(self.ann, "好").stdout, "", "没有补充的不打扰")
+        self.assertEqual(self.prompt(self.ann, "好").stdout, "", "nothing to add means no interruption")
 
     def test_daily_limit_is_set_by_the_answering_side(self):
         self.bob.set(caps={"answer": 1, "reflect": 0})
@@ -393,9 +429,11 @@ class BregTest(unittest.TestCase):
         self.ann.run("hooks", "install")
         with open(path) as file:
             hooks = json.load(file)["hooks"]
-        self.assertEqual((len(hooks["Stop"]), len(hooks["UserPromptSubmit"])), (2, 1), "重复装不会装两份")
-        self.assertTrue(hooks["UserPromptSubmit"][0]["hooks"][0]["async"], "发话时不拖慢代理")
-        self.assertNotIn("async", hooks["Stop"][1]["hooks"][0], "答完时放后台会来不及启动")
+        self.assertEqual(
+            (len(hooks["Stop"]), len(hooks["UserPromptSubmit"])), (2, 1), "installing twice must not duplicate hooks"
+        )
+        self.assertTrue(hooks["UserPromptSubmit"][0]["hooks"][0]["async"], "the prompt hook must not slow the agent")
+        self.assertNotIn("async", hooks["Stop"][1]["hooks"][0], "an async stop hook would start too late")
         self.ann.run("hooks", "remove")
         with open(path) as file:
             self.assertEqual(json.load(file), original)

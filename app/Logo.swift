@@ -1,20 +1,21 @@
 import AppKit
 
-/// BREG 的标志：一条首尾相接的管线，走在 4×4 的等距格点上，中间自己和自己交叉一次。
+/// The BREG mark: a closed pipe loop on a 4×4 grid that crosses itself once in the middle.
 ///
-/// 动起来分三段，每段一样长：匀速灌满、停住、匀速流空。
+/// The animation has three phases of equal length: fill at constant speed, hold, drain at constant speed.
 enum Logo {
-    static let width: CGFloat = 0.443  // 管子的粗细，单位是一格
-    static let outerRadius: CGFloat = 0.12  // 外角的倒角
-    static let innerRadius: CGFloat = 0.07  // 内角的倒角
-    static let phase: Double = 1.5  // 灌满、停住、流空各用多少秒
-    static let total: CGFloat = 16  // 整条管线的长度
+    static let width: CGFloat = 0.443  // pipe width, in grid units
+    static let outerRadius: CGFloat = 0.12  // outer corner radius
+    static let innerRadius: CGFloat = 0.07  // inner corner radius
+    static let phase: Double = 1.5  // seconds each for fill, hold and drain
+    static let total: CGFloat = 16  // total path length
 
     private static let half = width / 2
     private static let crossing = CGPoint(x: 2, y: 1)
 
-    /// 从上边的中点出发，走一圈回到原处。接口落在直线上，灌满后看不出接缝。
-    /// 分成两股，是因为管线在中间交叉：先过的竖向那一股，不能带出后过的横向那一股。
+    /// Starts mid-way along the top edge and loops back. The seam sits on a straight run, so it's invisible when
+    /// full. Split into two strands because the pipe crosses itself: the vertical pass must not reveal the later
+    /// horizontal one.
     private static let strands: [[CGPoint]] = [
         [p(1, 0), p(2, 0), p(2, 2), p(1, 2), p(1, 1.5)],
         [p(1, 1.5), p(1, 1), p(3, 1), p(3, 3), p(0, 3), p(0, 0), p(1, 0)],
@@ -22,7 +23,7 @@ enum Logo {
     private static let splitAt: CGFloat = 4.5
     private static func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
 
-    /// 第 time 秒时，管子里有水的是哪一段。nil 表示整条都满。
+    /// Which stretch of the pipe holds water at `time` seconds. nil means the whole loop is full.
     static func filled(at time: Double) -> ClosedRange<CGFloat>? {
         let step = (time / phase).truncatingRemainder(dividingBy: 3)
         if step < 1 { return 0...(total * step) }
@@ -30,7 +31,7 @@ enum Logo {
         return (total * (step - 2))...total
     }
 
-    /// 画到边长为 size 的方框里。range 为 nil 时画完整的标志。
+    /// Draws into a `size` × `size` box. A nil range draws the complete mark.
     static func draw(in context: CGContext, size: CGFloat, range: ClosedRange<CGFloat>? = nil) {
         let scale = size / (3 + width)
         context.saveGState()
@@ -52,18 +53,18 @@ enum Logo {
             context.fillPath()
             context.restoreGState()
         }
-        // 交叉处的四个内角，要等两股都经过了才有
+        // The four inner corners at the crossing only exist once both strands have passed
         if range.upperBound > 6 + half, range.lowerBound < 2 - half {
             context.addPath(crossingCorners)
             context.fillPath()
         }
     }
 
-    // MARK: 形状
+    // MARK: Geometry
 
     private static let outlines = strands.map(outline)
 
-    /// 完整的标志：一圈外边，挖掉两个洞。
+    /// The complete mark: one outer contour with two holes punched out.
     private static let whole: CGPath = {
         let h = half
         let path = CGMutablePath()
@@ -91,7 +92,8 @@ enum Logo {
         path.closeSubpath()
     }
 
-    /// 一股管线的轮廓：两侧各推出半个管径，外侧的角用大倒角，内侧的用小倒角。
+    /// Outline of one strand: offset half a pipe width to each side, large radius on outer corners, small on
+    /// inner ones.
     private static func outline(_ line: [CGPoint]) -> CGPath {
         var left: [(CGPoint, CGFloat)] = []
         var right: [(CGPoint, CGFloat)] = []
@@ -145,12 +147,13 @@ enum Logo {
         return CGVector(dx: (b.x - a.x) / length, dy: (b.y - a.y) / length)
     }
 
-    // MARK: 水流到哪
+    // MARK: Water level
 
-    /// 这一股里露出来的部分，一段直管一个矩形。
+    /// The visible part of a strand, one rect per straight run.
     ///
-    /// 水头按管子的外沿算，而不是按中线：一段直管一直扫到拐角的外边，下一段从拐角的内边接着走。
-    /// 这样拐角也是匀速扫过去的，不会到了拐角突然冒出一块。
+    /// The water front tracks the outer edge of the pipe, not the centerline: a run sweeps all the way to the
+    /// outside of the corner and the next one picks up from the inside. That keeps corners at constant speed,
+    /// with no sudden jump.
     private static func windows(
         along line: [CGPoint], from start: CGFloat, showing range: ClosedRange<CGFloat>, isFirst: Bool
     ) -> [CGRect] {
@@ -161,13 +164,15 @@ enum Logo {
             let d = direction(a, b)
             let length = abs(b.x - a.x) + abs(b.y - a.y)
             let isLast = i == line.count - 1
-            // 这一段从哪里开始露、到哪里为止；两头的接口不越界，中间的拐角多扫半个管径
+            // Where this run starts and stops showing. Free ends stay in bounds; inner corners sweep an extra
+            // half width
             let head = i == 1 ? 0 : half
             let tail = isLast ? length : length + half
             let from = max(head, range.lowerBound - at + (range.lowerBound <= at ? head : 0))
             let to = min(tail, range.upperBound - at)
             rects.append(contentsOf: box(a, d, from, to, side: half))
-            // 内侧的倒角比管子宽出一点，只在直管范围内放宽，免得提前露出下一段
+            // Inner fillets stick out past the pipe. Widen only within the straight run, or the next run leaks in
+            // early
             rects.append(
                 contentsOf: box(a, d, from, min(to, isLast ? length : length - half), side: half + innerRadius))
             at += length

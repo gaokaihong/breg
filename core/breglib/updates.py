@@ -1,4 +1,5 @@
-"""更新。只提示有没有新版本，人点了才装：谁能推代码，不等于谁能在别人电脑上跑代码。"""
+"""Updates. We only notify; a human clicks install. Push access to the repo must never mean code execution on
+someone's Mac."""
 
 import os
 import subprocess
@@ -11,7 +12,7 @@ SOURCE_DIR = os.path.join(HOME, "src")
 
 
 def check_updates():
-    """返回新版本改了什么，一条一行。"""
+    """What's new, one line per commit."""
     if not os.path.isdir(os.path.join(SOURCE_DIR, ".git")):
         return []
     git("fetch", "-q", "origin", cwd=SOURCE_DIR)
@@ -27,7 +28,7 @@ def apply_updates():
         return "本机改过源码，没有自动合并"
     write_json(run_path("update.json"), {"news": []})
     with open(run_path("update.log"), "w") as output:
-        # 安装会重启挂件和后台，所以放到独立进程里，不会把自己也停掉
+        # The installer restarts the app and the daemon, so run it detached or it would kill itself
         subprocess.Popen(
             ["/bin/zsh", os.path.join(SOURCE_DIR, "install.sh"), "--update"],
             stdin=subprocess.DEVNULL,

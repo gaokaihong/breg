@@ -1,13 +1,13 @@
 #!/bin/zsh
-# 安装 BREG。两个人各在自己的电脑上跑一次，之后的更新在挂件的设置页里点。
+# Installs BREG. Each person runs this once on their own Mac; later updates are one click in settings.
 #
 #   ./install.sh --me Ann --peer Bob --mailbox git@host:mailbox.git --agent claude --workdir ~/work
-#   ./install.sh --update      换上已经取下来的新版本（设置页的“更新”调的就是它）
+#   ./install.sh --update      switch to the version already fetched (what the Update button runs)
 #
-#   --me / --peer   自己和对方的名字，用英文；两边要正好相反
-#   --mailbox       信箱仓库的地址，两边同一个
-#   --agent         自己用的代理：claude 或 codex
-#   --workdir       先开放哪个文件夹给对方问，可以不填，之后在设置的“开放范围”里加减
+#   --me / --peer   your name and theirs, ASCII only; the other side must mirror them
+#   --mailbox       mailbox repo address, the same on both sides
+#   --agent         your agent: claude or codex
+#   --workdir       first folder to open up to the peer; optional, edit later under "What's open" in settings
 set -e
 source_dir="${0:A:h}"
 home_dir="$HOME/.breg"
@@ -31,18 +31,19 @@ mkdir -p "$home_dir/run" "$agents_dir" "$HOME/Applications"
 
 if [[ -z "$update" ]]; then
   if [[ ! "$me" =~ '^[A-Za-z0-9_-]+$' || ! "$peer" =~ '^[A-Za-z0-9_-]+$' || -z "$mailbox" || ! "$agent" =~ '^(claude|codex)$' ]]; then
-    sed -n '2,11p' "$0" | cut -c3-
+    sed -n '2,10p' "$0" | cut -c3-
     exit 1
   fi
   [[ -d "$home_dir/box/.git" ]] || git clone -q "$mailbox" "$home_dir/box"
   git -C "$home_dir/box" config user.name "$me"
   git -C "$home_dir/box" config user.email "${me:l}@breg.local"
-  # 空仓库没有 main 分支，先放一个空提交；对方抢先放了也没关系，之后会自动合上
+  # An empty repo has no main branch, so seed it with an empty commit. If the peer got there first, the next
+  # rebase sorts it out
   if [[ -z "$(git ls-remote "$mailbox" refs/heads/main)" ]]; then
     git -C "$home_dir/box" commit -q --allow-empty -m "建信箱"
     git -C "$home_dir/box" push -q origin HEAD:main || true
   fi
-  # 另留一份源码，设置页用它看有没有新版本
+  # Keep a separate source checkout; settings uses it to look for updates
   origin=$(git -C "$source_dir" remote get-url origin)
   [[ -d "$home_dir/src/.git" ]] || git clone -q "$origin" "$home_dir/src"
   if [[ ! -f "$home_dir/config.json" ]]; then
@@ -56,7 +57,7 @@ config = {
 }
 if env["WORKDIR"]:
     config["access"] = [{"path": env["WORKDIR"], "on": True, "listen": True, "history": True}]
-if env["AGENT"] == "codex":  # 先用 Codex 自己的默认模型，之后在设置页改
+if env["AGENT"] == "codex":  # start with Codex's own default model; change it in settings
     config["answer"] = {"model": "", "effort": "medium"}
     config["reflect"] = {"model": "", "effort": "low"}
 with open(os.path.expanduser("~/.breg/config.json"), "w") as file:
@@ -65,14 +66,14 @@ PYTHON
   fi
 fi
 
-# 先停旧的，再换文件
+# Stop the old version before swapping files
 for name in app serve; do launchctl bootout "$domain/app.breg.$name" 2>/dev/null || true; done
 sleep 1
 rm -rf "$home_dir/core" "$HOME/Applications/BREG.app"
 cp -R "$source_dir/core" "$home_dir/core"
 ditto -x -k "$source_dir/dist/BREG.zip" "$HOME/Applications"
 
-# 登记开机自启。参数：名字、退出后要不要自动拉起、命令
+# Register a launchd agent. Args: name, keep alive?, command
 register() {
   local label="app.breg.$1" keep_alive=$2
   shift 2

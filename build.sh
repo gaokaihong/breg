@@ -1,9 +1,10 @@
 #!/bin/zsh
-# 编译菜单栏挂件，苹果芯片和英特尔都能用，结果在 dist/BREG.zip。
+# Builds the menu bar app as a universal binary (arm64 + x86_64). Output: dist/BREG.zip.
 set -e
 cd "${0:A:h}"
 
-# 27 版 SDK 把 @State 做成了宏，命令行工具里没带那个插件；没装 Xcode 时用 26 版的。
+# SDK 27 turned @State into a macro, but the Command Line Tools ship without that plugin. Fall back to SDK 26 when
+# Xcode isn't installed.
 sdk=$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.[0-9]*.sdk(N) | tail -1)
 [[ -n "$sdk" ]] || sdk=$(xcrun --show-sdk-path)
 version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' core/breglib/__init__.py)
@@ -13,7 +14,7 @@ trap 'rm -rf "$work"' EXIT
 bundle="$work/BREG.app/Contents"
 mkdir -p "$bundle/MacOS" dist
 
-# 两种芯片同时编
+# Build both architectures in parallel
 for arch in arm64 x86_64; do
   swiftc -O -swift-version 5 -sdk "$sdk" -target "$arch-apple-macos13.0" app/*.swift -o "$work/$arch" &
 done
@@ -35,7 +36,7 @@ cat > "$bundle/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-# 程序自己把图标画出来，再切成各种尺寸
+# The app draws its own icon; slice it into the sizes iconutil expects
 iconset="$work/BREG.iconset"
 mkdir -p "$iconset" "$bundle/Resources"
 "$bundle/MacOS/BREG" --icon "$work/icon.png"

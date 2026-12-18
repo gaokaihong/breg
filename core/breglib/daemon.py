@@ -1,4 +1,4 @@
-"""常驻：按设定的频率看信箱，替我回对方，每秒把状态写给界面。"""
+"""Long-running daemon: polls the mailbox, replies to the peer, and publishes state for the UI every second."""
 
 import os
 import threading
@@ -11,10 +11,10 @@ from breglib.config import STATE_PATH, FileLock, check_interval, load_config, lo
 from breglib.hooks import hooks_installed, recent_sessions
 from breglib.mailbox import conversations, git, pull, push_presence, read_presence, remote_refs, unanswered
 from breglib.places import describe_items, recent_places
-from breglib.responder import progress, respond, send_daily_summary, today_usage
+from breglib.responder import is_stale, progress, respond, send_daily_summary, skip_stale, today_usage
 from breglib.updates import check_updates
 
-PRESENCE_EVERY = 600  # 十分钟报一次在线
+PRESENCE_EVERY = 600  # presence heartbeat, 10 minutes
 UPDATES_EVERY = 6 * 3600
 RETRY_AFTER = 120
 MAX_PER_ROUND = 3
@@ -25,12 +25,12 @@ class Daemon:
         self.link = {"link": "connecting", "error": "", "checked": 0, "presence": None}
         self.last_check = 0.0
         self.last_update_check = 0.0
-        self.presence_sent = (None, 0.0)  # (上次报的内容, 时间)
+        self.presence_sent = (None, 0.0)  # (last status sent, when)
         self.peer_presence_sha = None
-        self.worker = None  # 叫代理要几十秒，放在线程里，界面照常刷新
+        self.worker = None  # agent runs take tens of seconds, so use a thread and keep the UI fresh
         self.retry_at = {}
-        self.places = []  # 界面里“最近用过”的那些文件夹
-        self.chores = {}  # 在后台慢慢做的杂事，同一件不重复起
+        self.places = []  # "Recently used" folders for the UI
+        self.chores = {}  # background chores, at most one of each at a time
 
     def run(self):
         log("后台启动 %s" % __version__)
@@ -39,7 +39,7 @@ class Daemon:
         while True:
             try:
                 self.step(load_config())
-            except Exception as error:  # 常驻程序不能因为一次意外就停
+            except Exception as error:  # one bad iteration must not kill the daemon
                 log("循环出错：%r" % error)
             time.sleep(1)
 
@@ -54,7 +54,7 @@ class Daemon:
                 threading.Thread(target=self._quietly, args=(check_updates,), daemon=True).start()
         else:
             self._stay_offline(config)
-        if self._take_note("poke_places"):  # 界面打开“开放范围”时放的
+        if self._take_note("poke_places"):  # dropped by the UI when the access page opens
             self._list_places(config)
         if any(
             item.get("url") and item.get("on") and not os.path.isdir(real(item["path"])) for item in config["access"]
@@ -62,7 +62,7 @@ class Daemon:
             self._do_chore("repos", refresh_repos, config)
         self._write_state(config)
 
-    # ---------- 开放范围 ----------
+    # ---------- Access scope ----------
 
     def _list_places(self, config):
         def update():
@@ -71,7 +71,7 @@ class Daemon:
         self._do_chore("places", update)
 
     def _do_chore(self, name, target, *args):
-        """最多一分钟做一次，免得一直失败时反复重试。"""
+        """Rate-limited, so a chore that keeps failing doesn't spin."""
         thread, at = self.chores.get(name, (None, 0))
         if (thread and thread.is_alive()) or time.time() - at < (60 if name == "repos" else 2):
             return
@@ -87,10 +87,10 @@ class Daemon:
         os.remove(path)
         return True
 
-    # ---------- 看信箱 ----------
+    # ---------- Polling ----------
 
     def _is_due(self, config):
-        if self._take_note("poke"):  # 界面点“现在看”时放的
+        if self._take_note("poke"):  # dropped by the UI on "Check now"
             return True
         return time.time() - self.last_check >= check_interval(config)
 
@@ -116,14 +116,14 @@ class Daemon:
             self.presence_sent = (status, time.time())
 
     def _stay_offline(self, config):
-        """断开时告诉对方一声，之后不再碰网络。"""
+        """Tell the peer once that we're offline, then stay off the network."""
         if self.presence_sent[0] is None or self.presence_sent[0][0]:
             self._quietly(self._report_presence, config)
             self.presence_sent = ((False, config["accept"]), time.time())
         self.peer_presence_sha, self.last_check = None, 0.0
         self.link.update(link="off", error="", presence=None)
 
-    # ---------- 回对方 ----------
+    # ---------- Replying ----------
 
     def _is_busy(self):
         return self.worker is not None and self.worker.is_alive()
@@ -131,8 +131,12 @@ class Daemon:
     def _start_work(self, config):
         jobs = []
         if config["accept"]:
-            waiting = (job for job in unanswered(config) if self.retry_at.get(job[0], 0) < time.time())
-            jobs = list(waiting)[:MAX_PER_ROUND]
+            jobs = [job for job in unanswered(config) if self.retry_at.get(job[0], 0) < time.time()]
+            stale = [job for job in jobs if is_stale(config, *job)]
+            if stale:
+                self._run_in_background(self._skip_all, stale)
+                return
+            jobs = jobs[:MAX_PER_ROUND]
         if jobs:
             self._run_in_background(self._respond_all, jobs)
         elif self._is_summary_time(config):
@@ -142,6 +146,13 @@ class Daemon:
     def _run_in_background(self, target, *args):
         self.worker = threading.Thread(target=target, args=args, daemon=True)
         self.worker.start()
+
+    def _skip_all(self, jobs):
+        try:
+            skip_stale(jobs)
+        except Exception as error:
+            self.retry_at.update({job[0]: time.time() + RETRY_AFTER for job in jobs})
+            log("没推上去：%s" % error)
 
     def _respond_all(self, jobs):
         for job in jobs:
@@ -164,7 +175,7 @@ class Daemon:
         except Exception as error:
             log("%s 没成：%s" % (target.__name__, error))
 
-    # ---------- 写给界面 ----------
+    # ---------- State for the UI ----------
 
     def _write_state(self, config):
         threads, unread = conversations(config)

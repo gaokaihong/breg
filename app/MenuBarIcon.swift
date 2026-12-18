@@ -1,9 +1,10 @@
 import AppKit
 
-/// 菜单栏里的标志：连着的时候水一直在流，断开就停在完整的标志上。
+/// Menu bar mark: water keeps flowing while connected, and rests on the full mark when disconnected.
 ///
-/// 菜单栏只认按钮的图，图层动画在里面不会动，所以只能一张张换。每换一次系统都要重画一遍，
-/// 因此帧数压低、一圈的图只画一次、停住的那一段不换；没人看得见，或者在省电时，干脆不动。
+/// The menu bar only mirrors the button's image. Layer animations don't play there, so frames have to be swapped
+/// by hand, and every swap costs a system redraw. Hence: low fps, frames rendered once, no swaps while holding,
+/// and idle when nobody's looking or on Low Power Mode.
 final class MenuBarIcon {
     private static let framesPerSecond = 10.0
     private static let full = image(range: nil)
@@ -59,7 +60,7 @@ final class MenuBarIcon {
         index = 0
         guard shouldFlow else { return showFull() }
         let timer = Timer(timeInterval: 1 / Self.framesPerSecond, repeats: true) { [weak self] _ in self?.advance() }
-        timer.tolerance = 0.02  // 让系统把唤醒凑到一起，省电
+        timer.tolerance = 0.02  // let the system coalesce wakeups to save power
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -79,7 +80,7 @@ final class MenuBarIcon {
         isShowingFull = true
     }
 
-    /// 做成模板图，系统会按菜单栏的深浅自动上色。
+    /// Template image, so the system tints it to match the menu bar.
     private static func image(range: ClosedRange<CGFloat>?) -> NSImage {
         let side = 18
         let scale = 2

@@ -1,3 +1,3 @@
-"""BREG 后台程序。只用 Python 标准库，兼容 macOS 自带的 Python 3.9。"""
+"""BREG daemon and CLI. Standard library only; runs on the Python 3.9 that ships with macOS."""
 
-__version__ = "1.3.1"
+__version__ = "1.4.0"

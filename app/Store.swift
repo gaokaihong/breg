@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// 系统语言要从全局设置里读，因为下面会给自己另设一份字形顺序。
+/// Read the system language from the global domain, because main.swift overrides AppleLanguages for glyph selection.
 let systemLang =
     (CFPreferencesCopyValue(
         "AppleLanguages" as CFString, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
@@ -25,7 +25,7 @@ struct Session: Identifiable {
     let at: Date
 }
 
-/// 界面只做两件事：写 config.json，读 state.json。收发信箱、叫代理都在后台程序里。
+/// The UI does two things: write config.json and read state.json. Mailbox I/O and agent calls all live in the daemon.
 final class Store: ObservableObject {
     @Published var conf: JSON = [:]
     @Published var state: JSON = [:]
@@ -34,7 +34,7 @@ final class Store: ObservableObject {
     private var timer: Timer?
     private var confStamp = Date.distantPast, stateStamp = Date.distantPast
     var onChange: (() -> Void)?
-    /// 选文件夹：从哪里开始、选完回到哪一页、选中的交给谁。
+    /// Folder picker hook: start directory, page to return to, and a callback for the selection.
     var pickFolders: ((String?, Page, @escaping ([String]) -> Void) -> Void)?
 
     func start() {
@@ -59,7 +59,7 @@ final class Store: ObservableObject {
         onChange?()
     }
 
-    // 读写设置：path 用点号分层，例如 answer.model
+    // Config access. `path` is dot-separated, e.g. answer.model
     func value(_ path: String) -> Any? {
         var cur: Any? = conf
         for k in path.split(separator: ".") { cur = (cur as? JSON)?[String(k)] }
@@ -96,7 +96,7 @@ final class Store: ObservableObject {
         Binding(get: { self.int(p, d) }, set: { self.set(p, min(max($0, r.lowerBound), r.upperBound)) })
     }
 
-    // 语言
+    // Localization
     var zh: Bool {
         switch str("lang", "auto") {
         case "zh": return true
@@ -106,7 +106,7 @@ final class Store: ObservableObject {
     }
     func t(_ z: String, _ e: String) -> String { zh ? z : e }
 
-    // 状态
+    // State
     var on: Bool { bool("connected", true) }
     var me: String { str("me_name", "Me") }
     var peer: String { str("peer_name", "Peer") }
@@ -153,7 +153,7 @@ final class Store: ObservableObject {
 
     enum PeerStatus { case online, notAnswering, offline, neverSeen }
 
-    /// 对方那边开没开：十分钟报一次，二十分钟没消息就当不在。
+    /// Peer presence. Heartbeat every 10 minutes; treated as offline after 20 minutes of silence.
     var peerStatus: PeerStatus {
         guard let presence = state["presence"] as? JSON, let at = num(presence["at"]) else { return .neverSeen }
         let isFresh = Date().timeIntervalSince1970 - at < 1200
@@ -190,7 +190,7 @@ final class Store: ObservableObject {
             }
         }
     }
-    /// 完整的时间，精确到秒。记录里带时区，这里换算成本机时间。
+    /// Full timestamp down to the second, converted from the record's UTC offset to local time.
     func fullTime(_ stamp: Any?) -> String? {
         guard let text = stamp as? String, let date = ISO8601DateFormatter().date(from: text) else { return nil }
         let format = DateFormatter()

@@ -4,4 +4,4 @@ target-version = "py39"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
-ignore = ["E501", "UP031", "B904", "SIM105", "SIM115"]  # 中文长句不折行；其余为风格取舍
+ignore = ["E501", "UP031", "B904", "SIM105", "SIM115"]  # long CJK strings can't wrap; the rest is taste

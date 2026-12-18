@@ -1,7 +1,7 @@
 import AppKit
 
-/// 界面大小分三档，在设置里选。间距、控件按档位缩放；字缩得少一些，小档也看得清。
-/// 字的基准跟随系统设置里的文字大小。
+/// Three UI sizes, picked in settings. Spacing and controls scale fully; text scales less so the small size stays
+/// readable. The text baseline follows the system text size.
 enum Metrics {
     enum Size: String, CaseIterable {
         case small, medium, large
@@ -12,7 +12,7 @@ enum Metrics {
     static var systemText: CGFloat { NSFont.preferredFont(forTextStyle: .body).pointSize / 13 }
 }
 
-/// 间距和控件的尺寸。
+/// Scaled spacing and control size.
 func ui(_ value: CGFloat) -> CGFloat { (value * Metrics.size.layout * 2).rounded() / 2 }
-/// 字的大小。
+/// Scaled font size.
 func pt(_ value: CGFloat) -> CGFloat { value * Metrics.size.text * Metrics.systemText }

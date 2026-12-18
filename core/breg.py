@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""BREG 命令行入口。平时用菜单栏挂件就够，这里是给挂件、钩子和代理调用的。
+"""BREG command line entry point. The menu bar app covers daily use; this is for the app, the hooks and agents.
 
-breg.py ask "问题" [--wait]        点名问对方一句
-breg.py milestone "一句话"         记一条里程碑
-breg.py daily                      现在就发一页小结
-breg.py seen                       把收到的回复都标成看过
-breg.py hooks install|remove       装、卸旁听用的钩子
-breg.py update check|apply         看有没有新版本、安装
-breg.py serve                      常驻后台（由系统自启）
+breg.py ask "question" [--wait]    ask the peer directly
+breg.py milestone "one line"       log a milestone
+breg.py daily                      send a daily summary right now
+breg.py seen                       mark all replies as read
+breg.py hooks install|remove       add or remove the agent hooks
+breg.py update check|apply         check for and install a new version
+breg.py serve                      run the daemon (started by launchd)
 """
 
 import json
@@ -57,7 +57,7 @@ def mark_seen():
 
 
 def run_hook(command):
-    """钩子出什么问题都不能影响用户的代理，只记日志。"""
+    """Hooks must never break the user's agent, so every failure is logged and swallowed."""
     from breglib import hooks
 
     raw = sys.stdin.read()
@@ -73,7 +73,7 @@ def run_hook(command):
     except Exception as error:
         log("%s：%r" % (command, error))
     if command == "hook-stop":
-        print('{"continue": true}')  # 这个事件要求输出合法的 JSON
+        print('{"continue": true}')  # this event requires valid JSON on stdout
 
 
 def main(args):
@@ -111,6 +111,6 @@ def main(args):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except RuntimeError as failure:  # 预料之中的失败：断网、断开、没权限
+    except RuntimeError as failure:  # expected failures: offline, disconnected, no permission
         print(failure)
         sys.exit(1)

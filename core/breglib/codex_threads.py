@@ -1,7 +1,8 @@
-"""Codex 的过往对话。
+"""Past Codex conversations.
 
-Codex 把所有项目的对话放在一起，旧的还压缩过，没法按文件夹放行。所以用它官方的接口（codex app-server）
-列出对话，只把开放位置里的取成文字，按文件夹分开放在 ~/.breg/history。只留我说的话和代理的回答，不要中间过程。
+Codex stores every project's conversations together, and compresses old ones, so there's no folder to allow-list.
+Instead we go through the official API (codex app-server), export only what's in scope as plain text, and keep it
+per folder under ~/.breg/history. Just the user's messages and the agent's replies, no intermediate steps.
 """
 
 import json
@@ -21,13 +22,13 @@ MAX_MESSAGE_CHARS = 6000
 
 
 class AppServer:
-    """和 codex app-server 说话：一行一个 JSON，按编号对应回答。"""
+    """Minimal codex app-server client: one JSON object per line, responses matched by id."""
 
     def __init__(self, binary, seconds):
         self._count = 0
         pipe, quiet = subprocess.PIPE, subprocess.DEVNULL
         self._process = subprocess.Popen([binary, "app-server"], stdin=pipe, stdout=pipe, stderr=quiet, text=True)
-        self._timer = threading.Timer(seconds, self._process.kill)  # 卡住了也能出来
+        self._timer = threading.Timer(seconds, self._process.kill)  # so a hang can't block us forever
         self._timer.daemon = True
 
     def __enter__(self):
@@ -58,7 +59,7 @@ class AppServer:
 
 
 def recent_threads(server):
-    """最近的对话，新的在前。只有人开的对话，不含自动跑的。"""
+    """Recent conversations, newest first. Interactive ones only, no automated runs."""
     found, cursor = [], None
     while len(found) < MAX_THREADS:
         page = server.call("thread/list", limit=100, **({"cursor": cursor} if cursor else {}))
@@ -70,7 +71,7 @@ def recent_threads(server):
 
 
 def sync_history(config, scope, binary):
-    """把开放位置里改动过的对话取成文字，返回这一次可以读的目录。"""
+    """Export in-scope conversations that changed since last time. Returns the folders readable for this reply."""
     index_path = run_path("codex_history.json")
     index, deadline = read_json(index_path, {}), time.time() + SYNC_SECONDS - 5
     folders = set()

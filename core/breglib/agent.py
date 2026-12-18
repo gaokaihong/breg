@@ -1,4 +1,4 @@
-"""无界面、只读地叫一次本机的代理（Claude Code 或 Codex），锁在开放范围里。"""
+"""Runs the local agent (Claude Code or Codex) once: headless, read-only, and locked to the access scope."""
 
 import json
 import os
@@ -18,7 +18,7 @@ from breglib.lock import (
     codex_user_settings,
 )
 
-# 钩子看到这个环境变量就退出：替人回答的代理，自己不会再触发旁听。
+# Hooks bail out when they see this variable, so an agent answering for someone never triggers sharing itself.
 AGENT_MARK = "BREG_AGENT"
 
 RULES = """铁律：
@@ -60,7 +60,7 @@ CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 
 def ask_agent(kind, text, timeout):
-    """叫一次代理。返回 (回答, 实际用的模型)，没答成就抛 RuntimeError。"""
+    """One agent run. Returns (answer, model actually used); raises RuntimeError if there's no answer."""
     config = load_config()
     binary = find_binary(config)
     refresh_repos(config)
@@ -74,9 +74,9 @@ def ask_agent(kind, text, timeout):
 
 
 def available_models(config):
-    """设置页里可选的模型。
+    """Models offered in settings.
 
-    Claude 用档位名，命令行会自动跟到该档最新的一版；Codex 读它自己定期刷新的清单。
+    Claude uses tier aliases, which the CLI resolves to the latest release; Codex has a catalog it refreshes itself.
     """
     if config["harness"] == "claude":
         return [{"id": i, "name": name, "efforts": CLAUDE_EFFORTS} for i, name in CLAUDE_MODELS]
@@ -110,7 +110,7 @@ def find_binary(config):
 
 def _system_prompt(kind, config):
     prompt = PROMPTS[kind].replace("{me}", config["me_name"]).replace("{peer}", config["peer_name"])
-    guide = os.path.join(HOME, "guide.md")  # 各人自己写：资料在哪、先查什么
+    guide = os.path.join(HOME, "guide.md")  # user-written: where things live and what to check first
     if os.path.exists(guide):
         with open(guide, encoding="utf-8") as file:
             prompt += "\n\n本机的资料在哪、先查什么：\n" + file.read()
@@ -125,11 +125,12 @@ def _scope_note(scope, history):
 
 
 def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env):
-    """两层：只给读、搜、列三个工具，它没法执行命令或写文件；外面再套系统沙箱，范围外的读不到。"""
+    """Two layers: only Read/Grep/Glob, so it can't run commands or write files, and the macOS sandbox around it
+    for everything out of scope."""
     history, hidden = claude_history(config, scope)
     main_folder = scope["read"][0]
     if not any(os.path.basename(folder) == claude_slug(main_folder) for folder in history):
-        env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"  # 过往对话和记忆没开放，就别自动带进来
+        env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"  # history is closed here, so don't let memory load on its own
     system_prompt += _scope_note(scope, history)
 
     command = claude_sandbox(scope, history, hidden, binary) + [binary, "-p", "--output-format", "json"]
@@ -163,17 +164,18 @@ def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env
 
 
 def _claude_settings(scope, hidden):
-    settings = read_json(os.path.join(HOME, "readonly.json"), {})  # 各人自己写：哪些位置不许读
+    settings = read_json(os.path.join(HOME, "readonly.json"), {})  # user-written: extra deny rules
     permissions = settings.setdefault("permissions", {})
     permissions["deny"] = permissions.get("deny", []) + claude_deny_rules(scope, hidden)
-    return json.dumps(settings, ensure_ascii=False)  # 直接传内容：写成文件的话，沙箱会连它一起拦
+    return json.dumps(settings, ensure_ascii=False)  # pass inline; as a file, the sandbox would block it too
 
 
 def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env):
-    """个人设置一概不用，权限只按开放范围给。先试锁没锁住，再让它回答。"""
+    """Ignores the user's own config; permissions come from the access scope alone. The lock is verified before
+    every run."""
     try:
         history = sync_history(config, scope, binary)
-    except (OSError, RuntimeError, ValueError) as error:  # 取不到旧对话也能答，只是知道得少
+    except (OSError, RuntimeError, ValueError) as error:  # missing history only means a less informed answer
         log("没取到 Codex 的过往对话：%s" % error)
         history = []
     permissions = codex_permissions(scope, history)

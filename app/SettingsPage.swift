@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 设置。模型、档位、上限只管自己这边的代理，对方那边由对方定。
+/// Settings. Model, effort and caps apply to our own agent only; the peer sets theirs.
 struct SettingsPage: View {
     @ObservedObject var store: Store
     @Binding var page: Page
@@ -39,9 +39,27 @@ struct SettingsPage: View {
             agent("answer", store.t("回答提问", "Answers"), store.t("要查得全，用中档就好", "Needs thorough lookup"), 40)
             Separator()
             agent("reflect", store.t("旁听评论", "Comments"), store.t("次数多，用低档省额度", "Frequent, so keep effort low"), 80)
+            SettingRow(
+                title: store.t("过期的不评", "Skip stale turns"),
+                note: store.t("离线时攒下的。点名问的照样答", "Piled up while offline. Direct questions still get answers")
+            ) { SwitchControl(l: store.t("过期的不评", "Skip stale turns"), on: store.bind("expire.on", true)) }
+            if store.bool("expire.on", true) {
+                SettingRow(title: store.t("超过", "Older than")) {
+                    HStack(spacing: ui(6)) {
+                        NumberField(
+                            v: store.bind("expire.value", 24, 1...999), range: 1...999,
+                            label: store.t("超过多久算过期", "Stale after"))
+                        Picker("", selection: store.bind("expire.unit", "h")) {
+                            Text(store.t("小时", "hr")).tag("h")
+                            Text(store.t("天", "day")).tag("d")
+                            Text(store.t("周", "wk")).tag("w")
+                        }.labelsHidden().frame(width: ui(76)).controlSize(.small)
+                    }
+                }
+            }
             Text(
                 store.t(
-                    "模型和上限只管我这边的代理，\(store.peer) 改不了；对方那边由对方定。",
+                    "这几项只管我这边的代理，\(store.peer) 改不了；对方那边由对方定。",
                     "These apply to my agent only. \(store.peer) sets their own.")
             ).font(.system(size: pt(11))).foregroundStyle(.secondary).padding(.top, ui(4)).fixedSize(
                 horizontal: false, vertical: true)

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 一个可以开放的位置。设置里存的是开关，名字、worktree 这些现状由后台查好。
+/// A place that can be opened up to the peer. config.json only holds the switches; live info (name, worktrees)
+/// comes from the daemon.
 struct Place {
     struct Worktree {
         let path, branch: String
@@ -18,14 +19,16 @@ struct Place {
     var icon: String { isCloud ? "cloud" : isRepository ? "arrow.triangle.branch" : "folder" }
 }
 
-/// 开放范围的读和改。规则在后台的 access.py：越具体的越优先，所以“关掉里面一层”就是再记一条关着的。
+/// Reads and edits the access scope. The rules live in access.py: most specific path wins, so closing a
+/// subfolder is just another entry with `on: false`.
 extension Store {
     private var items: [JSON] { value("access") as? [JSON] ?? [] }
     private func save(_ items: [JSON]) { set("access", items) }
     private func path(_ item: JSON) -> String { item["path"] as? String ?? "" }
     private func flag(_ item: JSON, _ key: String) -> Bool { (item[key] as? NSNumber)?.boolValue ?? false }
 
-    /// 列表第一层：直接选的位置。包在别的位置里、又关着的，是“里面不开放的一层”，到下一页再看。
+    /// Top level of the list: places picked directly. Closed entries nested inside another place show up one page
+    /// deeper.
     var topPlaces: [Place] {
         let described = state["access"] as? JSON ?? [:]
         return items.filter { !isInnerClosed($0) }.map { item in
@@ -94,7 +97,7 @@ extension Store {
         let rest = items.filter { self.path($0) != path }
         save(rest + [["path": path, "on": true, "listen": true, "history": true]])
     }
-    /// 移除时，连同里面单独关掉的几层一起去掉。
+    /// Also drops any closed subfolders nested inside.
     func removePlace(_ path: String) {
         save(items.filter { self.path($0) != path && !(self.path($0).hasPrefix(path + "/") && !flag($0, "on")) })
     }
@@ -112,7 +115,7 @@ extension Store {
         return true
     }
 
-    // 里面单独关掉的一层
+    // Closed entries nested inside an open place
     func isClosed(_ target: String) -> Bool { items.contains { path($0) == target && !flag($0, "on") } }
     func setClosed(_ target: String, _ isClosed: Bool) {
         let rest = items.filter { path($0) != target }
@@ -122,7 +125,7 @@ extension Store {
         items.filter { !flag($0, "on") }.map(path).filter { $0.hasPrefix(outer + "/") }.sorted()
     }
 
-    /// 单个对话：单独点过的以点的为准，其余跟着所在的文件夹。
+    /// Per-conversation override. No override means it follows its folder.
     func bindConversation(_ session: Session) -> Binding<Bool> {
         let ids = { (key: String) in self.value(key) as? [String] ?? [] }
         let followsFolder = bindPlace(session.place, "listen").wrappedValue
@@ -136,7 +139,7 @@ extension Store {
             })
     }
 
-    /// 主页和设置里那一行的概况。第二项为真时要提醒。
+    /// One-line summary for the main and settings pages. The second value is true when it needs the user's attention.
     var accessSummary: (String, Bool) {
         let open = topPlaces.filter(\.isOn).count
         if open == 0 { return (t("还没选，点这里", "None yet. Choose"), true) }

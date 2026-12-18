@@ -1,4 +1,5 @@
-"""给界面列出可以开放的位置：代理最近在哪些文件夹里干过活。只列名字和时间，不读内容。"""
+"""Lists places the user might open up: folders their agent worked in recently. Names and times only, never
+content."""
 
 import os
 import re
@@ -9,7 +10,7 @@ from breglib.codex_threads import AppServer, recent_threads
 from breglib.config import HOME, log, read_json
 
 MAX_PLACES = 12
-# 临时目录、代理自己的草稿区、Codex 给“不属于任何项目的聊天”自动建的文件夹，都不值得列
+# Not worth listing: temp dirs, agent scratch space, and the folders Codex creates for chats without a project
 SKIP = re.compile(
     r"^(/private)?/(tmp|var)/|/scratch-workspaces/|/Library/|"
     r"/\.(claude|codex|breg)(/|$)|/Documents/Codex/\d{4}-"
@@ -17,7 +18,7 @@ SKIP = re.compile(
 
 
 def recent_places(config, binary):
-    """[{"path", "at", "repo"}]，新的在前。同一个仓库里的子文件夹和 worktree 归到仓库。"""
+    """[{"path", "at", "repo"}], newest first. Subfolders and worktrees roll up to their repo."""
     used = _claude_folders() if config["harness"] == "claude" else _codex_folders(binary)
     latest = {}
     for folder, at in used.items():
@@ -29,12 +30,12 @@ def recent_places(config, binary):
             continue
         latest[place] = (max(at, latest.get(place, (0,))[0]), bool(root))
     rows = [{"path": path, "at": int(at), "repo": repo} for path, (at, repo) in latest.items()]
-    rows = [row for row in rows if find_item(config, row["path"]) is None]  # 已经在管的不再列
+    rows = [row for row in rows if find_item(config, row["path"]) is None]  # already managed
     return sorted(rows, key=lambda row: -row["at"])[:MAX_PLACES]
 
 
 def describe_items(config):
-    """每个开放项现在的样子：在不在、有几个 worktree、云端仓库取到没有。"""
+    """Live status of each entry: does it exist, its worktrees, and any clone error."""
     described = {}
     for item in config["access"]:
         path = real(item["path"])
@@ -49,7 +50,7 @@ def describe_items(config):
 
 
 def _repository(folder):
-    """所在仓库的主目录。worktree 也归到它的主仓库。"""
+    """Main checkout of the repo this folder belongs to. Worktrees resolve to it too."""
     command = ["git", "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=5)
@@ -65,7 +66,7 @@ def _claude_folders():
         try:
             folders[folder] = os.path.getmtime(os.path.join(CLAUDE_PROJECTS, claude_slug(folder)))
         except OSError:
-            continue  # 没留下对话的，多半是很久以前的
+            continue  # no transcripts left, probably ancient
     return folders
 
 

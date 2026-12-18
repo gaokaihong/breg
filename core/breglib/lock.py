@@ -1,7 +1,8 @@
-"""把替我回答的代理锁在开放范围里。
+"""Locks the answering agent inside the access scope.
 
-靠系统拦，不靠提示词自觉：范围之外的文件，代理所在的进程读不到。
-Claude Code 外面套一层 macOS 沙箱；Codex 的命令本来就在它自己的沙箱里跑，再套会冲突，用它自带的权限档。
+Enforced by the OS, not by the prompt: the agent's process simply can't read files out of scope.
+Claude Code gets wrapped in the macOS sandbox. Codex already sandboxes its commands and sandboxes don't nest,
+so there we use its own permission profiles.
 """
 
 import json
@@ -12,12 +13,13 @@ import subprocess
 from breglib.config import run_path
 
 SANDBOX = "/usr/bin/sandbox-exec"
-# 家目录里以点开头的多是程序自己要用的，放行；其中存着密钥或别的项目记录的，再单独关掉
+# Dotfiles in $HOME are mostly tool config, so allow them, then deny the ones holding secrets or other projects'
+# history
 PRIVATE = [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".config/gh", ".codex", ".breg", ".zsh_history"]
 PRIVATE += [".bash_history", ".claude/projects", ".claude/history.jsonl", ".claude/file-history", ".claude/plans"]
 PRIVATE += [".claude/paste-cache", ".claude/shell-snapshots", ".claude/todos", ".claude/tasks"]
 
-# Codex 里绕得过沙箱、或者会带进别处内容的功能
+# Codex features that bypass the sandbox or pull in outside content
 CODEX_OFF = ["apps", "plugins", "memories", "computer_use", "browser_use", "browser_use_external", "in_app_browser"]
 CODEX_OFF += ["view_image", "image_generation", "multi_agent", "hooks", "shell_snapshot"]
 PROFILE = "breg"
@@ -31,7 +33,8 @@ def _quote(path):
 
 
 def claude_sandbox(scope, history, hidden, binary):
-    """macOS 沙箱的规则。后写的盖过先写的。只管读内容，不管查文件名，否则连路径都走不通。"""
+    """macOS sandbox rules; the last match wins. Only file contents are gated, not metadata, or path lookups
+    would fail."""
     home = os.path.realpath(os.path.expanduser("~"))
     rules = ["(version 1)", "(allow default)"]
     rules.append('(deny file-read-data (subpath %s) (subpath "/Volumes") (subpath "/Users"))' % _quote(home))
@@ -49,7 +52,8 @@ def claude_sandbox(scope, history, hidden, binary):
 
 
 def claude_deny_rules(scope, hidden):
-    """Claude 自己的禁读规则，是第二层。它的“禁”不能被里面再打开的一层盖过，那种情况只靠沙箱。"""
+    """Second layer: Claude's own deny rules. Its deny always wins, so a folder reopened inside a closed one is
+    left to the sandbox."""
     walls = [path for path in scope["deny"] if not any(p.startswith(path + "/") for p in scope["read"])]
     return ["Read(/%s/**)" % path for path in walls] + ["Read(/%s)" % path for path in hidden]
 
@@ -58,7 +62,7 @@ def claude_deny_rules(scope, hidden):
 
 
 def codex_permissions(scope, history):
-    """权限档：默认什么都读不到，只放行开放的位置，不许写，不许联网。"""
+    """Permission profile: nothing is readable by default, open places are allow-listed, no writes, no network."""
     rules = {":root": "deny", ":minimal": "read"}
     rules.update({path: "read" for path in scope["read"] + history})
     rules.update({path: "deny" for path in scope["deny"]})
@@ -69,7 +73,8 @@ def codex_permissions(scope, history):
 
 
 def check_codex_lock(binary, permissions, scope):
-    """回答之前先试一次：范围外的读不到，范围内的读得到。没锁住就不回答。不叫模型，不花额度。"""
+    """Preflight before every reply: out of scope must fail, in scope must work. If the lock doesn't hold, don't
+    answer. No model call, no quota."""
     canary = run_path("lock_canary.txt")
     with open(canary, "w") as file:
         file.write("canary\n")
@@ -86,7 +91,8 @@ def check_codex_lock(binary, permissions, scope):
 
 
 def codex_user_settings(path="~/.codex/config.toml"):
-    """个人设置整个不用，免得带进额外的权限和接口；只留下“用哪家的模型、连哪里”。"""
+    """Drop the user's config so no extra permissions or tools leak in. Keep only which model to use and where
+    to reach it."""
     try:
         with open(os.path.expanduser(path), encoding="utf-8") as file:
             lines = file.read().splitlines()

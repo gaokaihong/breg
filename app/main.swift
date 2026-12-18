@@ -34,7 +34,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         menuBarIcon.setFlowing(s.on && !bad)
         item.button?.title = bad ? " !" : s.unread > 0 ? " \(s.unread)" : ""
     }
-    /// 把底色铺到弹窗自己的外框里，这样顶上的小箭头也是同一个颜色；留一点透明，透出磨砂玻璃。
+    /// Tint the popover's own frame so the arrow matches the content. Slightly translucent to keep the frosted look.
     private func tintFrame() {
         guard let frame = pop.contentViewController?.view.superview else { return }
         let tint = NSHostingView(rootView: FrameTint())
@@ -58,7 +58,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pop.contentViewController?.view.window?.makeKey()
         store.poke()
     }
-    /// 选文件夹的窗口一出来，弹窗会自己收起，所以选完再打开，回到原来那一页。
+    /// The open panel dismisses the popover, so reopen it on the same page afterwards.
     private func pickFolders(from start: String?, then page: Page, _ done: @escaping ([String]) -> Void) {
         pop.performClose(nil)
         let panel = NSOpenPanel()
@@ -78,7 +78,7 @@ private struct FrameTint: View {
     var body: some View { Palette.base.opacity(0.88).ignoresSafeArea() }
 }
 
-/// 程序图标：浅底色块上放标志。build.sh 用它生成各种尺寸。
+/// App icon: the mark on a tinted tile. build.sh renders every size from this.
 func saveIcon(to path: String) {
     let side = 1024
     let context = CGContext(
@@ -98,7 +98,7 @@ func saveIcon(to path: String) {
     savePNG(context.makeImage()!, to: path)
 }
 
-/// 会动的标志，一圈，写成 APNG 放在说明文档里。
+/// One loop of the animated mark, as an APNG for the README.
 func saveAnimation(to path: String) {
     let side = 240
     let frames = 72
@@ -130,7 +130,7 @@ func savePNG(_ image: CGImage, to path: String) {
         to: URL(fileURLWithPath: path))
 }
 
-/// 出图自检：--snapshot 目录。读 BREG_HOME 里的样例数据，不碰真设置。
+/// Offscreen rendering for visual checks: --snapshot DIR. Reads sample data from BREG_HOME, never the real config.
 func snapshot(_ dir: String) {
     let s = Store()
     s.reload()
@@ -174,13 +174,13 @@ func snapshot(_ dir: String) {
     shot("main_off", .main, false)
 }
 
-/// 取命令行里某个选项后面的值。
+/// Value following a command-line flag.
 func option(_ name: String) -> String? {
     guard let i = CommandLine.arguments.firstIndex(of: name), i + 1 < CommandLine.arguments.count else { return nil }
     return CommandLine.arguments[i + 1]
 }
 
-// 汉字一律用简体字形，否则英文系统上逗号句号会居中
+// Force Simplified Chinese glyphs; on English systems CJK commas and periods would otherwise render centered
 UserDefaults.standard.set(["zh-Hans", "en"], forKey: "AppleLanguages")
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

@@ -1,9 +1,9 @@
-"""信箱：一个共用的 Git 仓库，既是通道，也是带时间的记录。
+"""The mailbox: a shared Git repo that doubles as transport and a timestamped log.
 
-    q/<收件人>/  点名问的问题        a/<答的人>/  回答，文件名和问题相同
-    r/<收件人>/  旁听送来的一轮内容   c/<评的人>/  评论，文件名和送件相同
+    q/<recipient>/  direct questions          a/<author>/  answers, same filename as the question
+    r/<recipient>/  shared turns              c/<author>/  comments, same filename as the turn
 
-只有 q 和 r 会叫醒代理，a 和 c 不触发任何东西，所以两个代理聊不起来。
+Only q and r wake an agent. a and c trigger nothing, so the two agents can't get into a loop.
 """
 
 import glob
@@ -13,12 +13,13 @@ import re
 import subprocess
 import time
 from collections import namedtuple
+from datetime import datetime
 
 from breglib.config import FileLock, load_config, read_json, run_path
 from breglib.record import now, split_record, with_record
 
 GIT_ENV = {
-    "GIT_TERMINAL_PROMPT": "0",  # 后台没人能输密码，连不上就直接报错
+    "GIT_TERMINAL_PROMPT": "0",  # nobody is there to type a password, so fail fast
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=10",
 }
 PUSH_ATTEMPTS = 4
@@ -54,7 +55,7 @@ def pull():
 
 
 def publish(files, message):
-    """写入、提交、推送。files 是 {相对路径: 内容}。对方刚好也在推时，合并后重试。"""
+    """Write, commit, push. files is {relative path: content}. If the peer pushed first, rebase and retry."""
     box = load_config()["box"]
     with FileLock("box"):
         _pull_unlocked()
@@ -75,17 +76,17 @@ def publish(files, message):
 
 
 def remote_refs(peer):
-    """只问版本号，不取内容，几秒问一次也不费事。返回 {引用名: 版本号}。"""
+    """Ask for ref hashes only, no content, so polling every few seconds is cheap. Returns {ref: hash}."""
     output = git("ls-remote", "origin", "refs/heads/main", "refs/presence/" + peer).stdout
     rows = (line.split("\t") for line in output.splitlines() if "\t" in line)
     return {ref: sha for sha, ref in rows}
 
 
-# ---------- 在线状态 ----------
+# ---------- Presence ----------
 
 
 def push_presence(config):
-    """告诉对方我这边开没开。放在单独的引用里，不进往来记录。"""
+    """Tell the peer whether we're on. Uses its own ref to stay out of the log."""
     status = {"at": int(time.time()), "on": config["connected"], "accept": config["accept"]}
     with FileLock("box"):
         tree = subprocess.run(
@@ -105,7 +106,7 @@ def read_presence(peer):
         return None
 
 
-# ---------- 文件名：20261218-153000_几个字的题目.md ----------
+# ---------- Filenames: 20261218-153000_short-title.md ----------
 
 
 def new_name(title):
@@ -117,18 +118,28 @@ def title_of(name):
     return re.sub(r"^\d{8}-\d{6}_?", "", name[:-3]).strip("_") or "…"
 
 
-def sent_at(name):
+def sent_time(record, name):
+    """Epoch seconds. Trust the record: it carries a UTC offset, while the filename is the sender's
+    local clock and can be half a day off when the two sides are in different time zones."""
+    try:
+        return int(datetime.fromisoformat(record["sent_at"]).timestamp())
+    except (KeyError, TypeError, ValueError):
+        return _time_in_name(name)
+
+
+def _time_in_name(name):
     try:
         return int(time.mktime(time.strptime(name[:15], "%Y%m%d-%H%M%S")))
     except ValueError:
         return 0
 
 
-# ---------- 收发 ----------
+# ---------- Sending and receiving ----------
 
 
 def send(inbox, title, body, kind, about=None):
-    """往对方的收件夹放一个文件，返回文件名。about 是这条话的来历，比如在哪个对话里说的。"""
+    """Drop a file in the peer's inbox and return its name. `about` says where it came from, e.g. which
+    conversation."""
     config = load_config()
     if not config["connected"]:
         raise RuntimeError("现在是断开的，先打开连接")
@@ -141,7 +152,7 @@ def send(inbox, title, body, kind, about=None):
 
 
 def wait_for_reply(outbox, name, seconds):
-    """等对方的回复出现。等不到返回 None，回复以后到了仍会出现在挂件里。"""
+    """Wait for the peer's reply. Returns None on timeout; a late reply still shows up in the app."""
     config = load_config()
     path = os.path.join(config["box"], outbox, config["peer"], name)
     deadline = time.time() + seconds
@@ -152,12 +163,12 @@ def wait_for_reply(outbox, name, seconds):
         try:
             pull()
         except RuntimeError:
-            pass  # 断一下网不要紧，接着等
+            pass  # a brief network drop is fine, keep waiting
     return None
 
 
 def unanswered(config):
-    """对方发来、我还没回的。返回 [(文件名, 路径, 通道)]，旧的在前。"""
+    """Items from the peer we haven't replied to, oldest first: [(filename, path, channel)]."""
     found = []
     for channel in CHANNELS:
         for path in glob.glob(os.path.join(config["box"], channel.inbox, config["side"], "*.md")):
@@ -168,7 +179,7 @@ def unanswered(config):
 
 
 def read_text(path, limit=None):
-    """读正文，去掉注释。文件不在返回 None。"""
+    """File content without HTML comments, or None if the file is missing."""
     try:
         with open(path, encoding="utf-8", errors="ignore") as file:
             return re.sub(r"<!--.*?-->", "", file.read(), flags=re.S).strip()[:limit]
@@ -177,28 +188,33 @@ def read_text(path, limit=None):
 
 
 def is_quiet(reply):
-    """旁听时没有可说的。这种不提醒，也不交给代理。"""
+    """The agent had nothing to add. No notification, and it isn't passed on to our agent."""
     return bool(reply) and reply.replace(" ", "").startswith(NOTHING_TO_ADD)
 
 
-# ---------- 给界面看的往来 ----------
+# ---------- Exchanges for the UI ----------
 
 
 def conversations(config, limit=30, scan=200):
-    """把一问一答配成对，新的在前。返回 (列表, 没看过的条数)。"""
+    """Pair up questions and replies, newest first. Returns (items, unread count)."""
     seen = set(read_json(run_path("seen.json"), []))
     entries = []
     for owner, direction in ((config["peer"], "out"), (config["side"], "in")):
         for channel in CHANNELS:
             for path in glob.glob(os.path.join(config["box"], channel.inbox, owner, "*.md")):
                 name = os.path.basename(path)
-                entries.append((sent_at(name), name, direction, owner, channel, path))
-    entries.sort(key=lambda entry: entry[:2], reverse=True)
+                entries.append((_time_in_name(name), name, direction, owner, channel, path))
+    # The filename time is only good enough to pick the newest batch without opening every file
+    entries = sorted(entries, key=lambda entry: entry[:2], reverse=True)[:scan]
+    dated = []
+    for _, name, direction, owner, channel, path in entries:
+        ask_record, ask = split_record(read_text(path, MAX_SHOWN_CHARS))
+        dated.append((sent_time(ask_record, name), name, direction, owner, channel, ask_record, ask))
+    dated.sort(key=lambda entry: entry[:2], reverse=True)
 
     items, unread = [], 0
-    for at, name, direction, owner, channel, path in entries[:scan]:
+    for at, name, direction, owner, channel, ask_record, ask in dated:
         key = "%s/%s/%s" % (channel.outbox, owner, name)
-        ask_record, ask = split_record(read_text(path, MAX_SHOWN_CHARS))
         reply_text = read_text(os.path.join(config["box"], key), MAX_SHOWN_CHARS)
         reply_record, reply = split_record(reply_text) if reply_text else ({}, None)
         quiet = is_quiet(reply)

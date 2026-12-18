@@ -33,7 +33,7 @@ struct RootView: View {
                 case .thread(let id):
                     SubPage(store: store, title: "", back: { page = .main }) { ConversationPage(store: store, id: id) }
                 }
-            }.id(Metrics.size)  // 换大小时整页重画
+            }.id(Metrics.size)  // rebuild the whole page when the size changes
             if let m = store.toast {
                 Text(m).font(.system(size: pt(12))).foregroundStyle(Color(nsColor: .windowBackgroundColor)).padding(
                     .horizontal, ui(12)
@@ -51,13 +51,13 @@ struct RootView: View {
         .onChange(of: page) { _ in calm() }.onAppear { if page != .main { calm() } }
         .animation(.easeOut(duration: 0.16), value: store.toast)
     }
-    /// 进设置页时别自动选中第一个输入框，免得误改数字。
+    /// Keep the first text field from grabbing focus when a page opens, so nobody edits a number by accident.
     func calm() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { NSApp.windows.forEach { $0.makeFirstResponder(nil) } }
     }
 }
 
-/// 主页：连接、问一句、对方什么时候开口、最近往来。
+/// Main page: connection, quick question, when the peer speaks up, recent exchanges.
 struct MainPage: View {
     @ObservedObject var store: Store
     @Binding var page: Page
@@ -105,7 +105,7 @@ struct MainPage: View {
             }
         }
     }
-    /// 左上角的图标只说一件事：我这边连着，还是断开了。
+    /// The top-left icon says one thing only: is my side connected or not.
     var connectionIcon: some View {
         let isLinked = store.on && !["error", "stopped"].contains(store.link)
         return Image(systemName: isLinked ? "personalhotspot" : "personalhotspot.slash")
@@ -235,7 +235,7 @@ struct MainPage: View {
     }
 }
 
-/// 进“开放范围”的那一行，主页和设置里都有。
+/// Entry row for the access scope, used on both the main and settings pages.
 struct AccessLink: View {
     @ObservedObject var store: Store
     let open: () -> Void
@@ -254,7 +254,7 @@ struct AccessLink: View {
     }
 }
 
-/// 对方在不在：在线是实心的绿点，不在是空心的圈。
+/// Peer presence: solid green dot when online, hollow ring when not.
 struct PresenceDot: View {
     let isOnline: Bool
     var body: some View {
@@ -265,7 +265,7 @@ struct PresenceDot: View {
     }
 }
 
-/// 往来列表里的一行，没看过的前面有圆点。
+/// A row in the exchange list. Unread ones get a leading dot.
 struct ConversationRow: View {
     @ObservedObject var store: Store
     let t: Conversation

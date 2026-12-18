@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 开放范围：勾上的位置，对方问得到；没勾的，我的代理读不到。开关一拨就生效，不用保存。
+/// Access scope. The peer can ask about anything switched on; our agent can't read the rest. Takes effect
+/// immediately, no save step.
 struct AccessPage: View {
     @ObservedObject var store: Store
     @Binding var page: Page
@@ -94,7 +95,7 @@ struct AccessPage: View {
     }
 }
 
-/// 一个位置：图标、名字、在哪里、开关。点名字进去看下一层。
+/// One place: icon, name, location, switch. Click the name to drill down.
 struct PlaceRow: View {
     @ObservedObject var store: Store
     let place: Place
@@ -135,7 +136,7 @@ struct PlaceRow: View {
     }
 }
 
-/// 一个位置里面的几层：旁听、过往对话、worktree、单独关掉的子文件夹、单个对话。
+/// The layers inside a place: sharing, past conversations, worktrees, closed subfolders, single conversations.
 struct PlacePage: View {
     @ObservedObject var store: Store
     @Binding var page: Page

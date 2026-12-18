@@ -1,6 +1,6 @@
-"""设置、状态文件和进程间的锁。
+"""Config, state files and cross-process locks.
 
-界面只写 config.json、只读 state.json，所有动作都由后台完成，两边不直接通信。
+The UI only writes config.json and only reads state.json. The daemon does all the work; the two never talk directly.
 """
 
 import copy
@@ -15,37 +15,38 @@ CONFIG_PATH = os.path.join(HOME, "config.json")
 STATE_PATH = os.path.join(HOME, "state.json")
 RUN_DIR = os.path.join(HOME, "run")
 
-SECONDS_PER_UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+SECONDS_PER_UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 MAX_LOG_BYTES = 2_000_000
 
 DEFAULTS = {
-    "side": "me",  # 自己在信箱里的目录名
-    "peer": "peer",  # 对方的目录名
+    "side": "me",  # our folder name in the mailbox
+    "peer": "peer",  # the peer's folder name
     "me_name": "Me",
     "peer_name": "Peer",
-    "box": os.path.join(HOME, "box"),  # 信箱的本机副本
-    "access": [],  # 开放范围，见 access.py。空着就是什么都不开放
-    "secret_files": [],  # 里面的 Bearer 钥匙会从发出的内容里删掉
-    "harness": "claude",  # claude 或 codex
-    "bin": "",  # 代理命令的路径，空着就自动找
-    "connected": True,  # 总开关：断开后不收、不发、不旁听
-    "accept": True,  # 允许对方问我
-    "mode": "ask",  # ask 我问了才说；before 我一发话；after 等我的代理答完
-    "sessions": [],  # 单独点开的对话：所在文件夹没开旁听，也旁听它
-    "muted": [],  # 单独关掉的对话：所在文件夹开着，也不旁听、不给查
-    "inject": True,  # 收到的评论也交给我的代理看
-    "interval": {"value": 5, "unit": "s"},  # 多久看一次信箱
-    "caps": {"answer": 40, "reflect": 80},  # 每天最多替对方答、评多少条
+    "box": os.path.join(HOME, "box"),  # local clone of the mailbox
+    "access": [],  # access scope, see access.py; empty means nothing is open
+    "secret_files": [],  # Bearer tokens found in these files get stripped from outgoing text
+    "harness": "claude",  # claude or codex
+    "bin": "",  # path to the agent binary; empty means auto-detect
+    "connected": True,  # master switch: off means no receiving, sending or sharing
+    "accept": True,  # let the peer ask us
+    "mode": "ask",  # ask: only when asked; before: as soon as I send; after: once my agent has replied
+    "sessions": [],  # conversations switched on one by one, even if their folder isn't shared
+    "muted": [],  # conversations switched off one by one: not shared, not searchable
+    "inject": True,  # feed incoming comments to our own agent too
+    "interval": {"value": 5, "unit": "s"},  # mailbox polling interval
+    "expire": {"on": True, "value": 24, "unit": "h"},  # skip shared turns older than this; h, d or w
+    "caps": {"answer": 40, "reflect": 80},  # daily caps on replies and comments for the peer
     "answer": {"model": "opus", "effort": "medium"},
     "reflect": {"model": "opus", "effort": "low"},
     "daily": {"on": False, "time": "19:30"},
     "lang": "auto",
-    "size": "medium",  # 界面大小：small、medium、large
+    "size": "medium",  # UI size: small, medium or large
 }
 
 
 def load_config():
-    """读设置。缺的项用默认值补上，这样新版本加的设置不会让旧配置出错。"""
+    """Loads the config with defaults filled in, so settings added by a new version don't break an old file."""
     config = copy.deepcopy(DEFAULTS)
     for key, value in read_json(CONFIG_PATH, {}).items():
         if isinstance(value, dict) and isinstance(config.get(key), dict):
@@ -56,13 +57,21 @@ def load_config():
 
 
 def check_interval(config):
-    """多久看一次信箱，换算成秒。最短 2 秒。"""
-    interval = config["interval"]
-    return max(2.0, float(interval["value"]) * SECONDS_PER_UNIT.get(interval["unit"], 1))
+    """Polling interval in seconds, floored at 2."""
+    return max(2.0, _seconds(config["interval"]))
+
+
+def stale_after(config):
+    """Max age in seconds for a shared turn to still get a comment, or None for no limit."""
+    return _seconds(config["expire"]) if config["expire"]["on"] else None
+
+
+def _seconds(span):
+    return float(span["value"]) * SECONDS_PER_UNIT.get(span["unit"], 1)
 
 
 def read_json(path, default):
-    """读不到或读坏了都返回默认值。"""
+    """Returns the default if the file is missing or corrupt."""
     try:
         with open(path, encoding="utf-8") as file:
             return json.load(file)
@@ -71,7 +80,7 @@ def read_json(path, default):
 
 
 def write_json(path, data):
-    """先写临时文件再改名，读的一方不会读到半截。"""
+    """Write to a temp file, then rename, so readers never see a partial file."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temp_path = "%s.%d.%d" % (path, os.getpid(), threading.get_ident())
     with open(temp_path, "w", encoding="utf-8") as file:
@@ -80,7 +89,7 @@ def write_json(path, data):
 
 
 def run_path(name):
-    """运行时文件的路径。这些文件只在本机，不进信箱。"""
+    """Path for runtime files. These stay on this machine and never go to the mailbox."""
     os.makedirs(RUN_DIR, exist_ok=True)
     return os.path.join(RUN_DIR, name)
 
@@ -94,7 +103,7 @@ def log(message):
 
 
 class FileLock:
-    """进程之间的锁。后台、钩子、命令行会同时动信箱，靠它排队。"""
+    """Cross-process lock. The daemon, hooks and CLI all touch the mailbox, so they take turns here."""
 
     def __init__(self, name, wait=True):
         self._name = name
@@ -102,7 +111,7 @@ class FileLock:
 
     def __enter__(self):
         self._file = open(run_path(self._name + ".lock"), "w")
-        fcntl.flock(self._file, self._flags)  # 不等的锁拿不到会抛 OSError
+        fcntl.flock(self._file, self._flags)  # a non-blocking lock raises OSError when it's taken
         return self
 
     def __exit__(self, *_):

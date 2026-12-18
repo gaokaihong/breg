@@ -1,4 +1,5 @@
-"""用示例数据给挂件出图：python3 docs/screenshots.py 输出目录。不碰真的设置和往来。"""
+"""Renders the UI with sample data: python3 docs/screenshots.py OUTPUT_DIR. Never touches real settings or
+exchanges."""
 
 import json
 import os

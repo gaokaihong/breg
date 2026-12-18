@@ -29,7 +29,7 @@ struct HoverButtonStyle: ButtonStyle {
     }
 }
 
-/// 数字可以直接改，也可以点上下。
+/// A number you can type or step.
 struct NumberField: View {
     @Binding var v: Int
     let range: ClosedRange<Int>
@@ -82,7 +82,7 @@ struct SettingRow<T: View>: View {
 struct Separator: View {
     var body: some View { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.vertical, ui(5)) }
 }
-/// 自己画的开关：窗口没激活时系统开关会变灰，看着像关的。
+/// Custom-drawn switch. The system one goes gray when the window isn't key, which reads as "off".
 struct SwitchStyle: ToggleStyle {
     var big = false
     func makeBody(configuration c: Configuration) -> some View {
@@ -105,7 +105,7 @@ struct SwitchControl: View {
     var body: some View { Toggle(l, isOn: $on).toggleStyle(SwitchStyle()) }
 }
 
-/// 可以直接改的一行文字。改完回车或点别处就生效。
+/// Inline editable text. Commits on Return or when focus leaves.
 struct NameField: View {
     let label: String
     @Binding var name: String

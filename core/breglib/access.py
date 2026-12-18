@@ -1,13 +1,14 @@
-"""开放范围：对方那一侧问得到哪些地方、听得到哪些对话。
+"""Access scope: what the peer can ask about, and which conversations they can follow.
 
-设置里是一串开放项，每项是一个位置：文件夹、仓库、单独一个 worktree，或者云端仓库在本机的只读副本。
-越具体的越优先，所以可以打开整个项目，再单独关掉里面的一层。不在任何一项里的，一律不开放。
+The config holds a list of entries, one per place: a folder, a repo, a single worktree, or a local read-only
+copy of a cloud repo. The most specific path wins, so you can open a whole project and close one folder in it.
+Anything not covered by an entry is off limits.
 
     {"path": "/Users/ann/web", "on": true, "listen": true, "history": true}
 
-on       我的代理替我回答时读不读得到
-listen   在这里开的对话，对方旁听不旁听
-history  这里的过往对话和记忆，回答时能不能查
+on       our agent may read it when answering
+listen   conversations started here are shared with the peer
+history  past conversations and memory from here can be searched
 """
 
 import json
@@ -24,7 +25,7 @@ WORKTREE_CACHE_SECONDS = 60
 REPO_REFRESH_SECONDS = 600
 
 _worktree_cache = {}
-repo_status = {}  # {副本路径: 出了什么问题}，给界面看
+repo_status = {}  # {copy path: error}, surfaced in the UI
 
 
 def real(path):
@@ -36,7 +37,8 @@ def is_inside(path, folder):
 
 
 def worktrees(folder):
-    """这个仓库另外放在别处的 worktree。只认主仓库：单独开放一个 worktree 时，不连带开放整个仓库。"""
+    """Linked worktrees living outside the repo. Main checkout only: opening one worktree must not expose the
+    whole repo."""
     at, found = _worktree_cache.get(folder, (0, []))
     if time.time() - at < WORKTREE_CACHE_SECONDS:
         return found
@@ -57,7 +59,7 @@ def worktrees(folder):
 
 
 def _roots(config):
-    """所有位置，连同各自的开放项：[(路径, 是不是直接选的, 开放项)]。"""
+    """Every root with its entry: [(path, picked directly?, entry)]."""
     roots = []
     for item in config["access"]:
         path = real(item["path"])
@@ -68,14 +70,14 @@ def _roots(config):
 
 
 def find_item(config, folder):
-    """这个文件夹归哪一项管。没有就是不开放。"""
+    """The entry that governs this folder, or None if it's off limits."""
     folder = real(folder)
     covering = [root for root in _roots(config) if is_inside(folder, root[0])]
     return max(covering, key=lambda root: (len(root[0]), root[1]))[2] if covering else None
 
 
 def is_conversation_shared(config, session, folder):
-    """这个对话送不送去旁听。单独点过的以点的为准，其余跟着所在的文件夹。"""
+    """Should this conversation be shared? A per-conversation override beats its folder."""
     if session in config["muted"]:
         return False
     if session in config["sessions"]:
@@ -85,9 +87,9 @@ def is_conversation_shared(config, session, folder):
 
 
 def reach(config):
-    """这一次回答能读到的全部位置。
+    """Everything the agent may read for this reply.
 
-    read 和 deny 都按路径从短到长排，后面的盖过前面的；history 是过往对话所在的目录。
+    Nested paths are resolved by length: the longer one wins.
     """
     read, deny = [], []
     for path, is_chosen, item in _roots(config):
@@ -97,7 +99,7 @@ def reach(config):
         elif is_chosen:
             deny.append(path)
     read = [path for path in read if path not in deny]
-    # 已经包在别的开放位置里、中间又没隔着关掉的一层，就不用再列
+    # Skip roots already covered by another open root, unless a closed one sits in between
     main = [p for p in read if not any(p != q and is_inside(p, q) and not _is_cut(p, q, deny) for q in read)]
     return {"read": main, "deny": sorted(deny, key=len)}
 
@@ -107,7 +109,7 @@ def _is_cut(path, outer, deny):
 
 
 def allows(scope, folder):
-    """按 reach 的结果，这个文件夹读不读得到。"""
+    """Whether `folder` is readable under this scope."""
     folder = real(folder)
     best_read = max((len(p) for p in scope["read"] if is_inside(folder, p)), default=-1)
     best_deny = max((len(p) for p in scope["deny"] if is_inside(folder, p)), default=-1)
@@ -115,12 +117,13 @@ def allows(scope, folder):
 
 
 def claude_slug(path):
-    """Claude Code 按文件夹分开存对话和记忆，目录名是把路径里的符号都换成横线。"""
+    """Claude Code keeps conversations and memory per folder; the directory name is the path with every symbol
+    replaced by a dash."""
     return re.sub(r"[^A-Za-z0-9]", "-", path)
 
 
 def claude_history(config, scope):
-    """开放位置对应的 Claude 对话目录，以及其中单独关掉的对话。"""
+    """Claude's conversation folders for the open places, plus the individually muted conversations in them."""
     try:
         names = os.listdir(CLAUDE_PROJECTS)
     except OSError:
@@ -144,7 +147,7 @@ def claude_history(config, scope):
 
 
 def _recorded_folder(directory):
-    """目录名还原不出路径（横线可能是任何符号），从对话记录的开头读。"""
+    """The slug can't be reversed (a dash could be any symbol), so read the path from the start of a transcript."""
     for name in sorted(os.listdir(directory)):
         if name.endswith(".jsonl"):
             with open(os.path.join(directory, name), "rb") as file:
@@ -156,17 +159,18 @@ def _recorded_folder(directory):
     return None
 
 
-# ---------- 云端仓库：在本机留一份只读的副本 ----------
+# ---------- Cloud repos: keep a local read-only copy ----------
 
 
 def refresh_repos(config):
-    """云端仓库的内容在别人的服务器上，本机代理读不到，所以先取一份下来，过一阵更新一次。"""
+    """A cloud repo lives on someone else's server, out of reach for a local agent. Clone it once, then refresh
+    now and then."""
     for item in config["access"]:
         if not (item.get("url") and item.get("on")):
             continue
         path = real(item["path"])
         if not is_inside(path, real(REPOS_DIR)):
-            continue  # 只动自己建的副本，不碰用户的文件夹
+            continue  # only ever touch copies we made, never the user's own folders
         stamp = os.path.join(path, ".git", "FETCH_HEAD")
         if os.path.exists(stamp) and time.time() - os.path.getmtime(stamp) < REPO_REFRESH_SECONDS:
             continue
@@ -195,11 +199,12 @@ def _git(*args):
         raise RuntimeError((result.stderr.strip().split("\n") or [""])[-1][:160] or "取仓库失败")
 
 
-# ---------- 旧设置 ----------
+# ---------- Config migration ----------
 
 
 def migrate():
-    """1.2 以前只有一个答题目录，旁听按对话点选。换成开放项：能查的照旧，旁听不自动放宽。"""
+    """Up to 1.2 there was a single answer folder and sharing was per conversation. Keep what was readable,
+    never widen sharing."""
     raw = read_json(CONFIG_PATH, None)
     if raw is None or "access" in raw:
         return

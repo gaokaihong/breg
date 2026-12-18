@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// 界面里用到的颜色，都从这里取，各自带深浅两套，跟随系统。
+/// Every color in the UI comes from here, each with a light and a dark variant that follows the system.
 ///
-/// 分工：底色 Cloud Dancer 占大面积，只铺在最底层；主色 Aqua Splash 只给能操作的地方；
-/// 珊瑚橘只给“有新消息”和“出问题了”，别处不用，这样一眼就能看到。
-/// 色值是 Pantone 色号的屏幕近似值，Pantone 没有公布官方的屏幕色值。
+/// Roles: Cloud Dancer is the base and only ever sits at the very back. Aqua Splash is for things you can act on.
+/// Coral means "new message" or "something broke" and is used nowhere else, so it always stands out.
+/// Values are on-screen approximations; Pantone doesn't publish official RGB for these swatches.
 enum Palette {
     typealias RGB = UInt32
 
@@ -13,12 +13,13 @@ enum Palette {
     static let livingCoral: RGB = 0xFF6F61  // PANTONE 16-1546
 
     static let base = dynamic(cloudDancer, 0x1E1E1C)
-    static let onBase = dynamic(0x1C1F20, 0xF2F2F0).opacity(0.9)  // 直接写在底色上的字
+    static let onBase = dynamic(0x1C1F20, 0xF2F2F0).opacity(0.9)  // text placed directly on the base color
     static let card = dynamic(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.94, darkAlpha: 0.09)
     static let well = Color.primary.opacity(0.07)
     static let line = Color.primary.opacity(0.08)
 
-    /// Aqua Splash 很浅，铺成色块时上面压深色的字；要当字或图标用时，浅色模式下换成同色相的深色才看得清。
+    /// Aqua Splash is very light. As a fill it takes dark text; as text or an icon in light mode, swap in a
+    /// darker shade of the same hue.
     static let accent = dynamic(aquaSplash, aquaSplash)
     static let accentText = dynamic(0x1B6E74, 0x9CDCDE)
     static let onAccent = dynamic(0x0F3236, 0x0F3236)

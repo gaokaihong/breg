@@ -1,15 +1,15 @@
-"""每条往来开头的记录：谁、什么时候、在哪个对话里、用了什么代理。
+"""The header on every exchange: who, when, in which conversation, with which agent.
 
-写成 Markdown 的文件头，人能直接读，程序也能解析，以后要追溯或者导进数据库都有依据。
+It's Markdown front matter: readable for people, parseable for tools, ready to trace back or load into a database.
 
     ---
     kind: "after"
     from: "Ann"
     sent_at: "2026-12-18T14:32:05+08:00"
-    conversation: "登录页改版"
+    conversation: "Login page redesign"
     ---
 
-只记和内容有关的。IP、电脑名、用户名、完整路径一律不记，项目只留最后一级文件夹名。
+Only content-related fields. No IP, hostname, username or full path; a project is just its folder name.
 """
 
 import json
@@ -20,24 +20,25 @@ import time
 from breglib import __version__
 from breglib.redact import redact
 
-TAIL_BYTES = 400_000  # 会话记录可能有几百兆，只看末尾
+TAIL_BYTES = 400_000  # transcripts can run to hundreds of MB, so only read the tail
 
 
 def now():
-    """带时区的时间，精确到秒。两个人不在一个时区，光写钟点会看错。"""
+    """Local time with UTC offset. The two sides may be in different time zones, so wall-clock time alone is
+    ambiguous."""
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     return stamp[:-2] + ":" + stamp[-2:]
 
 
 def with_record(fields, body, config):
-    """给正文加上文件头。空的项不写。"""
+    """Prepend the header. Empty fields are dropped."""
     fields = {**fields, "breg": __version__}
     lines = ["%s: %s" % (key, json.dumps(value, ensure_ascii=False)) for key, value in fields.items() if value]
     return redact("---\n%s\n---\n\n%s" % ("\n".join(lines), body.strip()), config)
 
 
 def split_record(text):
-    """拆成 (记录, 正文)。没有文件头的，记录为空。"""
+    """Split into (record, body). No header means an empty record."""
     match = re.match(r"---\n(.*?)\n---\n?(.*)", text or "", flags=re.S)
     if not match:
         return {}, (text or "").strip()
@@ -47,12 +48,12 @@ def split_record(text):
         try:
             fields[key] = json.loads(value)
         except ValueError:
-            fields[key] = value  # 人手改过、没加引号的也认
+            fields[key] = value  # accept unquoted values from manual edits
     return fields, match.group(2).strip()
 
 
 def describe_turn(payload, harness):
-    """从钩子给的内容里，取出这一轮是在哪个对话、哪个项目、用什么模型说的。"""
+    """From the hook payload, work out which conversation, project and model this turn belongs to."""
     tail = _transcript_tail(payload.get("transcript_path"))
     models = re.findall(r'"model":\s*"([^"<]+)"', tail)
     return {
@@ -66,7 +67,7 @@ def describe_turn(payload, harness):
 
 
 def conversation_title(payload, harness, tail=None):
-    """对话在客户端里显示的名字。没起名的返回空串。"""
+    """The conversation title as shown in the client, or an empty string if it has none."""
     session = str(payload.get("session_id") or "")
     if harness == "codex":
         return _codex_title(session)

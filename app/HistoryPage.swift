@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 次级页的外框：标题、返回、可滚动的内容。
+/// Chrome for secondary pages: title, back button, scrolling content.
 struct SubPage<C: View>: View {
     @ObservedObject var store: Store
     let title: String
@@ -30,7 +30,7 @@ struct SubPage<C: View>: View {
     }
 }
 
-/// 往来记录：我问的、对方问的、旁听的，新的在前。
+/// History, newest first: my questions, the peer's questions, and comments.
 struct HistoryPage: View {
     @ObservedObject var store: Store
     @Binding var page: Page
@@ -43,7 +43,7 @@ struct HistoryPage: View {
     }
 }
 
-/// 一次往来的全文：上面是问，下面是答。
+/// One full exchange: the question on top, the reply below.
 struct ConversationPage: View {
     @ObservedObject var store: Store
     let id: String
@@ -64,7 +64,7 @@ struct ConversationPage: View {
             details(t)
         }
     }
-    /// 这一问一答的来历，方便以后追溯。
+    /// Provenance of the exchange, for tracing it back later.
     func details(_ t: Conversation) -> some View {
         let rows = detailRows(t)
         return VStack(alignment: .leading, spacing: ui(6)) {
