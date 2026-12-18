@@ -1,0 +1,277 @@
+import SwiftUI
+
+enum Page: Equatable { case main, settings, sessions, all, thread(String) }
+
+struct RootView: View {
+    @ObservedObject var store: Store
+    @State var page: Page = .main
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                switch page {
+                case .main: MainPage(store: store, page: $page)
+                case .settings:
+                    SubPage(store: store, title: store.t("设置", "Settings"), back: { page = .main }) {
+                        SettingsPage(store: store, page: $page)
+                    }
+                case .sessions:
+                    SubPage(store: store, title: store.t("旁听哪些对话", "Conversations to share"), back: { page = .main }) {
+                        SessionsPage(store: store)
+                    }
+                case .all:
+                    SubPage(store: store, title: store.t("往来记录", "History"), back: { page = .main }) {
+                        HistoryPage(store: store, page: $page)
+                    }
+                case .thread(let id):
+                    SubPage(store: store, title: "", back: { page = .main }) { ConversationPage(store: store, id: id) }
+                }
+            }
+            if let m = store.toast {
+                Text(m).font(.system(size: 12)).foregroundStyle(Palette.card).padding(.horizontal, 12).padding(
+                    .vertical, 8
+                )
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.88)))
+                .padding(12)
+                .transition(.opacity)
+            }
+        }
+        .frame(width: 348).background(Palette.bg).tint(Palette.accent).environment(
+            \.locale, Locale(identifier: store.zh ? "zh-Hans" : "en")
+        )
+        .onChange(of: page) { _ in calm() }.onAppear { if page != .main { calm() } }
+        .animation(.easeOut(duration: 0.16), value: store.toast)
+    }
+    /// 进设置页时别自动选中第一个输入框，免得误改数字。
+    func calm() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { NSApp.windows.forEach { $0.makeFirstResponder(nil) } }
+    }
+}
+
+/// 主页：连接、问一句、对方什么时候开口、最近往来。
+struct MainPage: View {
+    @ObservedObject var store: Store
+    @Binding var page: Page
+    @State private var q = ""
+    @State private var sending = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            hero
+            Group {
+                ask
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionTitle(text: store.t("\(store.peer) 的代理什么时候开口", "When \(store.peer)'s agent speaks up"))
+                    modes
+                }
+                if !store.threads.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        recentHead
+                        recent
+                    }
+                }
+            }.disabled(!store.on).opacity(store.on ? 1 : 0.42)
+            foot
+        }.padding(12)
+    }
+    var hero: some View {
+        let (line, warn) = status
+        return Card(pad: 14) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(store.on ? (warn ? Palette.warn : Palette.accent).opacity(0.14) : Palette.well)
+                    Image(systemName: store.on ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+                        .font(.system(size: 16)).foregroundStyle(
+                            store.on ? (warn ? Palette.warn : Palette.accent) : .secondary)
+                }.frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(
+                        store.on
+                            ? (warn ? store.t("连不上信箱", "Can't reach mailbox") : store.t("已连接", "Connected"))
+                            : store.t("已断开", "Disconnected")
+                    ).font(.system(size: 15, weight: .semibold))
+                    Text(line).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).fixedSize(
+                        horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Toggle(store.t("连接", "Connection"), isOn: store.bind("connected", true)).toggleStyle(
+                    SwitchStyle(big: true))
+            }
+        }
+    }
+    var status: (String, Bool) {
+        switch store.link {
+        case "off": return (store.t("不收、不发、不旁听", "Nothing is sent, received or shared"), false)
+        case "stopped": return (store.t("后台程序没在跑，请重新打开挂件", "Background helper isn't running"), true)
+        case "error": return (store.state["error"] as? String ?? "", true)
+        case "connecting": return (store.t("正在连接…", "Connecting…"), false)
+        default:
+            if let w = store.working, let t = w["title"] as? String {
+                return (store.t("正在回 \(store.peer)：\(t)", "Replying to \(store.peer): \(t)"), false)
+            }
+            return (store.peerState.0, false)
+        }
+    }
+    var ask: some View {
+        HStack(spacing: 6) {
+            TextField(store.t("问 \(store.peer) 那一侧一句", "Ask \(store.peer)'s side"), text: $q, axis: .vertical)
+                .textFieldStyle(.plain).font(.system(size: 13)).lineLimit(1...5).onSubmit(send)
+            Button(action: send) {
+                Image(systemName: sending ? "ellipsis" : "arrow.up").font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(empty ? Color.secondary : Palette.card).frame(width: 24, height: 24)
+                    .background(Circle().fill(empty ? Palette.well : Palette.accent))
+            }.buttonStyle(.plain).disabled(empty || sending).accessibilityLabel(store.t("发送", "Send"))
+        }
+        .padding(.leading, 12).padding(.trailing, 7).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.card))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+    }
+    var empty: Bool { q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    func send() {
+        let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty || sending { return }
+        sending = true
+        store.run(["ask", t]) { ok, m in
+            sending = false
+            if ok {
+                q = ""
+                store.poke()
+                store.say(store.t("已发出，回答到了会亮起圆点", "Sent. A dot appears when the answer arrives"))
+            } else {
+                store.say(m)
+            }
+        }
+    }
+    var modes: some View {
+        Card(pad: 5) {
+            VStack(spacing: 2) {
+                opt("ask", "hand.raised", store.t("我问了才说", "Only when I ask"), store.t("平时不打扰", "Quiet otherwise"))
+                opt(
+                    "before", "bolt", store.t("我一发话就说", "As soon as I send"), store.t("和我的代理同时开工", "Alongside my agent")
+                )
+                opt(
+                    "after", "checkmark.bubble", store.t("等我的代理答完再说", "After my agent replies"),
+                    store.t("看完整一轮再评", "Sees full turn"))
+                if store.mode != "ask" {
+                    Button {
+                        page = .sessions
+                    } label: {
+                        HStack {
+                            Text(store.t("旁听范围", "Shared conversations")).font(.system(size: 12))
+                            Spacer()
+                            Text(scope).font(.system(size: 12)).foregroundStyle(picked == 0 ? Palette.warn : .secondary)
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 9).frame(height: 30)
+                    }.buttonStyle(HoverButtonStyle())
+                }
+            }
+        }
+    }
+    var picked: Int { store.str("scope", "picked") == "all" ? -1 : (store.value("sessions") as? [String] ?? []).count }
+    var scope: String {
+        picked < 0
+            ? store.t("全部对话", "All")
+            : picked == 0 ? store.t("还没选，点这里选", "None yet. Choose") : store.t("\(picked) 个对话", "\(picked) selected")
+    }
+    func opt(_ m: String, _ icon: String, _ a: String, _ b: String) -> some View {
+        let on = store.mode == m
+        return Button {
+            store.setMode(m)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(on ? Palette.accent : .secondary).frame(
+                    width: 18)
+                Text(a).font(.system(size: 13, weight: on ? .medium : .regular)).lineLimit(1).fixedSize()
+                Spacer(minLength: 6)
+                Text(b).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.accent)
+                    .opacity(on ? 1 : 0)
+            }.padding(.horizontal, 9).frame(height: 34)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
+                        on ? Palette.accent.opacity(0.11) : .clear))
+        }.buttonStyle(HoverButtonStyle()).accessibilityAddTraits(on ? .isSelected : [])
+    }
+    var recentHead: some View {
+        HStack {
+            SectionTitle(text: store.t("最近往来", "Recent"))
+            Spacer()
+            Button(store.t("全部", "See all")) { page = .all }.buttonStyle(.plain).font(.system(size: 11))
+                .foregroundStyle(Palette.accent).padding(.trailing, 4)
+        }
+    }
+    var recent: some View {
+        Card(pad: 5) {
+            VStack(spacing: 2) {
+                ForEach(store.threads.filter { !$0.quiet }.prefix(3)) { t in
+                    ConversationRow(store: store, t: t) { page = .thread(t.id) }
+                }
+            }
+        }
+    }
+    var foot: some View {
+        HStack(spacing: 4) {
+            Text(
+                store.t(
+                    "今天替 \(store.peer) 答 \(store.used("answer"))/\(store.int("caps.answer", 40))，评 \(store.used("reflect"))/\(store.int("caps.reflect", 80))",
+                    "Today for \(store.peer): \(store.used("answer"))/\(store.int("caps.answer", 40)) answers, \(store.used("reflect"))/\(store.int("caps.reflect", 80)) comments"
+                )
+            )
+            .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+            Spacer()
+            Button {
+                page = .settings
+            } label: {
+                Image(systemName: "gearshape").font(.system(size: 14)).frame(width: 28, height: 26)
+                    .overlay(alignment: .topTrailing) {
+                        if !store.news.isEmpty {
+                            Circle().fill(Palette.accent).frame(width: 6, height: 6).offset(x: -3, y: 3)
+                        }
+                    }
+            }.buttonStyle(HoverButtonStyle()).accessibilityLabel(store.t("设置", "Settings"))
+        }.padding(.leading, 4)
+    }
+}
+
+/// 往来列表里的一行，没看过的前面有圆点。
+struct ConversationRow: View {
+    @ObservedObject var store: Store
+    let t: Conversation
+    let tap: () -> Void
+    var body: some View {
+        Button(action: tap) {
+            HStack(alignment: .top, spacing: 9) {
+                Circle().fill(t.isNew ? Palette.accent : .clear).frame(width: 6, height: 6).padding(.top, 6)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(who).font(.system(size: 12, weight: .medium))
+                        Spacer(minLength: 4)
+                        Text(store.ago(t.at)).font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    Text(snippet).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+            }.padding(.vertical, 6).padding(.trailing, 8).padding(.leading, 6)
+        }.buttonStyle(HoverButtonStyle())
+    }
+    var who: String {
+        if t.out {
+            return t.kind == "reflect"
+                ? (t.answered
+                    ? store.t("\(store.peer) 那一侧的评论", "Comment from \(store.peer)'s side")
+                    : store.t("送去旁听", "Shared with \(store.peer)"))
+                : (t.answered
+                    ? store.t("\(store.peer) 那一侧的回答", "Answer from \(store.peer)'s side")
+                    : store.t("我问的，还没回", "I asked, no answer yet"))
+        }
+        return t.kind == "reflect"
+            ? store.t("我方评了 \(store.peer) 一条", "My side commented for \(store.peer)")
+            : store.t("\(store.peer) 问我方", "\(store.peer) asked my side")
+    }
+    var snippet: String {
+        let src = t.answered && t.out ? t.reply : (t.ask.isEmpty ? t.title : t.ask)
+        return src.components(separatedBy: "\n").filter {
+            !$0.hasPrefix("#") && !$0.trimmingCharacters(in: .whitespaces).isEmpty && $0 != "---"
+        }.joined(separator: " ").replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+    }
+}

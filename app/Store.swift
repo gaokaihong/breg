@@ -1,0 +1,207 @@
+import SwiftUI
+import AppKit
+
+/// 系统语言要从全局设置里读，因为下面会给自己另设一份字形顺序。
+let systemLang =
+    (CFPreferencesCopyValue(
+        "AppleLanguages" as CFString, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+    as? [String])?.first ?? "zh"
+let home = ProcessInfo.processInfo.environment["BREG_HOME"] ?? NSHomeDirectory() + "/.breg"
+let corePath = home + "/core/breg.py"
+typealias JSON = [String: Any]
+
+struct Conversation: Identifiable, Equatable {
+    let id, kind, title, ask, reply, meta: String
+    let out, quiet, isNew, answered: Bool
+    let at: Date
+}
+struct ModelOption: Identifiable, Hashable {
+    let id, name: String
+    let efforts: [String]
+}
+struct Session: Identifiable {
+    let id, title, cwd: String
+    let at: Date
+}
+
+/// 界面只做两件事：写 config.json，读 state.json。收发信箱、叫代理都在后台程序里。
+final class Store: ObservableObject {
+    @Published var conf: JSON = [:]
+    @Published var state: JSON = [:]
+    @Published var toast: String?
+    var frozen = false
+    private var timer: Timer?
+    private var confStamp = Date.distantPast, stateStamp = Date.distantPast
+    var onChange: (() -> Void)?
+
+    func start() {
+        reload()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.reload() }
+    }
+    private func load(_ name: String, _ stamp: inout Date) -> JSON? {
+        let p = home + "/" + name
+        guard let m = (try? FileManager.default.attributesOfItem(atPath: p))?[.modificationDate] as? Date, m != stamp,
+            let d = FileManager.default.contents(atPath: p), let o = try? JSONSerialization.jsonObject(with: d) as? JSON
+        else { return nil }
+        stamp = m
+        return o
+    }
+    func reload() {
+        if frozen { return }
+        if let c = load("config.json", &confStamp) { conf = c }
+        if let s = load("state.json", &stateStamp) { state = s }
+        onChange?()
+    }
+
+    // 读写设置：path 用点号分层，例如 answer.model
+    func value(_ path: String) -> Any? {
+        var cur: Any? = conf
+        for k in path.split(separator: ".") { cur = (cur as? JSON)?[String(k)] }
+        return cur
+    }
+    func set(_ path: String, _ v: Any) {
+        func put(_ d: JSON, _ ks: ArraySlice<String>) -> JSON {
+            var d = d
+            let k = ks.first!
+            d[k] = ks.count == 1 ? v : put(d[k] as? JSON ?? [:], ks.dropFirst())
+            return d
+        }
+        conf = put(conf, path.split(separator: ".").map(String.init)[...])
+        if frozen { return }
+        if let data = try? JSONSerialization.data(
+            withJSONObject: conf, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        {
+            try? data.write(to: URL(fileURLWithPath: home + "/config.json"), options: .atomic)
+        }
+        onChange?()
+    }
+    func str(_ p: String, _ d: String = "") -> String { value(p) as? String ?? d }
+    func int(_ p: String, _ d: Int) -> Int { (value(p) as? NSNumber)?.intValue ?? d }
+    func bool(_ p: String, _ d: Bool = false) -> Bool { (value(p) as? NSNumber)?.boolValue ?? d }
+    func bind(_ p: String, _ d: Bool = false) -> Binding<Bool> {
+        Binding(get: { self.bool(p, d) }, set: { self.set(p, $0) })
+    }
+    func bind(_ p: String, _ d: String) -> Binding<String> {
+        Binding(get: { self.str(p, d) }, set: { self.set(p, $0) })
+    }
+    func bind(_ p: String, _ d: Int, _ r: ClosedRange<Int>) -> Binding<Int> {
+        Binding(get: { self.int(p, d) }, set: { self.set(p, min(max($0, r.lowerBound), r.upperBound)) })
+    }
+
+    // 语言
+    var zh: Bool {
+        switch str("lang", "auto") {
+        case "zh": return true
+        case "en": return false
+        default: return systemLang.hasPrefix("zh")
+        }
+    }
+    func t(_ z: String, _ e: String) -> String { zh ? z : e }
+
+    // 状态
+    var on: Bool { bool("connected", true) }
+    var me: String { str("me_name", "Me") }
+    var peer: String { str("peer_name", "Peer") }
+    var mode: String { str("mode", "ask") }
+    var link: String {
+        if !on { return "off" }
+        if let a = num(state["at"]), Date().timeIntervalSince1970 - a > 20, !frozen { return "stopped" }
+        return state["link"] as? String ?? "connecting"
+    }
+    var unread: Int { num(state["unread"]).map(Int.init) ?? 0 }
+    var working: JSON? { state["working"] as? JSON }
+    func num(_ a: Any?) -> Double? { (a as? NSNumber)?.doubleValue }
+    func used(_ k: String) -> Int { Int(num((state["used"] as? JSON)?[k]) ?? 0) }
+    func actual(_ k: String) -> String? { (state["actual"] as? JSON)?[k] as? String }
+    var news: [String] { (state["update"] as? JSON)?["news"] as? [String] ?? [] }
+    var hooksOn: Bool { (state["hooks"] as? NSNumber)?.boolValue ?? false }
+    var threads: [Conversation] {
+        (state["threads"] as? [JSON] ?? []).map { d in
+            let r = d["reply"] as? String
+            return Conversation(
+                id: d["id"] as? String ?? "", kind: d["kind"] as? String ?? "", title: d["title"] as? String ?? "",
+                ask: d["ask"] as? String ?? "", reply: r ?? "", meta: d["meta"] as? String ?? "",
+                out: d["dir"] as? String == "out", quiet: (d["quiet"] as? NSNumber)?.boolValue ?? false,
+                isNew: (d["new"] as? NSNumber)?.boolValue ?? false, answered: r != nil,
+                at: Date(timeIntervalSince1970: num(d["at"]) ?? 0))
+        }
+    }
+    var models: [ModelOption] {
+        (state["models"] as? [JSON] ?? []).map {
+            ModelOption(
+                id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "",
+                efforts: $0["efforts"] as? [String] ?? [])
+        }
+    }
+    var sessions: [Session] {
+        (state["sessions"] as? [JSON] ?? []).map {
+            Session(
+                id: $0["id"] as? String ?? "", title: $0["title"] as? String ?? "", cwd: $0["cwd"] as? String ?? "",
+                at: Date(timeIntervalSince1970: num($0["at"]) ?? 0))
+        }
+    }
+
+    /// 对方那边开没开：十分钟报一次，二十分钟没消息就当不在。
+    var peerState: (String, Bool) {
+        guard let p = state["presence"] as? JSON, let at = num(p["at"]) else {
+            return (t("\(peer) 还没上线过", "\(peer) hasn't joined yet"), false)
+        }
+        let fresh = Date().timeIntervalSince1970 - at < 1200
+        let isOn = (p["on"] as? NSNumber)?.boolValue ?? false
+        let acc = (p["accept"] as? NSNumber)?.boolValue ?? true
+        if fresh && isOn {
+            return (
+                acc ? t("\(peer) 在线", "\(peer) is online") : t("\(peer) 在线，暂不回答", "\(peer) is online, not answering"),
+                acc
+            )
+        }
+        return (t("\(peer) 离线，留言会等他上线", "\(peer) is offline; messages will wait"), false)
+    }
+
+    func run(_ args: [String], done: ((Bool, String) -> Void)? = nil) {
+        if frozen { return }
+        DispatchQueue.global().async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            p.arguments = [corePath] + args
+            let o = Pipe()
+            p.standardOutput = o
+            p.standardError = o
+            var ok = false
+            var s = ""
+            if (try? p.run()) != nil {
+                s = String(data: o.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                p.waitUntilExit()
+                ok = p.terminationStatus == 0
+            }
+            DispatchQueue.main.async {
+                done?(ok, s.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").last ?? "")
+            }
+        }
+    }
+    func poke() { FileManager.default.createFile(atPath: home + "/run/poke", contents: nil) }
+    func say(_ s: String) {
+        toast = s
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { if self.toast == s { self.toast = nil } }
+    }
+    func setMode(_ m: String) {
+        set("mode", m)
+        if m != "ask" && !hooksOn {
+            run(["hooks", "install"]) { ok, s in
+                self.say(
+                    ok
+                        ? (self.str("harness") == "codex"
+                            ? self.t(
+                                "钩子已装，请在 Codex 里输入 /hooks 点信任", "Hooks installed. Type /hooks in Codex to trust them")
+                            : self.t("钩子已装，新发的话开始生效", "Hooks installed; applies from your next message")) : s)
+            }
+        }
+    }
+    func ago(_ d: Date) -> String {
+        let s = Int(Date().timeIntervalSince(d))
+        if s < 60 { return t("刚刚", "now") }
+        if s < 3600 { return t("\(s / 60) 分钟前", "\(s / 60)m ago") }
+        if s < 86400 { return t("\(s / 3600) 小时前", "\(s / 3600)h ago") }
+        return t("\(s / 86400) 天前", "\(s / 86400)d ago")
+    }
+}
