@@ -216,6 +216,8 @@ class BregTest(unittest.TestCase):
         with open(path) as file:
             hooks = json.load(file)["hooks"]
         self.assertEqual((len(hooks["Stop"]), len(hooks["UserPromptSubmit"])), (2, 1), "重复装不会装两份")
+        self.assertTrue(hooks["UserPromptSubmit"][0]["hooks"][0]["async"], "发话时不拖慢代理")
+        self.assertNotIn("async", hooks["Stop"][1]["hooks"][0], "答完时放后台会来不及启动")
         self.ann.run("hooks", "remove")
         with open(path) as file:
             self.assertEqual(json.load(file), original)

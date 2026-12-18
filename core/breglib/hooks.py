@@ -63,7 +63,7 @@ def on_stop(payload):
 
 
 def run_detached(raw_payload):
-    """代理答完后会话可能马上退出，会连带掐掉钩子，所以另起一个独立进程去送。"""
+    """代理答完后会话可能马上退出，会连带掐掉钩子，所以另起一个独立进程去送，自己立刻返回。"""
     child = subprocess.Popen(
         [sys.executable, ENTRY, "hook-stop-send"],
         stdin=subprocess.PIPE,
@@ -169,7 +169,11 @@ def change_hooks(install):
         groups = [group for group in hooks.get(event, []) if not _is_ours(group)]
         if install:
             line = "/usr/bin/python3 %s %s" % (shlex.quote(ENTRY), command)
-            groups.append({"hooks": [{"type": "command", "command": line, "async": True, "timeout": 150}]})
+            hook = {"type": "command", "command": line, "timeout": 150}
+            # 发话时要等对方的评论，放后台才不拖慢代理；答完时若也放后台，会话一退出就来不及启动
+            if event == "UserPromptSubmit":
+                hook["async"] = True
+            groups.append({"hooks": [hook]})
         if groups:
             hooks[event] = groups
         else:
