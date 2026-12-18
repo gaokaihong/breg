@@ -5,12 +5,12 @@ import threading
 import time
 
 from breglib import __version__
-from breglib.access import describe_items, migrate, real, refresh_repos
+from breglib.access import migrate, real, refresh_repos
 from breglib.agent import available_models, find_binary
 from breglib.config import STATE_PATH, FileLock, check_interval, load_config, log, read_json, run_path, write_json
 from breglib.hooks import hooks_installed, recent_sessions
 from breglib.mailbox import conversations, git, pull, push_presence, read_presence, remote_refs, unanswered
-from breglib.places import recent_places
+from breglib.places import describe_items, recent_places
 from breglib.responder import progress, respond, send_daily_summary, today_usage
 from breglib.updates import check_updates
 

@@ -321,6 +321,30 @@ class BregTest(unittest.TestCase):
         self.assertEqual(config["sessions"], ["s1"])
         self.assertNotIn("workdir", config)
 
+    def test_background_service_starts_and_answers(self):
+        path = os.path.join(self.bob.home, "config.json")
+        with open(path) as file:
+            config = json.load(file)
+        config.pop("access")
+        config.update(workdir=self.bob.work, interval={"value": 2, "unit": "s"})  # 用 1.2 的旧设置启动
+        with open(path, "w") as file:
+            json.dump(config, file)
+        self.ann.run("ask", "在吗")
+        service = subprocess.Popen([sys.executable, ENTRY, "serve"], env=self.bob.env, stderr=subprocess.PIPE)
+        try:
+            deadline = time.time() + 25
+            while not self.ann.files("a/bob") and time.time() < deadline and service.poll() is None:
+                time.sleep(0.5)
+            self.assertIsNone(service.poll(), "后台自己退出了")
+            self.assertIn("【已定】", self.ann.read("a/bob"))
+            with open(os.path.join(self.bob.home, "state.json")) as file:
+                state = json.load(file)
+            self.assertEqual((state["link"], state["problem"]), ("ok", ""))
+            self.assertTrue(state["access"][self.bob.work]["exists"])
+        finally:
+            service.kill()
+            service.communicate()
+
     def test_comments_stay_out_of_other_conversations_and_respect_switch(self):
         self.ann.set(mode="after", inject=False)
         self.prompt(self.ann, LONG_PROMPT)
