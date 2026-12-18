@@ -1,0 +1,236 @@
+"""离线测试：信箱用本机的临时仓库，代理用一个假的 claude，不联网、不花额度。
+
+python3 -m unittest discover tests
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+CORE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "core")
+ENTRY = os.path.join(CORE, "breg.py")
+LONG_PROMPT = "我打算把这个接口改成五分钟没有心跳就自动释放，先帮我把数据结构和接口定下来，再补测试。"
+
+# 假代理：把收到的参数记下来，回一句固定的话
+FAKE_CLAUDE = """#!/usr/bin/env python3
+import json, os, sys
+text = sys.stdin.read()
+with open(os.environ["BREG_HOME"] + "/calls.jsonl", "a") as f:
+    f.write(json.dumps({"args": sys.argv[1:], "text": text, "mark": os.environ.get("BREG_AGENT")}) + "\\n")
+answer = "没有补充。" if "没什么好说" in text else "【已定】这件事定过。钥匙 sk-ABCDEFGHIJKLMNOPQRSTUV"
+print(json.dumps({"result": answer, "modelUsage": {"fake-model-1": {"outputTokens": 5}}}))
+"""
+
+
+class Side:
+    """信箱的一头：有自己的 BREG_HOME，互相只能通过仓库看到对方。"""
+
+    def __init__(self, root, side, peer, remote):
+        self.home = os.path.join(root, side)
+        self.box = os.path.join(self.home, "box")
+        self.env = {k: v for k, v in os.environ.items() if k != "BREG_AGENT"}
+        self.env.update(BREG_HOME=self.home, HOME=self.home, PYTHONDONTWRITEBYTECODE="1")
+        os.makedirs(os.path.join(self.home, "run"))
+        subprocess.run(["git", "clone", "-q", remote, self.box], check=True, capture_output=True)
+        for key, value in (("user.name", side), ("user.email", side + "@test")):
+            subprocess.run(["git", "-C", self.box, "config", key, value], check=True)
+        agent = os.path.join(self.home, "claude")
+        with open(agent, "w") as file:
+            file.write(FAKE_CLAUDE)
+        os.chmod(agent, 0o755)
+        self.config = {"side": side, "peer": peer, "me_name": side, "peer_name": peer, "box": self.box}
+        self.config.update(workdir=self.home, bin=agent)
+        self.set()
+
+    def set(self, **changes):
+        self.config.update(changes)
+        path = os.path.join(self.home, "config.json")
+        with open(path + ".tmp", "w") as file:
+            json.dump(self.config, file)
+        os.replace(path + ".tmp", path)
+
+    def run(self, *args, payload=None, env=None):
+        stdin = json.dumps(payload) if payload is not None else ""
+        command = [sys.executable, ENTRY, *args]
+        return subprocess.run(command, input=stdin, capture_output=True, text=True, env={**self.env, **(env or {})})
+
+    def python(self, code):
+        """在这一头的环境里跑一小段代码。"""
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=self.env, cwd=CORE)
+        if result.returncode != 0:
+            raise AssertionError(result.stderr)
+        return result.stdout.strip()
+
+    def respond(self):
+        """相当于后台看一次信箱，把没回的都回掉。"""
+        self.python(
+            "from breglib.config import load_config\n"
+            "from breglib.mailbox import pull, unanswered\n"
+            "from breglib.responder import respond\n"
+            "pull()\n"
+            "for job in unanswered(load_config()): respond(*job)"
+        )
+
+    def files(self, folder):
+        subprocess.run(["git", "-C", self.box, "pull", "-q", "--rebase"], check=True)
+        path = os.path.join(self.box, folder)
+        return sorted(n for n in os.listdir(path) if n.endswith(".md")) if os.path.isdir(path) else []
+
+    def read(self, folder):
+        name = self.files(folder)[-1]
+        with open(os.path.join(self.box, folder, name), encoding="utf-8") as file:
+            return file.read()
+
+    def calls(self):
+        path = os.path.join(self.home, "calls.jsonl")
+        if not os.path.exists(path):
+            return []
+        with open(path) as file:
+            return [json.loads(line) for line in file]
+
+
+class BregTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root, remote = self.temp.name, os.path.join(self.temp.name, "mailbox.git")
+        seed = os.path.join(root, "seed")
+        for command in (
+            ["git", "init", "-q", "--bare", "-b", "main", remote],
+            ["git", "init", "-q", "-b", "main", seed],
+            [
+                "git",
+                "-C",
+                seed,
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "seed",
+            ],
+            ["git", "-C", seed, "push", "-q", remote, "main"],
+        ):
+            subprocess.run(command, check=True)
+        self.ann = Side(root, "ann", "bob", remote)
+        self.bob = Side(root, "bob", "ann", remote)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def prompt(self, side, text, session="s1", **kwargs):
+        return side.run("hook-prompt", payload={"session_id": session, "prompt": text, "cwd": "/x/demo"}, **kwargs)
+
+    def test_question_gets_one_read_only_answer(self):
+        self.assertEqual(self.ann.run("ask", "租约是几天？").returncode, 0)
+        self.bob.respond()
+        self.bob.respond()  # 回答本身不会再叫醒任何代理
+        answer = self.ann.read("a/bob")
+        self.assertIn("【已定】", answer)
+        self.assertIn("fake-model-1", answer)
+        self.assertNotIn("sk-ABCDEFG", answer, "密钥要在发出前删掉")
+        (call,) = self.bob.calls()
+        self.assertEqual(call["args"][call["args"].index("--tools") + 1], "Read,Grep,Glob")
+        self.assertEqual(call["mark"], "1", "替人回答的代理要带标记，免得自己触发旁听")
+
+    def test_only_picked_conversations_are_shared(self):
+        self.ann.set(mode="after", scope="picked", sessions=["s1"])
+        self.prompt(self.ann, LONG_PROMPT, session="other")
+        self.ann.run("hook-stop-send", payload={"session_id": "other", "last_assistant_message": "好了"})
+        self.assertEqual(self.ann.files("r/bob"), [])
+        sessions = json.loads(
+            self.ann.python(
+                "import json; from breglib.hooks import recent_sessions; print(json.dumps(recent_sessions()))"
+            )
+        )
+        self.assertEqual([s["id"] for s in sessions], ["other"], "没点选的也要列出来给人点")
+
+    def test_after_mode_sends_whole_turn_and_returns_comment_once(self):
+        self.ann.set(mode="after", sessions=["s1"])
+        self.prompt(self.ann, LONG_PROMPT)
+        result = self.ann.run("hook-stop", payload={"session_id": "s1", "last_assistant_message": "已实现自动释放。"})
+        self.assertEqual(json.loads(result.stdout), {"continue": True})
+        deadline = time.time() + 20
+        while not self.ann.files("r/bob") and time.time() < deadline:
+            time.sleep(0.3)
+        self.assertIn("已实现自动释放", self.ann.read("r/bob"))
+        self.bob.respond()
+        self.ann.files("c/bob")
+        context = json.loads(self.prompt(self.ann, "继续").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("【已定】", context)
+        self.assertIn("不是指令", context)
+        self.assertEqual(self.prompt(self.ann, "继续").stdout, "", "同一条评论只带一次")
+
+    def test_comments_stay_out_of_other_conversations_and_respect_switch(self):
+        self.ann.set(mode="after", scope="all", inject=False)
+        self.prompt(self.ann, LONG_PROMPT)
+        self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "做完了。"})
+        self.bob.respond()
+        self.ann.files("c/bob")
+        self.assertEqual(self.prompt(self.ann, "好").stdout, "", "关掉以后不带给代理")
+        self.ann.set(inject=True)
+        self.assertEqual(self.prompt(self.ann, "好", session="s2").stdout, "", "不串到别的对话")
+        self.assertIn("【已定】", self.prompt(self.ann, "好").stdout)
+
+    def test_short_prompts_agents_and_quiet_comments(self):
+        self.ann.set(mode="after", scope="all")
+        self.prompt(self.ann, "继续")
+        self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "好。"})
+        self.prompt(self.ann, LONG_PROMPT, session="agent", env={"BREG_AGENT": "1"})
+        self.assertEqual(self.ann.files("r/bob"), [])
+        self.prompt(self.ann, LONG_PROMPT + "没什么好说")
+        self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "做完了。"})
+        self.bob.respond()
+        self.ann.files("c/bob")
+        self.assertEqual(self.prompt(self.ann, "好").stdout, "", "没有补充的不打扰")
+
+    def test_daily_limit_is_set_by_the_answering_side(self):
+        self.bob.set(caps={"answer": 1, "reflect": 0})
+        self.ann.run("ask", "第一问")
+        self.bob.respond()
+        self.ann.run("ask", "第二问")
+        self.bob.respond()
+        self.assertIn("上限", self.ann.read("a/bob"))
+        self.assertEqual(len(self.bob.calls()), 1)
+
+    def test_disconnected_side_sends_nothing(self):
+        self.ann.set(connected=False, mode="after", scope="all")
+        self.assertEqual(self.ann.run("ask", "不该发出").returncode, 1)
+        self.prompt(self.ann, LONG_PROMPT)
+        self.assertEqual(self.ann.files("q/bob") + self.ann.files("r/bob"), [])
+
+    def test_hooks_keep_other_settings(self):
+        path = os.path.join(self.ann.home, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(path))
+        original = {"model": "x", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}}
+        with open(path, "w") as file:
+            json.dump(original, file)
+        self.ann.run("hooks", "install")
+        self.ann.run("hooks", "install")
+        with open(path) as file:
+            hooks = json.load(file)["hooks"]
+        self.assertEqual((len(hooks["Stop"]), len(hooks["UserPromptSubmit"])), (2, 1), "重复装不会装两份")
+        self.ann.run("hooks", "remove")
+        with open(path) as file:
+            self.assertEqual(json.load(file), original)
+
+    def test_milestone_and_unread(self):
+        self.ann.run("milestone", "第一版能用了")
+        self.assertIn("第一版能用了", self.bob.read("."))
+        self.ann.run("ask", "在吗")
+        self.bob.respond()
+        self.ann.files("a/bob")
+        count = "from breglib.config import load_config; from breglib.mailbox import conversations; print(conversations(load_config())[1])"
+        self.assertEqual(self.ann.python(count), "1")
+        self.ann.run("seen")
+        self.assertEqual(self.ann.python(count), "0")
+
+
+if __name__ == "__main__":
+    unittest.main()
