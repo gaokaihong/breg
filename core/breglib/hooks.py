@@ -19,7 +19,7 @@ from breglib.mailbox import is_quiet, read_text, send, wait_for_reply
 from breglib.record import conversation_title, describe_turn, split_record
 
 EVENTS = {"UserPromptSubmit": "hook-prompt", "Stop": "hook-stop"}
-MIN_PROMPT_CHARS = 30
+MIN_PROMPT_CHARS = 10  # 再短的多半是“继续”“好的”，送过去只会白花对方的额度
 MAX_PROMPT_CHARS = 8000
 MAX_CONTEXT_CHARS = 9000
 WAIT_SECONDS = 120

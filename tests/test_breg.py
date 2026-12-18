@@ -210,6 +210,15 @@ class BregTest(unittest.TestCase):
         )
         self.assertIn("q/bob/", sent.stdout)
 
+    def test_only_very_short_prompts_are_skipped(self):
+        self.ann.set(mode="after", scope="all")
+        for text in ("好的，继续", "登录页先改成短信验证"):
+            self.prompt(self.ann, text)
+            self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "做完了。"})
+        sent = os.listdir(os.path.join(self.ann.box, "r/bob"))
+        self.assertEqual(len(sent), 1, "不到十个字的不送")
+        self.assertIn("登录页先改成短信验证", self.ann.read("r/bob"))
+
     def test_comments_stay_out_of_other_conversations_and_respect_switch(self):
         self.ann.set(mode="after", scope="all", inject=False)
         self.prompt(self.ann, LONG_PROMPT)
