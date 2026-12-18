@@ -9,21 +9,23 @@ struct SubPage<C: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.onBase)
+                Text(title).font(.system(size: pt(13), weight: .semibold)).foregroundStyle(Palette.onBase)
                 HStack {
                     Button(action: back) {
-                        HStack(spacing: 3) {
-                            Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
-                            Text(store.t("返回", "Back")).font(.system(size: 12))
-                        }.padding(.horizontal, 7).frame(height: 26)
+                        HStack(spacing: ui(3)) {
+                            Image(systemName: "chevron.left").font(.system(size: pt(11), weight: .semibold))
+                            Text(store.t("返回", "Back")).font(.system(size: pt(12)))
+                        }.padding(.horizontal, ui(7)).frame(height: ui(26))
                     }.buttonStyle(HoverButtonStyle()).foregroundStyle(Palette.onBase)
                     Spacer()
                 }
-            }.padding(.horizontal, 8).padding(.top, 9).padding(.bottom, 5)
+            }.padding(.horizontal, ui(8)).padding(.top, ui(9)).padding(.bottom, ui(5))
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) { content }.padding(.horizontal, 12).padding(.bottom, 14)
-                    .padding(.top, 4)
-            }.frame(height: 520)
+                VStack(alignment: .leading, spacing: ui(14)) { content }.padding(.horizontal, ui(12)).padding(
+                    .bottom, ui(14)
+                )
+                .padding(.top, ui(4))
+            }.frame(height: ui(520))
         }
     }
 }
@@ -34,7 +36,7 @@ struct HistoryPage: View {
     @Binding var page: Page
     var body: some View {
         Card(pad: 5) {
-            VStack(spacing: 2) {
+            VStack(spacing: ui(2)) {
                 ForEach(store.threads) { t in ConversationRow(store: store, t: t) { page = .thread(t.id) } }
             }
         }
@@ -57,7 +59,7 @@ struct ConversationPage: View {
                     t.out
                         ? store.t("还没回。对方在线的话，一般一分钟内到。", "No reply yet. Usually within a minute if they're online.")
                         : store.t("还没答。", "Not answered yet.")
-                ).font(.system(size: 12)).foregroundStyle(Palette.onBase).padding(.leading, 4)
+                ).font(.system(size: pt(12))).foregroundStyle(Palette.onBase).padding(.leading, ui(4))
             }
             details(t)
         }
@@ -65,17 +67,17 @@ struct ConversationPage: View {
     /// 这一问一答的来历，方便以后追溯。
     func details(_ t: Conversation) -> some View {
         let rows = detailRows(t)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: ui(6)) {
             SectionTitle(text: store.t("记录", "Details"))
             Card {
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 5) {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: ui(14), verticalSpacing: ui(5)) {
                     ForEach(rows, id: \.0) { label, value in
                         GridRow {
                             Text(label).foregroundStyle(.secondary)
                             Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                }.font(.system(size: 12))
+                }.font(.system(size: pt(12)))
             }
         }
     }
@@ -100,22 +102,24 @@ struct ConversationPage: View {
         return rows.compactMap { label, value in value.map { (label, $0) } }
     }
     func block(_ who: String, _ text: String, _ tint: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: ui(6)) {
             SectionTitle(text: who)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: ui(6)) {
                 ForEach(
                     Array(
                         text.components(separatedBy: "\n").filter {
                             !$0.trimmingCharacters(in: .whitespaces).isEmpty && $0 != "---"
                         }.enumerated()), id: \.offset
                 ) { _, l in line(l) }
-            }.textSelection(.enabled).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            }.textSelection(.enabled).padding(ui(12)).frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.accent.opacity(tint ? 0.30 : 0))
+                    RoundedRectangle(cornerRadius: ui(12), style: .continuous).fill(
+                        Palette.accent.opacity(tint ? 0.30 : 0))
                 )
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.card))
+                .background(RoundedRectangle(cornerRadius: ui(12), style: .continuous).fill(Palette.card))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+                    RoundedRectangle(cornerRadius: ui(12), style: .continuous).strokeBorder(
+                        Palette.line, lineWidth: 0.5))
         }
     }
     func line(_ l: String) -> some View {
@@ -128,7 +132,8 @@ struct ConversationPage: View {
             (try? AttributedString(markdown: shown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
                 ?? AttributedString(shown)
         )
-        .font(.system(size: 12.5, weight: h ? .semibold : .regular)).lineSpacing(2).padding(.leading, indent).fixedSize(
+        .font(.system(size: pt(12.5), weight: h ? .semibold : .regular)).lineSpacing(2).padding(.leading, indent)
+        .fixedSize(
             horizontal: false, vertical: true)
     }
 }

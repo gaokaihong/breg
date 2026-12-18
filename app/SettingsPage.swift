@@ -17,6 +17,17 @@ struct SettingsPage: View {
                 NameField(label: store.t("对方的称呼", "Partner's name"), name: store.bind("peer_name", "Peer"))
             }
         }
+        sec(store.t("外观", "Appearance")) {
+            SettingRow(title: store.t("界面大小", "Interface size")) {
+                Picker("", selection: store.bind("size", "medium")) {
+                    Text(store.t("小", "Small")).tag("small")
+                    Text(store.t("中", "Medium")).tag("medium")
+                    Text(store.t("大", "Large")).tag("large")
+                }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: ui(store.zh ? 130 : 180))
+            }
+            Separator()
+            SettingRow(title: store.t("语言", "Language")) { languagePicker }
+        }
         sec(store.t("我的代理，替我回 \(store.peer)", "My agent, replying to \(store.peer)")) {
             SettingRow(
                 title: store.t("允许 \(store.peer) 那一侧问我", "Let \(store.peer)'s side ask me"),
@@ -30,7 +41,7 @@ struct SettingsPage: View {
                 store.t(
                     "模型和上限只管我这边的代理，\(store.peer) 改不了；对方那边由对方定。",
                     "These apply to my agent only. \(store.peer) sets their own.")
-            ).font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 4).fixedSize(
+            ).font(.system(size: pt(11))).foregroundStyle(.secondary).padding(.top, ui(4)).fixedSize(
                 horizontal: false, vertical: true)
         }
         sec(store.t("收到评论之后", "When a comment arrives")) {
@@ -56,7 +67,7 @@ struct SettingsPage: View {
         }
         sec(store.t("查看信箱", "Checking the mailbox")) {
             SettingRow(title: store.t("每隔", "Every")) {
-                HStack(spacing: 6) {
+                HStack(spacing: ui(6)) {
                     NumberField(
                         v: store.bind("interval.value", 5, 1...999), range: 1...999, label: store.t("间隔", "Interval"))
                     Picker("", selection: store.bind("interval.unit", "s")) {
@@ -64,7 +75,7 @@ struct SettingsPage: View {
                         Text(store.t("分钟", "min")).tag("m")
                         Text(store.t("小时", "hr")).tag("h")
                         Text(store.t("天", "day")).tag("d")
-                    }.labelsHidden().frame(width: 76).controlSize(.small)
+                    }.labelsHidden().frame(width: ui(76)).controlSize(.small)
                     Button(store.t("现在看", "Check now")) {
                         store.poke()
                         store.say(store.t("看过了", "Checked"))
@@ -72,18 +83,10 @@ struct SettingsPage: View {
                 }
             }
             Text(store.t("看一眼不花额度，调慢只是晚一点收到。", "Checking costs nothing; slower just means later.")).font(
-                .system(size: 11)
+                .system(size: pt(11))
             ).foregroundStyle(.secondary)
         }
         sec(store.t("通用", "General")) {
-            SettingRow(title: store.t("语言", "Language")) {
-                Picker("", selection: store.bind("lang", "auto")) {
-                    Text(store.t("跟随系统", "System")).tag("auto")
-                    Text("中文").tag("zh")
-                    Text("English").tag("en")
-                }.labelsHidden().frame(width: 110).controlSize(.small)
-            }
-            Separator()
             SettingRow(
                 title: store.t("版本", "Version") + " " + (store.state["version"] as? String ?? ""),
                 note: store.news.isEmpty ? store.t("已经是最新", "Up to date") : store.news.prefix(3).joined(separator: "\n")
@@ -102,23 +105,30 @@ struct SettingsPage: View {
                 }
                 Spacer()
                 Button(store.t("退出", "Quit")) { NSApp.terminate(nil) }
-            }.controlSize(.small).padding(.top, 3)
+            }.controlSize(.small).padding(.top, ui(3))
         }
     }
+    var languagePicker: some View {
+        Picker("", selection: store.bind("lang", "auto")) {
+            Text(store.t("跟随系统", "System")).tag("auto")
+            Text("中文").tag("zh")
+            Text("English").tag("en")
+        }.labelsHidden().frame(width: ui(110)).controlSize(.small)
+    }
     func sec<C: View>(_ t: String, @ViewBuilder _ c: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: ui(6)) {
             SectionTitle(text: t)
-            Card { VStack(alignment: .leading, spacing: 2) { c() } }
+            Card { VStack(alignment: .leading, spacing: ui(2)) { c() } }
         }
     }
     func agent(_ k: String, _ title: String, _ note: String, _ cap: Int) -> some View {
         let cur = store.str("\(k).model")
         let list = store.models
         let efs = list.first { $0.id == cur }?.efforts ?? ["low", "medium", "high"]
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: ui(5)) {
             SettingRow(title: title, note: store.actual(k).map { store.t("最近一次用的是 \($0)", "Last used \($0)") } ?? note)
             { EmptyView() }
-            HStack(spacing: 6) {
+            HStack(spacing: ui(6)) {
                 Picker(store.t("模型", "Model"), selection: store.bind("\(k).model", "opus")) {
                     ForEach(list) { Text($0.name).tag($0.id) }
                     if !list.contains(where: { $0.id == cur }) {
@@ -127,12 +137,12 @@ struct SettingsPage: View {
                 }.labelsHidden()
                 Picker(store.t("档位", "Effort"), selection: store.bind("\(k).effort", "medium")) {
                     ForEach(efs, id: \.self) { Text((store.zh ? efZh : efEn)[$0] ?? $0).tag($0) }
-                }.labelsHidden().frame(width: 92, alignment: .leading)
+                }.labelsHidden().frame(width: ui(92), alignment: .leading)
                 Spacer(minLength: 0)
             }.controlSize(.small)
             SettingRow(title: store.t("每天最多", "Daily limit")) {
                 NumberField(
-                    v: store.bind("caps.\(k)", cap, 0...9999), range: 0...9999, step: 10, width: 52,
+                    v: store.bind("caps.\(k)", cap, 0...9999), range: 0...9999, step: 10, width: ui(52),
                     label: store.t("每天最多", "Daily limit"))
             }
         }
@@ -166,7 +176,7 @@ struct SessionsPage: View {
             }
         }
         if store.str("scope", "picked") != "all" {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: ui(6)) {
                 SectionTitle(text: store.t("只旁听打开的这几个", "Only share the ones switched on"))
                 Card {
                     if store.sessions.isEmpty {
@@ -174,10 +184,10 @@ struct SessionsPage: View {
                             store.t(
                                 "这里会列出最近用过的对话。先在某个窗口里随便说一句，它就会出现。",
                                 "Recent conversations appear here after you send a message in one.")
-                        ).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(
+                        ).font(.system(size: pt(12))).foregroundStyle(.secondary).fixedSize(
                             horizontal: false, vertical: true)
                     }
-                    VStack(spacing: 2) {
+                    VStack(spacing: ui(2)) {
                         ForEach(Array(store.sessions.enumerated()), id: \.element.id) { i, x in
                             if i > 0 { Separator() }
                             SettingRow(

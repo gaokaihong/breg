@@ -185,18 +185,4 @@ enum Logo {
             x: min(one.x, two.x), y: min(one.y, two.y), width: abs(one.x - two.x), height: abs(one.y - two.y))
         return [rect.insetBy(dx: d.dx == 0 ? -side : 0, dy: d.dy == 0 ? -side : 0)]
     }
-
-    // MARK: 菜单栏图标
-
-    /// 菜单栏用的图。做成模板图，系统会按深浅色自动上色。
-    static func menuImage(range: ClosedRange<CGFloat>? = nil, isFull: Bool = true) -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.translateBy(x: 1.5, y: 1.5)
-            draw(in: context, size: 15, range: isFull ? nil : range)
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }
 }

@@ -51,6 +51,7 @@ final class Store: ObservableObject {
         if frozen { return }
         if let c = load("config.json", &confStamp) {
             conf = c
+            applySize()
         }
         if let s = load("state.json", &stateStamp) { state = s }
         onChange?()
@@ -70,6 +71,7 @@ final class Store: ObservableObject {
             return d
         }
         conf = put(conf, path.split(separator: ".").map(String.init)[...])
+        applySize()
         if frozen { return }
         if let data = try? JSONSerialization.data(
             withJSONObject: conf, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
@@ -78,6 +80,7 @@ final class Store: ObservableObject {
         }
         onChange?()
     }
+    private func applySize() { Metrics.size = Metrics.Size(rawValue: str("size", "medium")) ?? .medium }
     func str(_ p: String, _ d: String = "") -> String { value(p) as? String ?? d }
     func int(_ p: String, _ d: Int) -> Int { (value(p) as? NSNumber)?.intValue ?? d }
     func bool(_ p: String, _ d: Bool = false) -> Bool { (value(p) as? NSNumber)?.boolValue ?? d }

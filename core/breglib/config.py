@@ -41,6 +41,7 @@ DEFAULTS = {
     "reflect": {"model": "opus", "effort": "low"},
     "daily": {"on": False, "time": "19:30"},
     "lang": "auto",
+    "size": "medium",  # 界面大小：small、medium、large
 }
 
 

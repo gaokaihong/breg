@@ -12,7 +12,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.action = #selector(toggle)
         item.button?.target = self
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        menuBarIcon = MenuBarIcon(button: item.button)
+        menuBarIcon = MenuBarIcon(button: item.button!)
         pop.behavior = .transient
         pop.delegate = self
         store.onChange = { [weak self] in self?.icon() }
@@ -32,7 +32,6 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.alphaValue = s.on && !bad ? 1 : 0.45
         menuBarIcon.setFlowing(s.on && !bad)
         item.button?.title = bad ? " !" : s.unread > 0 ? " \(s.unread)" : ""
-        item.button?.imagePosition = .imageLeading
     }
     /// 把底色铺到弹窗自己的外框里，这样顶上的小箭头也是同一个颜色；留一点透明，透出磨砂玻璃。
     private func tintFrame() {
@@ -144,6 +143,11 @@ func snapshot(_ dir: String) {
         shot("\(name)_light", page, false)
         shot("\(name)_dark", page, true)
     }
+    for size in Metrics.Size.allCases {
+        s.set("size", size.rawValue)
+        shot("size_\(size.rawValue)", .main, false)
+    }
+    s.set("size", "medium")
     s.set("lang", "en")
     shot("main_en", .main, false)
     shot("settings_en", .settings, false)
