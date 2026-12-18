@@ -10,7 +10,6 @@ from breglib.record import now, split_record, with_record
 from breglib.redact import redact
 
 MAX_INPUT_CHARS = 8000
-MIN_REFLECT_CHARS = 30  # 太短的话（比如“继续”）不值得评
 TIMEOUTS = {"answer": 900, "reflect": 300, "daily": 900}
 LABELS = {"answer": "答", "reflect": "评"}
 NO_PROGRESS = "没有新的推进"
@@ -74,7 +73,7 @@ def _compose(name, text, kind):
     used = today_usage()[kind]
     if used >= config["caps"][kind]:
         return "今天替你%s了 %d 条，到了 %s 这边设的上限。" % (label, used, config["me_name"]), ""
-    if len(text) < (MIN_REFLECT_CHARS if kind == "reflect" else 1):
+    if not text.strip():
         return NOTHING_TO_ADD + "。", ""
 
     progress["current"] = {"kind": kind, "title": title_of(name), "since": int(time.time())}

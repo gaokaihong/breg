@@ -219,6 +219,12 @@ class BregTest(unittest.TestCase):
         self.assertEqual(len(sent), 1, "不到十个字的不送")
         self.assertIn("登录页先改成短信验证", self.ann.read("r/bob"))
 
+    def test_a_ten_character_prompt_gets_a_comment(self):
+        body = "## 本人对自己的代理说的\\n\\n登录页先改成短信验证"
+        self.ann.python('from breglib.mailbox import send; send("r", "短", "%s", "before")' % body)
+        self.bob.respond()
+        self.assertIn("【已定】", self.bob.read("c/bob"))
+
     def test_comments_stay_out_of_other_conversations_and_respect_switch(self):
         self.ann.set(mode="after", scope="all", inject=False)
         self.prompt(self.ann, LONG_PROMPT)
