@@ -16,6 +16,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pop.behavior = .transient
         pop.delegate = self
         store.onChange = { [weak self] in self?.icon() }
+        store.pickFolders = { [weak self] start, page, done in self?.pickFolders(from: start, then: page, done) }
         store.start()
         if CommandLine.arguments.contains("--open") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.toggle() }
@@ -46,13 +47,29 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             pop.performClose(nil)
             return
         }
-        let h = NSHostingController(rootView: RootView(store: store))
+        open(.main)
+    }
+    private func open(_ page: Page) {
+        let h = NSHostingController(rootView: RootView(store: store, page: page))
         h.sizingOptions = .preferredContentSize
         pop.contentViewController = h
         pop.show(relativeTo: item.button!.bounds, of: item.button!, preferredEdge: .minY)
         tintFrame()
         pop.contentViewController?.view.window?.makeKey()
         store.poke()
+    }
+    /// 选文件夹的窗口一出来，弹窗会自己收起，所以选完再打开，回到原来那一页。
+    private func pickFolders(from start: String?, then page: Page, _ done: @escaping ([String]) -> Void) {
+        pop.performClose(nil)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = store.t("选这个", "Choose")
+        if let start { panel.directoryURL = URL(fileURLWithPath: start) }
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK { done(panel.urls.map { $0.resolvingSymlinksInPath().path }) }
+        open(page)
     }
     func popoverDidClose(_ n: Notification) { if store.unread > 0 { store.run(["seen"]) } }
 }
@@ -120,7 +137,8 @@ func snapshot(_ dir: String) {
     s.frozen = true
     let first = s.threads.first { $0.answered && $0.out }?.id ?? ""
     let pages: [(String, Page)] = [
-        ("main", .main), ("settings", .settings), ("sessions", .sessions), ("thread", .thread(first)),
+        ("main", .main), ("settings", .settings), ("thread", .thread(first)),
+        ("access", .access(fromSettings: true)), ("place", .place(s.topPlaces.first?.path ?? "", fromSettings: true)),
     ]
     func shot(_ name: String, _ p: Page, _ dark: Bool) {
         let v = NSHostingView(rootView: RootView(store: s, page: p))

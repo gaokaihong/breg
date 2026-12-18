@@ -31,8 +31,10 @@ struct SettingsPage: View {
         sec(store.t("我的代理，替我回 \(store.peer)", "My agent, replying to \(store.peer)")) {
             SettingRow(
                 title: store.t("允许 \(store.peer) 那一侧问我", "Let \(store.peer)'s side ask me"),
-                note: store.t("只读本机资料，不改任何东西", "Reads local files only, changes nothing")
+                note: store.t("只读开放范围里的，不改任何东西", "Reads only what you open up, changes nothing")
             ) { SwitchControl(l: "", on: store.bind("accept", true)) }
+            Separator()
+            AccessLink(store: store) { page = .access(fromSettings: true) }
             Separator()
             agent("answer", store.t("回答提问", "Answers"), store.t("要查得全，用中档就好", "Needs thorough lookup"), 40)
             Separator()
@@ -154,59 +156,5 @@ struct SettingsPage: View {
         return Binding(
             get: { f.date(from: store.str("daily.time", "19:30")) ?? Date() },
             set: { store.set("daily.time", f.string(from: $0)) })
-    }
-}
-
-/// 点选旁听哪些对话。没点选的不会送出任何内容。
-struct SessionsPage: View {
-    @ObservedObject var store: Store
-    var body: some View {
-        Card {
-            SettingRow(
-                title: store.t("全部对话都旁听", "Share every conversation"),
-                note: store.t(
-                    "这台电脑上每个窗口发的话都会送给 \(store.peer) 那一侧",
-                    "Everything you send in any window goes to \(store.peer)'s side")
-            ) {
-                SwitchControl(
-                    l: "",
-                    on: Binding(
-                        get: { store.str("scope", "picked") == "all" },
-                        set: { store.set("scope", $0 ? "all" : "picked") }))
-            }
-        }
-        if store.str("scope", "picked") != "all" {
-            VStack(alignment: .leading, spacing: ui(6)) {
-                SectionTitle(text: store.t("只旁听打开的这几个", "Only share the ones switched on"))
-                Card {
-                    if store.sessions.isEmpty {
-                        Text(
-                            store.t(
-                                "这里会列出最近用过的对话。先在某个窗口里随便说一句，它就会出现。",
-                                "Recent conversations appear here after you send a message in one.")
-                        ).font(.system(size: pt(12))).foregroundStyle(.secondary).fixedSize(
-                            horizontal: false, vertical: true)
-                    }
-                    VStack(spacing: ui(2)) {
-                        ForEach(Array(store.sessions.enumerated()), id: \.element.id) { i, x in
-                            if i > 0 { Separator() }
-                            SettingRow(
-                                title: x.title.isEmpty ? store.t("没有标题", "Untitled") : x.title,
-                                note: (x.cwd as NSString).lastPathComponent + "，" + store.ago(x.at)
-                            ) { SwitchControl(l: x.title, on: pick(x.id)) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    func pick(_ id: String) -> Binding<Bool> {
-        Binding(
-            get: { (store.value("sessions") as? [String] ?? []).contains(id) },
-            set: { on in
-                var l = (store.value("sessions") as? [String] ?? []).filter { $0 != id }
-                if on { l.append(id) }
-                store.set("sessions", l)
-            })
     }
 }

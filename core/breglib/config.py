@@ -24,16 +24,15 @@ DEFAULTS = {
     "me_name": "Me",
     "peer_name": "Peer",
     "box": os.path.join(HOME, "box"),  # 信箱的本机副本
-    "workdir": os.path.expanduser("~"),  # 代理替我回答时在哪个目录里查
-    "add_dirs": [],  # 还允许它读哪些目录
+    "access": [],  # 开放范围，见 access.py。空着就是什么都不开放
     "secret_files": [],  # 里面的 Bearer 钥匙会从发出的内容里删掉
     "harness": "claude",  # claude 或 codex
     "bin": "",  # 代理命令的路径，空着就自动找
     "connected": True,  # 总开关：断开后不收、不发、不旁听
     "accept": True,  # 允许对方问我
     "mode": "ask",  # ask 我问了才说；before 我一发话；after 等我的代理答完
-    "scope": "picked",  # picked 只旁听点选的对话；all 全部
-    "sessions": [],  # 点选了的对话
+    "sessions": [],  # 单独点开的对话：所在文件夹没开旁听，也旁听它
+    "muted": [],  # 单独关掉的对话：所在文件夹开着，也不旁听、不给查
     "inject": True,  # 收到的评论也交给我的代理看
     "interval": {"value": 5, "unit": "s"},  # 多久看一次信箱
     "caps": {"answer": 40, "reflect": 80},  # 每天最多替对方答、评多少条

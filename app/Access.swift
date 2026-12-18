@@ -1,0 +1,149 @@
+import SwiftUI
+
+/// 一个可以开放的位置。设置里存的是开关，名字、worktree 这些现状由后台查好。
+struct Place {
+    struct Worktree {
+        let path, branch: String
+        var name: String { (path as NSString).lastPathComponent }
+        var shortPath: String { (path as NSString).abbreviatingWithTildeInPath }
+    }
+    let path, url, note, tags: String
+    let isOn, isRepository: Bool
+    let worktrees: [Worktree]
+    let warning: String?
+
+    var isCloud: Bool { !url.isEmpty }
+    var name: String { (path as NSString).lastPathComponent }
+    var shortPath: String { (path as NSString).abbreviatingWithTildeInPath }
+    var icon: String { isCloud ? "cloud" : isRepository ? "arrow.triangle.branch" : "folder" }
+}
+
+/// 开放范围的读和改。规则在后台的 access.py：越具体的越优先，所以“关掉里面一层”就是再记一条关着的。
+extension Store {
+    private var items: [JSON] { value("access") as? [JSON] ?? [] }
+    private func save(_ items: [JSON]) { set("access", items) }
+    private func path(_ item: JSON) -> String { item["path"] as? String ?? "" }
+    private func flag(_ item: JSON, _ key: String) -> Bool { (item[key] as? NSNumber)?.boolValue ?? false }
+
+    /// 列表第一层：直接选的位置。包在别的位置里、又关着的，是“里面不开放的一层”，到下一页再看。
+    var topPlaces: [Place] {
+        let described = state["access"] as? JSON ?? [:]
+        return items.filter { !isInnerClosed($0) }.map { item in
+            let path = path(item)
+            let info = described[path] as? JSON ?? [:]
+            let trees = (info["worktrees"] as? [JSON] ?? []).map {
+                Place.Worktree(path: $0["path"] as? String ?? "", branch: $0["branch"] as? String ?? "")
+            }
+            let url = item["url"] as? String ?? ""
+            return Place(
+                path: path, url: url, note: url.isEmpty ? (path as NSString).abbreviatingWithTildeInPath : url,
+                tags: tags(item, trees.count), isOn: flag(item, "on"),
+                isRepository: flag(info, "repo"), worktrees: trees, warning: warning(item, info))
+        }
+    }
+    private func tags(_ item: JSON, _ worktrees: Int) -> String {
+        var tags: [String] = []
+        if worktrees > 0 {
+            tags.append(t("\(worktrees) 个 worktree", worktrees == 1 ? "1 worktree" : "\(worktrees) worktrees"))
+        }
+        if flag(item, "on") && flag(item, "listen") && mode != "ask" { tags.append(t("旁听", "shared")) }
+        return tags.joined(separator: zh ? "，" : ", ")
+    }
+    private func warning(_ item: JSON, _ info: JSON) -> String? {
+        guard flag(item, "on"), !info.isEmpty else { return nil }
+        if let problem = info["problem"] as? String, !problem.isEmpty {
+            return t("没取到：", "Couldn't fetch: ") + problem
+        }
+        if !flag(info, "exists") {
+            return item["url"] == nil ? t("这个文件夹不在了", "This folder is gone") : t("正在取…", "Fetching…")
+        }
+        return flag(info, "broad") ? t("范围很大，你的所有文件都在里面", "Very broad: includes all your files") : nil
+    }
+    private func isInnerClosed(_ item: JSON) -> Bool {
+        if flag(item, "on") { return false }
+        let mine = path(item)
+        let trees = (state["access"] as? JSON ?? [:]).values.flatMap { ($0 as? JSON)?["worktrees"] as? [JSON] ?? [] }
+        return items.contains { mine.hasPrefix(path($0) + "/") } || trees.contains { $0["path"] as? String == mine }
+    }
+
+    var recentPlaces: [Place] {
+        let chosen = Set(items.map(path))
+        return (state["places"] as? [JSON] ?? []).compactMap { row in
+            guard let path = row["path"] as? String, !chosen.contains(path) else { return nil }
+            let at = Date(timeIntervalSince1970: num(row["at"]) ?? 0)
+            let short = (path as NSString).abbreviatingWithTildeInPath
+            return Place(
+                path: path, url: "", note: short, tags: ago(at), isOn: false,
+                isRepository: flag(row, "repo"), worktrees: [], warning: nil)
+        }
+    }
+
+    func bindPlace(_ target: String, _ key: String) -> Binding<Bool> {
+        Binding(
+            get: { self.items.first { self.path($0) == target }.map { self.flag($0, key) } ?? false },
+            set: { isOn in
+                self.save(
+                    self.items.map { item in
+                        self.path(item) == target ? item.merging([key: isOn]) { _, new in new } : item
+                    })
+            })
+    }
+    func addPlace(_ path: String) {
+        let tooBroad = ["/", "/Users", "/Volumes", "/System", "/Library", "/Applications", NSHomeDirectory()]
+        if tooBroad.contains(path) { return say(t("这个范围太大了，请选具体的文件夹", "Too broad. Choose a specific folder")) }
+        let rest = items.filter { self.path($0) != path }
+        save(rest + [["path": path, "on": true, "listen": true, "history": true]])
+    }
+    /// 移除时，连同里面单独关掉的几层一起去掉。
+    func removePlace(_ path: String) {
+        save(items.filter { self.path($0) != path && !(self.path($0).hasPrefix(path + "/") && !flag($0, "on")) })
+    }
+    func addRepository(_ text: String) -> Bool {
+        var url = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isFull = url.contains("://") || url.range(of: #"^[\w.-]+@?[\w.-]*:"#, options: .regularExpression) != nil
+        if !isFull { url = "https://" + url }
+        let parts = url.split(whereSeparator: { "/:".contains($0) }).map(String.init)
+        guard parts.count >= 3, !url.contains(" "), !url.hasPrefix("-"), let last = parts.last else { return false }
+        let name = last.hasSuffix(".git") ? String(last.dropLast(4)) : last
+        guard !name.isEmpty, !name.hasPrefix(".") else { return false }
+        let copy = home + "/repos/" + parts[parts.count - 2] + "_" + name
+        let rest = items.filter { path($0) != copy }
+        save(rest + [["path": copy, "url": url, "on": true, "listen": false, "history": false]])
+        return true
+    }
+
+    // 里面单独关掉的一层
+    func isClosed(_ target: String) -> Bool { items.contains { path($0) == target && !flag($0, "on") } }
+    func setClosed(_ target: String, _ isClosed: Bool) {
+        let rest = items.filter { path($0) != target }
+        save(isClosed ? rest + [["path": target, "on": false]] : rest)
+    }
+    func closedFolders(in outer: String) -> [String] {
+        items.filter { !flag($0, "on") }.map(path).filter { $0.hasPrefix(outer + "/") }.sorted()
+    }
+
+    /// 单个对话：单独点过的以点的为准，其余跟着所在的文件夹。
+    func bindConversation(_ session: Session) -> Binding<Bool> {
+        let ids = { (key: String) in self.value(key) as? [String] ?? [] }
+        let followsFolder = bindPlace(session.place, "listen").wrappedValue
+        return Binding(
+            get: { !ids("muted").contains(session.id) && (followsFolder || ids("sessions").contains(session.id)) },
+            set: { isOn in
+                self.set("muted", ids("muted").filter { $0 != session.id } + (isOn ? [] : [session.id]))
+                self.set(
+                    "sessions",
+                    ids("sessions").filter { $0 != session.id } + (isOn && !followsFolder ? [session.id] : []))
+            })
+    }
+
+    /// 主页和设置里那一行的概况。第二项为真时要提醒。
+    var accessSummary: (String, Bool) {
+        let open = topPlaces.filter(\.isOn).count
+        if open == 0 { return (t("还没选，点这里", "None yet. Choose"), true) }
+        let hears =
+            items.contains { flag($0, "on") && flag($0, "listen") } || !(value("sessions") as? [String] ?? []).isEmpty
+        if mode != "ask" && !hears { return (t("\(open) 个位置，旁听没开", "\(open) open, none shared"), true) }
+        return (t("\(open) 个位置", "\(open) open"), false)
+    }
+    func refreshPlaces() { FileManager.default.createFile(atPath: home + "/run/poke_places", contents: nil) }
+}

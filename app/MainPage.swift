@@ -1,6 +1,8 @@
 import SwiftUI
 
-enum Page: Equatable { case main, settings, sessions, all, thread(String) }
+enum Page: Equatable {
+    case main, settings, all, thread(String), access(fromSettings: Bool), place(String, fromSettings: Bool)
+}
 
 struct RootView: View {
     @ObservedObject var store: Store
@@ -14,10 +16,16 @@ struct RootView: View {
                     SubPage(store: store, title: store.t("设置", "Settings"), back: { page = .main }) {
                         SettingsPage(store: store, page: $page)
                     }
-                case .sessions:
-                    SubPage(store: store, title: store.t("旁听哪些对话", "Conversations to share"), back: { page = .main }) {
-                        SessionsPage(store: store)
-                    }
+                case .access(let fromSettings):
+                    SubPage(
+                        store: store, title: store.t("开放范围", "What's open"),
+                        back: { page = fromSettings ? .settings : .main }
+                    ) { AccessPage(store: store, page: $page, fromSettings: fromSettings) }
+                case .place(let path, let fromSettings):
+                    SubPage(
+                        store: store, title: (path as NSString).lastPathComponent,
+                        back: { page = .access(fromSettings: fromSettings) }
+                    ) { PlacePage(store: store, page: $page, path: path, fromSettings: fromSettings) }
                 case .all:
                     SubPage(store: store, title: store.t("往来记录", "History"), back: { page = .main }) {
                         HistoryPage(store: store, page: $page)
@@ -153,34 +161,14 @@ struct MainPage: View {
             VStack(spacing: ui(2)) {
                 opt("ask", "hand.raised", store.t("我问了才说", "Only when I ask"), store.t("平时不打扰", "Quiet otherwise"))
                 opt(
-                    "before", "bolt", store.t("我一发话就说", "As soon as I send"), store.t("和我的代理同时开工", "Alongside my agent")
+                    "before", "bolt", store.t("我一发话就说", "As soon as I send"), store.t("和我的代理同时开工", "With my agent")
                 )
                 opt(
                     "after", "checkmark.bubble", store.t("等我的代理答完再说", "After my agent replies"),
-                    store.t("看完整一轮再评", "Sees full turn"))
-                if store.mode != "ask" {
-                    Button {
-                        page = .sessions
-                    } label: {
-                        HStack {
-                            Text(store.t("旁听范围", "Shared conversations")).font(.system(size: pt(12)))
-                            Spacer()
-                            Text(scope).font(.system(size: pt(12))).foregroundStyle(
-                                picked == 0 ? Palette.signalText : .secondary)
-                            Image(systemName: "chevron.right").font(.system(size: pt(10), weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, ui(9)).frame(height: ui(30))
-                    }.buttonStyle(HoverButtonStyle())
-                }
+                    store.t("看完整一轮再评", "Full turn"))
+                AccessLink(store: store) { page = .access(fromSettings: false) }.padding(.horizontal, ui(9))
             }
         }
-    }
-    var picked: Int { store.str("scope", "picked") == "all" ? -1 : (store.value("sessions") as? [String] ?? []).count }
-    var scope: String {
-        picked < 0
-            ? store.t("全部对话", "All")
-            : picked == 0 ? store.t("还没选，点这里选", "None yet. Choose") : store.t("\(picked) 个对话", "\(picked) selected")
     }
     func opt(_ m: String, _ icon: String, _ a: String, _ b: String) -> some View {
         let on = store.mode == m
@@ -244,6 +232,25 @@ struct MainPage: View {
                 }
             }.buttonStyle(HoverButtonStyle()).accessibilityLabel(store.t("设置", "Settings"))
         }.padding(.leading, ui(4))
+    }
+}
+
+/// 进“开放范围”的那一行，主页和设置里都有。
+struct AccessLink: View {
+    @ObservedObject var store: Store
+    let open: () -> Void
+    var body: some View {
+        let (summary, needsAttention) = store.accessSummary
+        Button(action: open) {
+            HStack {
+                Text(store.t("开放范围", "What's open")).font(.system(size: pt(13)))
+                Spacer()
+                Text(summary).font(.system(size: pt(12))).foregroundStyle(
+                    needsAttention ? Palette.signalText : .secondary)
+                Image(systemName: "chevron.right").font(.system(size: pt(10), weight: .semibold)).foregroundStyle(
+                    .tertiary)
+            }.frame(height: ui(30)).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }
 

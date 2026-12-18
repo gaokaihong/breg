@@ -1,7 +1,7 @@
 """旁听：代理的钩子在我发话时、代理答完时各叫我们一次。
 
-钩子会在每一个对话里触发，但只有在挂件里点选过的对话才会把内容送出去。
-没点选的只在本机记一个标题，供挂件列出来让人点。
+钩子会在每一个对话里触发，但只有开放范围里开着旁听的，才会把内容送出去。
+其余的只在本机记一个标题，供挂件列出来让人点。
 """
 
 import json
@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+from breglib.access import find_item, is_conversation_shared
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
 from breglib.mailbox import is_quiet, read_text, send, wait_for_reply
@@ -37,7 +38,7 @@ def on_prompt(payload):
         return ""
     title = conversation_title(payload, config["harness"])
     _remember_session(session, title, prompt, payload.get("cwd") or "")
-    if not _is_shared(config, session):
+    if not _is_shared(config, session, payload.get("cwd")):
         return ""
     with open(_prompt_path(session), "w", encoding="utf-8") as file:
         file.write(prompt)  # 留给“答完后”那一档用
@@ -55,7 +56,11 @@ def on_stop(payload):
     config, session = load_config(), str(payload.get("session_id") or "")
     if os.environ.get(AGENT_MARK) or not config["connected"] or not session:
         return
-    if config["mode"] != "after" or payload.get("stop_hook_active") or not _is_shared(config, session):
+    if (
+        config["mode"] != "after"
+        or payload.get("stop_hook_active")
+        or not _is_shared(config, session, payload.get("cwd"))
+    ):
         return
     prompt = read_text(_prompt_path(session)) or ""
     answer = (payload.get("last_assistant_message") or "").strip()
@@ -88,13 +93,20 @@ def context_output(comments, peer_name):
 # ---------- 旁听范围 ----------
 
 
-def recent_sessions(limit=12):
-    sessions = read_json(run_path("sessions.json"), {}).values()
-    return sorted(sessions, key=lambda item: -item["at"])[:limit]
+def recent_sessions(config, limit=40):
+    """最近说过话的对话，连同它归哪个开放项、现在旁听不旁听。"""
+    rows = sorted(read_json(run_path("sessions.json"), {}).values(), key=lambda row: -row["at"])[:limit]
+    for row in rows:
+        item = find_item(config, row["cwd"]) if row["cwd"] else None
+        row["place"] = item["path"] if item else ""
+        row["shared"] = is_conversation_shared(config, row["id"], row["cwd"])
+    return rows
 
 
-def _is_shared(config, session):
-    return config["mode"] != "ask" and (config["scope"] == "all" or session in config["sessions"])
+def _is_shared(config, session, folder):
+    """钩子不一定每次都给文件夹，没有就用这个对话上次记下的。"""
+    folder = folder or read_json(run_path("sessions.json"), {}).get(session, {}).get("cwd")
+    return config["mode"] != "ask" and is_conversation_shared(config, session, folder)
 
 
 def _worth_sending(prompt):

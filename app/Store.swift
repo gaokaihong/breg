@@ -21,7 +21,7 @@ struct ModelOption: Identifiable, Hashable {
     let efforts: [String]
 }
 struct Session: Identifiable {
-    let id, title, cwd: String
+    let id, title, cwd, place: String
     let at: Date
 }
 
@@ -34,6 +34,8 @@ final class Store: ObservableObject {
     private var timer: Timer?
     private var confStamp = Date.distantPast, stateStamp = Date.distantPast
     var onChange: (() -> Void)?
+    /// 选文件夹：从哪里开始、选完回到哪一页、选中的交给谁。
+    var pickFolders: ((String?, Page, @escaping ([String]) -> Void) -> Void)?
 
     func start() {
         reload()
@@ -144,6 +146,7 @@ final class Store: ObservableObject {
         (state["sessions"] as? [JSON] ?? []).map {
             Session(
                 id: $0["id"] as? String ?? "", title: $0["title"] as? String ?? "", cwd: $0["cwd"] as? String ?? "",
+                place: $0["place"] as? String ?? "",
                 at: Date(timeIntervalSince1970: num($0["at"]) ?? 0))
         }
     }

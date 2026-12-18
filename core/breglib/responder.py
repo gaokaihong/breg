@@ -3,6 +3,7 @@
 import os
 import time
 
+from breglib.access import reach
 from breglib.agent import ask_agent
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
 from breglib.mailbox import NOTHING_TO_ADD, publish, read_text, title_of
@@ -18,7 +19,7 @@ NO_PROGRESS = "没有新的推进"
 SKIP_DIRS = (".", "node_modules", "_env", "_models", "_写标", "mvp-test", "hermes")
 
 # 给界面看的进展：正在回哪一条，最近一次实际用了哪个模型
-progress = {"current": None, "models": {}}
+progress = {"current": None, "models": {}, "problem": ""}
 
 
 def today_usage(add=None):
@@ -73,6 +74,8 @@ def _compose(name, text, kind):
     used = today_usage()[kind]
     if used >= config["caps"][kind]:
         return "今天替你%s了 %d 条，到了 %s 这边设的上限。" % (label, used, config["me_name"]), ""
+    if not any(item.get("on") for item in config["access"]):
+        return "%s 这边还没有开放任何文件夹，所以答不了。" % config["me_name"], ""
     if not text.strip():
         return NOTHING_TO_ADD + "。", ""
 
@@ -82,10 +85,12 @@ def _compose(name, text, kind):
         answer, model = ask_agent(kind, "<%s>\n%s\n</%s>" % (tag, text[:MAX_INPUT_CHARS], tag), TIMEOUTS[kind])
     except Exception as error:  # 代理可能超时、没登录、没额度，原因记日志
         log("没%s成 %s：%s" % (label, name, str(error)[:200]))
+        progress["problem"] = str(error)[:200]
         return "这一条没%s成，已记下转 %s。" % (label, config["me_name"]), ""
     finally:
         progress["current"] = None
     today_usage(add=kind)
+    progress["problem"] = ""
     progress["models"][kind] = model
     log("已%s %s（%s）" % (label, name, model))
     return redact(answer, config), model
@@ -114,13 +119,13 @@ def send_daily_summary():
 
 
 def _recent_notes(config, hours=24, max_depth=5, limit=40):
-    newer_than, found = time.time() - hours * 3600, []
-    for base in config["add_dirs"] + [config["workdir"]]:
-        base = os.path.expanduser(base)
+    newer_than, found, scope = time.time() - hours * 3600, [], reach(config)
+    for base in scope["read"]:
         for folder, subfolders, names in os.walk(base):
             if folder[len(base) :].count(os.sep) >= max_depth:
                 subfolders[:] = []
-            subfolders[:] = [d for d in subfolders if not d.startswith(SKIP_DIRS)]
+            closed = [d for d in subfolders if os.path.join(folder, d) in scope["deny"]]
+            subfolders[:] = [d for d in subfolders if not d.startswith(SKIP_DIRS) and d not in closed]
             for name in names:
                 path = os.path.join(folder, name)
                 if name.endswith(".md") and os.path.getmtime(path) > newer_than:

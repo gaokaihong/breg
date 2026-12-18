@@ -5,10 +5,12 @@ import threading
 import time
 
 from breglib import __version__
-from breglib.agent import available_models
+from breglib.access import describe_items, migrate, real, refresh_repos
+from breglib.agent import available_models, find_binary
 from breglib.config import STATE_PATH, FileLock, check_interval, load_config, log, read_json, run_path, write_json
 from breglib.hooks import hooks_installed, recent_sessions
 from breglib.mailbox import conversations, git, pull, push_presence, read_presence, remote_refs, unanswered
+from breglib.places import recent_places
 from breglib.responder import progress, respond, send_daily_summary, today_usage
 from breglib.updates import check_updates
 
@@ -27,9 +29,13 @@ class Daemon:
         self.peer_presence_sha = None
         self.worker = None  # 叫代理要几十秒，放在线程里，界面照常刷新
         self.retry_at = {}
+        self.places = []  # 界面里“最近用过”的那些文件夹
+        self.chores = {}  # 在后台慢慢做的杂事，同一件不重复起
 
     def run(self):
         log("后台启动 %s" % __version__)
+        migrate()
+        self._list_places(load_config())
         while True:
             try:
                 self.step(load_config())
@@ -48,14 +54,43 @@ class Daemon:
                 threading.Thread(target=self._quietly, args=(check_updates,), daemon=True).start()
         else:
             self._stay_offline(config)
+        if self._take_note("poke_places"):  # 界面打开“开放范围”时放的
+            self._list_places(config)
+        if any(
+            item.get("url") and item.get("on") and not os.path.isdir(real(item["path"])) for item in config["access"]
+        ):
+            self._do_chore("repos", refresh_repos, config)
         self._write_state(config)
+
+    # ---------- 开放范围 ----------
+
+    def _list_places(self, config):
+        def update():
+            self.places = recent_places(config, find_binary(config))
+
+        self._do_chore("places", update)
+
+    def _do_chore(self, name, target, *args):
+        """最多一分钟做一次，免得一直失败时反复重试。"""
+        thread, at = self.chores.get(name, (None, 0))
+        if (thread and thread.is_alive()) or time.time() - at < (60 if name == "repos" else 2):
+            return
+        thread = threading.Thread(target=self._quietly, args=(target, *args), daemon=True)
+        self.chores[name] = (thread, time.time())
+        thread.start()
+
+    @staticmethod
+    def _take_note(name):
+        path = run_path(name)
+        if not os.path.exists(path):
+            return False
+        os.remove(path)
+        return True
 
     # ---------- 看信箱 ----------
 
     def _is_due(self, config):
-        poke = run_path("poke")  # 界面点“现在看”时放的
-        if os.path.exists(poke):
-            os.remove(poke)
+        if self._take_note("poke"):  # 界面点“现在看”时放的
             return True
         return time.time() - self.last_check >= check_interval(config)
 
@@ -144,7 +179,10 @@ class Daemon:
             "threads": threads,
             "unread": unread,
             "models": available_models(config),
-            "sessions": recent_sessions(),
+            "sessions": recent_sessions(config),
+            "access": describe_items(config),
+            "places": self.places,
+            "problem": progress["problem"],
             "hooks": hooks_installed(),
             "update": read_json(run_path("update.json"), {}),
         }

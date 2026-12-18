@@ -8,6 +8,7 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB = "/Users/ann/work/web"
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 
@@ -53,11 +54,27 @@ STATE = {
     "models": [{"id": name.lower(), "name": name, "efforts": EFFORTS} for name in ("Opus", "Sonnet", "Haiku")],
     "actual": {"answer": "claude-opus"},
     "sessions": [
-        {"id": "s1", "title": "登录页改版", "cwd": "/work/web", "at": int(time.time()) - 240},
-        {"id": "s2", "title": "整理测试数据", "cwd": "/work/data", "at": int(time.time()) - 1700},
+        {"id": "s1", "title": "登录页改版", "cwd": WEB, "place": WEB, "at": int(time.time()) - 240},
+        {"id": "s2", "title": "整理测试数据", "cwd": WEB, "place": WEB, "at": int(time.time()) - 1700},
+    ],
+    "access": {
+        WEB: {"exists": True, "repo": True, "worktrees": [{"path": "/Users/ann/trees/login", "branch": "login"}]},
+        "/Users/ann/specs": {"exists": True, "repo": False, "worktrees": []},
+        "/Users/ann/.breg/repos/ann_api": {"exists": True, "repo": True, "worktrees": []},
+    },
+    "places": [
+        {"path": "/Users/ann/work/mobile", "at": int(time.time()) - 7200, "repo": True},
+        {"path": "/Users/ann/Documents/trip", "at": int(time.time()) - 190000, "repo": False},
     ],
 }
-CONFIG = {"me_name": "Ann", "peer_name": "Bob", "connected": True, "mode": "after", "sessions": ["s1"]}
+CONFIG = {"me_name": "Ann", "peer_name": "Bob", "connected": True, "mode": "after", "muted": ["s2"]}
+OPEN = {"on": True, "listen": True, "history": True}
+CONFIG["access"] = [
+    {**OPEN, "path": WEB},
+    {**OPEN, "path": "/Users/ann/specs", "listen": False},
+    {**OPEN, "path": "/Users/ann/.breg/repos/ann_api", "url": "https://github.com/ann/api", "listen": False},
+    {"path": WEB + "/customers", "on": False},
+]
 CONFIG["answer"] = {"model": "opus", "effort": "medium"}
 CONFIG["reflect"] = {"model": "opus", "effort": "low"}
 

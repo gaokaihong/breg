@@ -7,13 +7,13 @@
 #   --me / --peer   自己和对方的名字，用英文；两边要正好相反
 #   --mailbox       信箱仓库的地址，两边同一个
 #   --agent         自己用的代理：claude 或 codex
-#   --workdir       代理替我回答时在哪个目录里查资料
+#   --workdir       先开放哪个文件夹给对方问，可以不填，之后在设置的“开放范围”里加减
 set -e
 source_dir="${0:A:h}"
 home_dir="$HOME/.breg"
 agents_dir="$HOME/Library/LaunchAgents"
 domain="gui/$(id -u)"
-me= peer= mailbox= agent=claude workdir="$HOME" update=
+me= peer= mailbox= agent=claude workdir= update=
 
 while (( $# )); do
   case "$1" in
@@ -52,9 +52,10 @@ env = os.environ
 config = {
     "side": env["ME"].lower(), "me_name": env["ME"],
     "peer": env["PEER"].lower(), "peer_name": env["PEER"],
-    "harness": env["AGENT"], "workdir": env["WORKDIR"],
-    "connected": True, "mode": "ask",
+    "harness": env["AGENT"], "connected": True, "mode": "ask", "access": [],
 }
+if env["WORKDIR"]:
+    config["access"] = [{"path": env["WORKDIR"], "on": True, "listen": True, "history": True}]
 if env["AGENT"] == "codex":  # 先用 Codex 自己的默认模型，之后在设置页改
     config["answer"] = {"model": "", "effort": "medium"}
     config["reflect"] = {"model": "", "effort": "low"}
