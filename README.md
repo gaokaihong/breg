@@ -1,3 +1,5 @@
+<img src="docs/logo.png" width="96" alt="BREG 的标志：一条首尾相接的管线，水在里面匀速流动">
+
 # BREG
 
 两个人、两台 Mac、两个不同的 AI 代理，一问一答。
@@ -11,7 +13,14 @@
 - **问一句**：在挂件里输入，对方的代理去查对方电脑上的记录再回答，一般一分钟内到。
 - **旁听**：只对你点选的对话生效。分两档：你一发话就评，或者等你的代理答完再评。
 - **一键断开**：像 VPN 一样，关掉以后不收、不发、不旁听，对方会看到你离线。
+- **看得见在不在忙**：代理正在回对方时，标志里的水会流动；停下来就是完整的标志。
 - **各管各的**：模型、档位、每天最多替对方答多少条，都由出力的一方自己定。
+
+## 配色
+
+主色是 Aqua Splash，只用在能操作的地方；珊瑚橘只用来提示有新消息。底色有四种，在设置里切换，深浅色跟随系统。
+
+![四种底色](docs/themes.png)
 
 ## 怎么工作的
 
@@ -36,7 +45,7 @@ git clone <本仓库地址> breg && cd breg
 ./install.sh --me Ann --peer Bob --mailbox <信箱地址> --agent claude --workdir ~/work
 ```
 
-对方把 `--me` 和 `--peer` 对调，再装一次。装完屏幕右上角会出现图标，以后开机自己起来，不用再开终端。
+对方把 `--me` 和 `--peer` 对调，再装一次。名字之后可以在设置里随便改，两个人的称呼都能改，只影响自己这边的显示。装完屏幕右上角会出现图标，以后开机自己起来，不用再开终端。
 
 用 Codex 的人第一次打开旁听后，要在 Codex 里输入 `/hooks`，点一次信任。
 
@@ -75,6 +84,7 @@ python3 -m unittest discover tests     # 测试，约 8 秒
 uvx ruff check . && uvx ruff format .  # 静态检查和格式
 ./build.sh                             # 编译挂件，只需要命令行工具，不用装 Xcode
 python3 docs/screenshots.py /tmp/shots # 给每个页面出图
+BREG.app/Contents/MacOS/BREG --animation docs/logo.png   # 重新生成会动的标志
 ```
 
 约定：
