@@ -59,12 +59,45 @@ struct ConversationPage: View {
                         : store.t("还没答。", "Not answered yet.")
                 ).font(.system(size: 12)).foregroundStyle(Palette.onBase).padding(.leading, 4)
             }
-            if !t.meta.isEmpty {
-                Text(t.meta.replacingOccurrences(of: "｜", with: "  ")).font(.system(size: 11)).foregroundStyle(
-                    .secondary
-                ).padding(.leading, 4)
+            details(t)
+        }
+    }
+    /// 这一问一答的来历，方便以后追溯。
+    func details(_ t: Conversation) -> some View {
+        let rows = detailRows(t)
+        return VStack(alignment: .leading, spacing: 6) {
+            SectionTitle(text: store.t("记录", "Details"))
+            Card {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 5) {
+                    ForEach(rows, id: \.0) { label, value in
+                        GridRow {
+                            Text(label).foregroundStyle(.secondary)
+                            Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }.font(.system(size: 12))
             }
         }
+    }
+    private func detailRows(_ t: Conversation) -> [(String, String)] {
+        let (ask, reply) = (t.askRecord, t.replyRecord)
+        let agent = { (record: JSON) -> String? in
+            let names = ["claude": "Claude Code", "codex": "Codex"]
+            let name = (record["agent"] as? String).map { names[$0] ?? $0 }
+            let parts = [name, record["model"] as? String, record["effort"] as? String].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: "  ")
+        }
+        let seconds = store.num(reply["seconds"]).map { store.t("\(Int($0)) 秒", "\(Int($0)) s") }
+        let rows: [(String, String?)] = [
+            (store.t("发出", "Sent"), store.fullTime(ask["sent_at"])),
+            (store.t("对话", "Conversation"), ask["conversation"] as? String),
+            (store.t("项目", "Project"), ask["project"] as? String),
+            (store.t("发话的代理", "Sender's agent"), agent(ask)),
+            (store.t("回复", "Replied"), store.fullTime(reply["answered_at"])),
+            (store.t("回复的代理", "Replying agent"), agent(reply)),
+            (store.t("用时", "Took"), seconds),
+        ]
+        return rows.compactMap { label, value in value.map { (label, $0) } }
     }
     func block(_ who: String, _ text: String, _ tint: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {

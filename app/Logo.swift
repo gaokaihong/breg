@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// BREG 的标志：一条首尾相接的管线，走在 4×4 的等距格点上，中间自己和自己交叉一次。
 ///
@@ -199,27 +198,5 @@ enum Logo {
         }
         image.isTemplate = true
         return image
-    }
-}
-
-/// 界面里的标志。isMoving 时循环流动，否则是完整的静态标志。
-struct LogoView: View {
-    var isMoving = false
-    var color: Color
-    @State private var began = Date()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(paused: !isMoving || reduceMotion)) { timeline in
-            Canvas { context, size in
-                let range = isMoving && !reduceMotion ? Logo.filled(at: timeline.date.timeIntervalSince(began)) : nil
-                context.withCGContext { cg in
-                    cg.setFillColor(NSColor(color).cgColor)
-                    Logo.draw(in: cg, size: min(size.width, size.height), range: range)
-                }
-            }
-        }
-        .onChange(of: isMoving) { if $0 { began = Date() } }
-        .accessibilityLabel("BREG")
     }
 }

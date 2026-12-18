@@ -15,7 +15,8 @@ import time
 
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
-from breglib.mailbox import is_quiet, read_text, send, split_reply, wait_for_reply
+from breglib.mailbox import is_quiet, read_text, send, wait_for_reply
+from breglib.record import conversation_title, describe_turn, split_record
 
 EVENTS = {"UserPromptSubmit": "hook-prompt", "Stop": "hook-stop"}
 MIN_PROMPT_CHARS = 30
@@ -34,14 +35,16 @@ def on_prompt(payload):
     prompt = (payload.get("prompt") or "").strip()
     if os.environ.get(AGENT_MARK) or not config["connected"] or not session:
         return ""
-    _remember_session(session, prompt, payload.get("cwd") or "")
+    title = conversation_title(payload, config["harness"])
+    _remember_session(session, title, prompt, payload.get("cwd") or "")
     if not _is_shared(config, session):
         return ""
     with open(_prompt_path(session), "w", encoding="utf-8") as file:
         file.write(prompt)  # 留给“答完后”那一档用
 
     if config["mode"] == "before" and _worth_sending(prompt):
-        name = send("r", prompt[:16], "## 本人对自己的代理说的\n\n" + prompt[:MAX_PROMPT_CHARS])
+        body = "## 本人对自己的代理说的\n\n" + prompt[:MAX_PROMPT_CHARS]
+        name = send("r", prompt[:16], body, "before", describe_turn(payload, config["harness"]))
         _remember_sent(name, session)
         wait_for_reply("c", name, WAIT_SECONDS)
     return _collect_comments(config, session) if config["inject"] else ""
@@ -59,7 +62,7 @@ def on_stop(payload):
     if answer and _worth_sending(prompt):
         half = MAX_PROMPT_CHARS // 2
         body = "## 本人对自己的代理说的\n\n%s\n\n## 代理最后的回答\n\n%s" % (prompt[:half], answer[:half])
-        _remember_sent(send("r", prompt[:16], body), session)
+        _remember_sent(send("r", prompt[:16], body, "after", describe_turn(payload, config["harness"])), session)
 
 
 def run_detached(raw_payload):
@@ -102,12 +105,12 @@ def _prompt_path(session):
     return run_path("prompt_%s.txt" % re.sub(r"[^A-Za-z0-9]", "", session)[:40])
 
 
-def _remember_session(session, prompt, folder):
+def _remember_session(session, title, prompt, folder):
     with FileLock("sessions"):
         path, now = run_path("sessions.json"), int(time.time())
         sessions = read_json(path, {})
-        title = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", prompt)).strip()[:40]
-        title = sessions.get(session, {}).get("title") or title  # 用第一句话当标题
+        first_words = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", prompt)).strip()[:40]
+        title = title or sessions.get(session, {}).get("title") or first_words  # 没起名的用第一句话
         sessions[session] = {"id": session, "at": now, "cwd": folder, "title": title}
         oldest = now - KEEP_SESSIONS_DAYS * 86400
         write_json(path, {key: item for key, item in sessions.items() if item["at"] > oldest})
@@ -131,9 +134,10 @@ def _collect_comments(config, session):
     for name, owner in read_json(run_path("sent.json"), {}).items():
         if owner != session or name in given:
             continue
-        reply, _ = split_reply(read_text(os.path.join(config["box"], "c", config["peer"], name)))
-        if reply is None:
+        text = read_text(os.path.join(config["box"], "c", config["peer"], name))
+        if text is None:
             continue
+        _, reply = split_record(text)
         given.add(name)
         if not is_quiet(reply):
             comments.append(reply)

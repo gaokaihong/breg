@@ -21,14 +21,17 @@ from breglib.redact import redact
 ASK_WAIT_SECONDS = 600
 
 
-def ask(question, wait):
+def ask(question, wait, from_menu):
     from breglib.mailbox import send, wait_for_reply
+    from breglib.record import split_record
 
-    name = send("q", question, question)
+    via = {"via": "menu bar"} if from_menu else {"via": "command"}
+    name = send("q", question, question, "question", via)
     if not wait:
         print(name)
         return 0
-    print(wait_for_reply("a", name, ASK_WAIT_SECONDS) or "十分钟内没等到，到了会出现在挂件里。")
+    _, answer = split_record(wait_for_reply("a", name, ASK_WAIT_SECONDS))
+    print(answer or "十分钟内没等到，到了会出现在挂件里。")
     return 0
 
 
@@ -80,7 +83,7 @@ def main(args):
 
         serve()
     elif command == "ask" and len(args) > 1:
-        return ask(args[1], "--wait" in args)
+        return ask(args[1], "--wait" in args, "--menu" in args)
     elif command == "milestone" and len(args) > 1:
         add_milestone(args[1])
     elif command == "daily":

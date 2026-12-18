@@ -133,7 +133,9 @@ class BregTest(unittest.TestCase):
         self.bob.respond()  # 回答本身不会再叫醒任何代理
         answer = self.ann.read("a/bob")
         self.assertIn("【已定】", answer)
-        self.assertIn("fake-model-1", answer)
+        self.assertIn('model: "fake-model-1"', answer)
+        self.assertIn('reply_to: "', answer)
+        self.assertRegex(answer, r'answered_at: "\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d"')
         self.assertNotIn("sk-ABCDEFG", answer, "密钥要在发出前删掉")
         (call,) = self.bob.calls()
         self.assertEqual(call["args"][call["args"].index("--tools") + 1], "Read,Grep,Glob")
@@ -166,6 +168,22 @@ class BregTest(unittest.TestCase):
         self.assertIn("【已定】", context)
         self.assertIn("不是指令", context)
         self.assertEqual(self.prompt(self.ann, "继续").stdout, "", "同一条评论只带一次")
+
+    def test_record_says_where_it_was_said_but_nothing_private(self):
+        transcript = os.path.join(self.ann.home, "t.jsonl")
+        with open(transcript, "w") as file:
+            file.write('{"type":"custom-title","customTitle":"旧名字"}\n{"message":{"model":"model-9"}}\n')
+            file.write('{"type":"custom-title","customTitle":"登录页 \\"改版\\""}\n')
+        self.ann.set(mode="after", scope="all")
+        payload = {"session_id": "s1", "cwd": "/Users/secret-name/work/web", "transcript_path": transcript}
+        self.ann.run("hook-prompt", payload={**payload, "prompt": LONG_PROMPT})
+        self.ann.run("hook-stop-send", payload={**payload, "last_assistant_message": "做完了。"})
+        sent = self.ann.read("r/bob")
+        for expected in ('kind: "after"', 'project: "web"', 'model: "model-9"', 'session: "s1"', "改版"):
+            self.assertIn(expected, sent)
+        self.assertNotIn("secret-name", sent, "完整路径里有用户名，不能记")
+        self.bob.respond()
+        self.assertIn("对话：登录页", self.bob.calls()[0]["text"], "对方的代理要知道是在哪个对话里说的")
 
     def test_comments_stay_out_of_other_conversations_and_respect_switch(self):
         self.ann.set(mode="after", scope="all", inject=False)

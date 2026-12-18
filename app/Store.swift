@@ -10,8 +10,9 @@ let home = ProcessInfo.processInfo.environment["BREG_HOME"] ?? NSHomeDirectory()
 let corePath = home + "/core/breg.py"
 typealias JSON = [String: Any]
 
-struct Conversation: Identifiable, Equatable {
-    let id, kind, title, ask, reply, meta: String
+struct Conversation: Identifiable {
+    let id, kind, title, ask, reply: String
+    let askRecord, replyRecord: JSON
     let out, quiet, isNew, answered: Bool
     let at: Date
 }
@@ -50,7 +51,6 @@ final class Store: ObservableObject {
         if frozen { return }
         if let c = load("config.json", &confStamp) {
             conf = c
-            Palette.theme = Theme.named(str("theme", "cloud"))
         }
         if let s = load("state.json", &stateStamp) { state = s }
         onChange?()
@@ -70,7 +70,6 @@ final class Store: ObservableObject {
             return d
         }
         conf = put(conf, path.split(separator: ".").map(String.init)[...])
-        Palette.theme = Theme.named(str("theme", "cloud"))
         if frozen { return }
         if let data = try? JSONSerialization.data(
             withJSONObject: conf, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
@@ -124,7 +123,8 @@ final class Store: ObservableObject {
             let r = d["reply"] as? String
             return Conversation(
                 id: d["id"] as? String ?? "", kind: d["kind"] as? String ?? "", title: d["title"] as? String ?? "",
-                ask: d["ask"] as? String ?? "", reply: r ?? "", meta: d["meta"] as? String ?? "",
+                ask: d["ask"] as? String ?? "", reply: r ?? "",
+                askRecord: d["ask_record"] as? JSON ?? [:], replyRecord: d["reply_record"] as? JSON ?? [:],
                 out: d["dir"] as? String == "out", quiet: (d["quiet"] as? NSNumber)?.boolValue ?? false,
                 isNew: (d["new"] as? NSNumber)?.boolValue ?? false, answered: r != nil,
                 at: Date(timeIntervalSince1970: num(d["at"]) ?? 0))
@@ -145,21 +145,22 @@ final class Store: ObservableObject {
         }
     }
 
+    enum PeerStatus { case online, notAnswering, offline, neverSeen }
+
     /// 对方那边开没开：十分钟报一次，二十分钟没消息就当不在。
-    var peerState: (String, Bool) {
-        guard let p = state["presence"] as? JSON, let at = num(p["at"]) else {
-            return (t("\(peer) 还没上线过", "\(peer) hasn't joined yet"), false)
+    var peerStatus: PeerStatus {
+        guard let presence = state["presence"] as? JSON, let at = num(presence["at"]) else { return .neverSeen }
+        let isFresh = Date().timeIntervalSince1970 - at < 1200
+        guard isFresh, (presence["on"] as? NSNumber)?.boolValue ?? false else { return .offline }
+        return (presence["accept"] as? NSNumber)?.boolValue ?? true ? .online : .notAnswering
+    }
+    var peerStatusText: String {
+        switch peerStatus {
+        case .online: return t("\(peer) 在线", "\(peer) is online")
+        case .notAnswering: return t("\(peer) 在线，暂不回答", "\(peer) is online, not answering")
+        case .offline: return t("\(peer) 离线，留言会等着", "\(peer) is offline; messages will wait")
+        case .neverSeen: return t("\(peer) 还没上线过", "\(peer) hasn't joined yet")
         }
-        let fresh = Date().timeIntervalSince1970 - at < 1200
-        let isOn = (p["on"] as? NSNumber)?.boolValue ?? false
-        let acc = (p["accept"] as? NSNumber)?.boolValue ?? true
-        if fresh && isOn {
-            return (
-                acc ? t("\(peer) 在线", "\(peer) is online") : t("\(peer) 在线，暂不回答", "\(peer) is online, not answering"),
-                acc
-            )
-        }
-        return (t("\(peer) 离线，留言会等他上线", "\(peer) is offline; messages will wait"), false)
     }
 
     func run(_ args: [String], done: ((Bool, String) -> Void)? = nil) {
@@ -182,6 +183,14 @@ final class Store: ObservableObject {
                 done?(ok, s.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").last ?? "")
             }
         }
+    }
+    /// 完整的时间，精确到秒。记录里带时区，这里换算成本机时间。
+    func fullTime(_ stamp: Any?) -> String? {
+        guard let text = stamp as? String, let date = ISO8601DateFormatter().date(from: text) else { return nil }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: zh ? "zh_CN" : "en_US")
+        format.dateFormat = zh ? "M月d日 HH:mm:ss" : "MMM d, HH:mm:ss"
+        return format.string(from: date)
     }
     func poke() { FileManager.default.createFile(atPath: home + "/run/poke", contents: nil) }
     func say(_ s: String) {

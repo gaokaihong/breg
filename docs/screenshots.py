@@ -11,9 +11,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 
+def stamp(at):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+
+
 def conversation(key, minutes, kind, ask, reply, new=False, direction="out"):
     item = {"id": key, "dir": direction, "kind": kind, "title": ask, "ask": ask, "reply": reply, "quiet": False}
-    return {**item, "new": new, "meta": "Bob｜claude-opus｜12 秒", "at": int(time.time()) - minutes * 60}
+    at = int(time.time()) - minutes * 60
+    asked = {"sent_at": stamp(at), "conversation": "登录页改版", "project": "web", "agent": "codex", "model": "gpt-6"}
+    replied = {"answered_at": stamp(at + 12), "seconds": 12, "agent": "claude", "model": "claude-opus", "effort": "low"}
+    return {**item, "new": new, "at": at, "ask_record": asked, "reply_record": replied}
 
 
 THREADS = [

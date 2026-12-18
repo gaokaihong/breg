@@ -6,6 +6,7 @@ import time
 from breglib.agent import ask_agent
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
 from breglib.mailbox import NOTHING_TO_ADD, publish, read_text, title_of
+from breglib.record import now, split_record, with_record
 from breglib.redact import redact
 
 MAX_INPUT_CHARS = 8000
@@ -40,15 +41,31 @@ def today_usage(add=None):
 def respond(name, path, channel):
     """回对方的一条。没答成也要回一句，不让对方干等。"""
     kind, label, started = channel.kind, LABELS[channel.kind], time.time()
-    body, model = _compose(name, read_text(path) or "", kind)
+    asked, text = split_record(read_text(path))
+    body, model = _compose(name, _with_context(asked, text), kind)
     config = load_config()
     if not config["connected"]:
         log("中途断开，没有发出：%s" % name)
         return
-    seconds = int(time.time() - started)
-    header = "> %s｜%s｜%s｜%d 秒" % (config["me_name"], time.strftime("%Y-%m-%d %H:%M %z"), model or "-", seconds)
+    fields = {
+        "kind": "comment" if kind == "reflect" else "answer",
+        "reply_to": name[:-3],
+        "from": config["me_name"],
+        "to": config["peer_name"],
+        "answered_at": now(),
+        "seconds": int(time.time() - started),
+    }
+    if model:  # 到上限或没答成时没叫代理，就不写
+        choice = config["reflect" if kind == "reflect" else "answer"]
+        fields.update(agent=config["harness"], model=model, effort=choice["effort"])
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
-    publish({reply_path: header + "\n\n" + body}, "%s：%s" % (label, title_of(name)))
+    publish({reply_path: with_record(fields, body, config)}, "%s：%s" % (label, title_of(name)))
+
+
+def _with_context(asked, text):
+    """告诉代理这句话是在哪个对话、哪个项目里说的，同一句话在不同地方意思可能不同。"""
+    where = [label + asked[key] for key, label in (("conversation", "对话："), ("project", "项目：")) if asked.get(key)]
+    return "（%s）\n\n%s" % ("，".join(where), text) if where and text else text
 
 
 def _compose(name, text, kind):

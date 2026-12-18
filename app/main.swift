@@ -6,12 +6,13 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var item: NSStatusItem!
     let pop = NSPopover()
     var shown = ""
-    private var ticker: Timer?
+    private var menuBarIcon: MenuBarIcon!
     func applicationDidFinishLaunching(_ n: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.action = #selector(toggle)
         item.button?.target = self
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        menuBarIcon = MenuBarIcon(button: item.button)
         pop.behavior = .transient
         pop.delegate = self
         store.onChange = { [weak self] in self?.icon() }
@@ -24,32 +25,19 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let s = store
         let bad = ["error", "stopped"].contains(s.link)
         let key = "\(s.on)\(bad)\(s.unread)\(s.working != nil)\(s.link)\(s.zh)"
-        let st = s.on ? (bad ? s.t("连不上信箱", "Can't reach mailbox") : s.peerState.0) : s.t("已断开", "Disconnected")
+        let st = s.on ? (bad ? s.t("连不上信箱", "Can't reach mailbox") : s.peerStatusText) : s.t("已断开", "Disconnected")
         item.button?.toolTip = "BREG：" + st + (s.unread > 0 ? s.t("，\(s.unread) 条新回复", ", \(s.unread) new") : "")
         if key == shown { return }
         shown = key
-        item.button?.image = Logo.menuImage()
         item.button?.alphaValue = s.on && !bad ? 1 : 0.45
-        animate(s.on && (s.working != nil || s.link == "connecting"))
+        menuBarIcon.setFlowing(s.on && !bad)
         item.button?.title = bad ? " !" : s.unread > 0 ? " \(s.unread)" : ""
         item.button?.imagePosition = .imageLeading
-    }
-    /// 替我回对方时，菜单栏的标志也流动；停下来就回到完整的标志。
-    private func animate(_ isMoving: Bool) {
-        if isMoving == (ticker != nil) { return }
-        ticker?.invalidate()
-        ticker = nil
-        guard isMoving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        let began = Date()
-        ticker = Timer.scheduledTimer(withTimeInterval: 1.0 / 24, repeats: true) { [weak self] _ in
-            let range = Logo.filled(at: Date().timeIntervalSince(began))
-            self?.item.button?.image = Logo.menuImage(range: range, isFull: range == nil)
-        }
     }
     /// 把底色铺到弹窗自己的外框里，这样顶上的小箭头也是同一个颜色；留一点透明，透出磨砂玻璃。
     private func tintFrame() {
         guard let frame = pop.contentViewController?.view.superview else { return }
-        let tint = NSHostingView(rootView: FrameTint(store: store))
+        let tint = NSHostingView(rootView: FrameTint())
         tint.frame = frame.bounds
         tint.autoresizingMask = [.width, .height]
         frame.addSubview(tint, positioned: .below, relativeTo: pop.contentViewController?.view)
@@ -71,8 +59,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 }
 
 private struct FrameTint: View {
-    @ObservedObject var store: Store
-    var body: some View { Palette.base.opacity(0.88).id(Palette.theme.id).ignoresSafeArea() }
+    var body: some View { Palette.base.opacity(0.88).ignoresSafeArea() }
 }
 
 /// 程序图标：浅底色块上放标志。build.sh 用它生成各种尺寸。
@@ -87,7 +74,7 @@ func saveIcon(to path: String) {
         CGPath(
             roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 185, cornerHeight: 185,
             transform: nil))
-    context.setFillColor(Palette.color(Theme.aquaSplash).cgColor)
+    context.setFillColor(Palette.color(Palette.aquaSplash).cgColor)
     context.fillPath()
     context.translateBy(x: 292, y: 292)
     context.setFillColor(Palette.color(0x0F3236).cgColor)
@@ -157,12 +144,6 @@ func snapshot(_ dir: String) {
         shot("\(name)_light", page, false)
         shot("\(name)_dark", page, true)
     }
-    for theme in Theme.all {
-        s.set("theme", theme.id)
-        shot("theme_\(theme.id)_light", .main, false)
-        shot("theme_\(theme.id)_dark", .main, true)
-    }
-    s.set("theme", "cloud")
     s.set("lang", "en")
     shot("main_en", .main, false)
     shot("settings_en", .settings, false)

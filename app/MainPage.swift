@@ -25,7 +25,7 @@ struct RootView: View {
                 case .thread(let id):
                     SubPage(store: store, title: "", back: { page = .main }) { ConversationPage(store: store, id: id) }
                 }
-            }.id(Palette.theme.id)  // 换配色时整页重画
+            }
             if let m = store.toast {
                 Text(m).font(.system(size: 12)).foregroundStyle(Color(nsColor: .windowBackgroundColor)).padding(
                     .horizontal, 12
@@ -78,23 +78,18 @@ struct MainPage: View {
         let (line, warn) = status
         return Card(pad: 14) {
             HStack(spacing: 12) {
-                LogoView(isMoving: isBusy, color: store.on ? Palette.onAccent : .secondary)
-                    .frame(width: 24, height: 24).frame(width: 42, height: 42)
-                    .background(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous).fill(
-                            store.on ? Palette.accent : Palette.well)
-                    )
-                    .overlay(alignment: .topTrailing) {
-                        if warn { Circle().fill(Palette.signal).frame(width: 10, height: 10).offset(x: 3, y: -3) }
-                    }
+                connectionIcon
                 VStack(alignment: .leading, spacing: 2) {
                     Text(
                         store.on
                             ? (warn ? store.t("连不上信箱", "Can't reach mailbox") : store.t("已连接", "Connected"))
                             : store.t("已断开", "Disconnected")
                     ).font(.system(size: 15, weight: .semibold))
-                    Text(line).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).fixedSize(
-                        horizontal: false, vertical: true)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if store.link == "ok" { PresenceDot(isOnline: store.peerStatus == .online) }
+                        Text(line).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 4)
                 Toggle(store.t("连接", "Connection"), isOn: store.bind("connected", true)).toggleStyle(
@@ -102,8 +97,14 @@ struct MainPage: View {
             }
         }
     }
-    /// 正在连接、正在替我回对方、正在发问时，标志里的水会流动。
-    var isBusy: Bool { store.on && (store.link == "connecting" || store.working != nil || sending) }
+    /// 左上角的图标只说一件事：我这边连着，还是断开了。
+    var connectionIcon: some View {
+        let isLinked = store.on && !["error", "stopped"].contains(store.link)
+        return Image(systemName: isLinked ? "personalhotspot" : "personalhotspot.slash")
+            .font(.system(size: 18, weight: .medium)).foregroundStyle(store.on ? Color.primary : .secondary)
+            .frame(width: 40, height: 40).background(Circle().fill(Palette.well))
+            .accessibilityHidden(true)
+    }
     var status: (String, Bool) {
         switch store.link {
         case "off": return (store.t("不收、不发、不旁听", "Nothing is sent, received or shared"), false)
@@ -114,7 +115,7 @@ struct MainPage: View {
             if let w = store.working, let t = w["title"] as? String {
                 return (store.t("正在回 \(store.peer)：\(t)", "Replying to \(store.peer): \(t)"), false)
             }
-            return (store.peerState.0, false)
+            return (store.peerStatusText, false)
         }
     }
     var ask: some View {
@@ -136,7 +137,7 @@ struct MainPage: View {
         let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty || sending { return }
         sending = true
-        store.run(["ask", t]) { ok, m in
+        store.run(["ask", t, "--menu"]) { ok, m in
             sending = false
             if ok {
                 q = ""
@@ -187,7 +188,7 @@ struct MainPage: View {
             store.setMode(m)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(on ? Palette.accentText : .secondary)
+                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(.primary)
                     .frame(
                         width: 18)
                 Text(a).font(.system(size: 13, weight: on ? .medium : .regular)).lineLimit(1).fixedSize()
@@ -243,6 +244,17 @@ struct MainPage: View {
                 }
             }.buttonStyle(HoverButtonStyle()).accessibilityLabel(store.t("设置", "Settings"))
         }.padding(.leading, 4)
+    }
+}
+
+/// 对方在不在：在线是实心的绿点，不在是空心的圈。
+struct PresenceDot: View {
+    let isOnline: Bool
+    var body: some View {
+        Circle().fill(isOnline ? Palette.online : .clear)
+            .overlay(Circle().strokeBorder(isOnline ? .clear : Color.secondary, lineWidth: 1.5))
+            .frame(width: 8, height: 8).alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+            .accessibilityHidden(true)
     }
 }
 

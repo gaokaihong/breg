@@ -15,7 +15,7 @@ import time
 from collections import namedtuple
 
 from breglib.config import FileLock, load_config, read_json, run_path
-from breglib.redact import redact
+from breglib.record import now, split_record, with_record
 
 GIT_ENV = {
     "GIT_TERMINAL_PROMPT": "0",  # 后台没人能输密码，连不上就直接报错
@@ -127,15 +127,16 @@ def sent_at(name):
 # ---------- 收发 ----------
 
 
-def send(inbox, title, body):
-    """往对方的收件夹放一个文件，返回文件名。"""
+def send(inbox, title, body, kind, about=None):
+    """往对方的收件夹放一个文件，返回文件名。about 是这条话的来历，比如在哪个对话里说的。"""
     config = load_config()
     if not config["connected"]:
         raise RuntimeError("现在是断开的，先打开连接")
     name = new_name(title)
     path = "%s/%s/%s" % (inbox, config["peer"], name)
     label = "问" if inbox == "q" else "旁听"
-    publish({path: redact(body, config)}, "%s：%s" % (label, title_of(name)))
+    fields = {"kind": kind, "from": config["me_name"], "to": config["peer_name"], "sent_at": now(), **(about or {})}
+    publish({path: with_record(fields, body, config)}, "%s：%s" % (label, title_of(name)))
     return name
 
 
@@ -175,14 +176,6 @@ def read_text(path, limit=None):
         return None
 
 
-def split_reply(text):
-    """回复的第一行以 > 开头，是谁答的、用了什么模型、多久。返回 (正文, 抬头)。"""
-    if not text or not text.startswith(">"):
-        return text, ""
-    header, _, body = text.partition("\n")
-    return body.strip(), header.lstrip("> ")
-
-
 def is_quiet(reply):
     """旁听时没有可说的。这种不提醒，也不交给代理。"""
     return bool(reply) and reply.replace(" ", "").startswith(NOTHING_TO_ADD)
@@ -205,7 +198,9 @@ def conversations(config, limit=30, scan=200):
     items, unread = [], 0
     for at, name, direction, owner, channel, path in entries[:scan]:
         key = "%s/%s/%s" % (channel.outbox, owner, name)
-        reply, header = split_reply(read_text(os.path.join(config["box"], key), MAX_SHOWN_CHARS))
+        ask_record, ask = split_record(read_text(path, MAX_SHOWN_CHARS))
+        reply_text = read_text(os.path.join(config["box"], key), MAX_SHOWN_CHARS)
+        reply_record, reply = split_record(reply_text) if reply_text else ({}, None)
         quiet = is_quiet(reply)
         is_new = direction == "out" and bool(reply) and not quiet and key not in seen
         unread += is_new
@@ -217,9 +212,10 @@ def conversations(config, limit=30, scan=200):
                     "kind": channel.kind,
                     "title": title_of(name),
                     "at": at,
-                    "ask": read_text(path, MAX_SHOWN_CHARS),
+                    "ask": ask,
                     "reply": reply,
-                    "meta": header,
+                    "ask_record": ask_record,
+                    "reply_record": reply_record,
                     "quiet": quiet,
                     "new": is_new,
                 }
