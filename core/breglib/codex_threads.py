@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 
+from breglib import process
 from breglib.access import allows, claude_slug, find_item
 from breglib.config import HOME, read_json, run_path, write_json
 
@@ -27,8 +28,8 @@ class AppServer:
     def __init__(self, binary, seconds):
         self._count = 0
         pipe, quiet = subprocess.PIPE, subprocess.DEVNULL
-        self._process = subprocess.Popen([binary, "app-server"], stdin=pipe, stdout=pipe, stderr=quiet, text=True)
-        self._timer = threading.Timer(seconds, self._process.kill)  # so a hang can't block us forever
+        self._process = process.start([binary, "app-server"], stdin=pipe, stdout=pipe, stderr=quiet, text=True)
+        self._timer = threading.Timer(seconds, process.stop, [self._process])  # so a hang can't block us forever
         self._timer.daemon = True
 
     def __enter__(self):
@@ -39,8 +40,7 @@ class AppServer:
 
     def __exit__(self, *_):
         self._timer.cancel()
-        self._process.kill()
-        self._process.wait()
+        process.stop(self._process)
 
     def _write(self, message):
         self._process.stdin.write(json.dumps(message) + "\n")

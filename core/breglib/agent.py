@@ -3,9 +3,9 @@
 import json
 import os
 import shutil
-import subprocess
 import threading
 
+from breglib import process
 from breglib.access import claude_history, claude_slug, reach, refresh_repos
 from breglib.codex_threads import sync_history
 from breglib.config import HOME, load_config, log, read_json, run_path
@@ -181,15 +181,7 @@ def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env
     for directory in scope["read"][1:] + history:
         command += ["--add-dir", directory]
 
-    result = subprocess.run(
-        command,
-        input=text,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        cwd=main_folder,
-        env=env,
-    )
+    result = process.run(command, timeout, input=text, cwd=main_folder, env=env)
     try:
         reply = json.loads(result.stdout)
     except ValueError:
@@ -233,9 +225,7 @@ def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env)
         command += ["-c", "model_reasoning_effort=" + choice["effort"]]
     command.append(system_prompt + "\n\n" + text)
     try:
-        result = subprocess.run(
-            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, env=env
-        )
+        result = process.run(command, timeout, env=env)
         answer = ""
         if os.path.exists(output):
             with open(output, encoding="utf-8", errors="ignore") as file:

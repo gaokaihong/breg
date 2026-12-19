@@ -103,7 +103,7 @@ git clone https://github.com/gaokaihong/breg.git && cd breg
 core/breg.py      命令行入口
 core/breglib/     后台：config 设置、mailbox 收发、access 开放范围、lock 锁住读取、
                   places 可选的位置、codex_threads 取 Codex 的过往对话、agent 叫代理、responder 回对方、
-                  record 每条往来的记录、hooks 旁听、daemon 常驻、redact 删密钥、updates 更新
+                  record 每条往来的记录、process 限时运行代理、hooks 旁听、daemon 常驻、redact 删密钥、updates 更新
 app/              菜单栏挂件（SwiftUI），只写 config.json、读 state.json
 tests/            离线测试，用假代理和临时仓库，不联网、不花额度
 ```

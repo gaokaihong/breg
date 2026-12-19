@@ -8,8 +8,8 @@ so there we use its own permission profiles.
 import json
 import os
 import re
-import subprocess
 
+from breglib import process
 from breglib.config import run_path
 
 SANDBOX = "/usr/bin/sandbox-exec"
@@ -81,8 +81,7 @@ def check_codex_lock(binary, permissions, scope):
 
     def can(*command):
         full = [binary, "sandbox", *permissions, "-P", PROFILE, *command]
-        result = subprocess.run(full, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
-        return result.returncode == 0
+        return process.run(full, 30).returncode == 0
 
     if not can("/bin/ls", scope["read"][0]):
         raise RuntimeError("Codex 读不到开放的文件夹，可能版本太旧，请更新 Codex")

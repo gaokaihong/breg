@@ -17,11 +17,14 @@ from breglib.access import find_item, is_conversation_shared
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
 from breglib.mailbox import is_quiet, read_text, send, wait_for_reply
-from breglib.record import conversation_title, describe_turn, split_record
+from breglib.record import conversation_title, describe_turn, split_record, was_automatic
 
 EVENTS = {"UserPromptSubmit": "hook-prompt", "Stop": "hook-stop"}
 MIN_PROMPT_CHARS = 10  # anything shorter is mostly "ok" or "go on", not worth the peer's quota
 MAX_PROMPT_CHARS = 8000
+# The harness feeds its own messages through the same hook as the user's. These aren't the user talking
+REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>\s*", re.S)
+AUTOMATIC = ("<task-notification>", "Another Claude session sent a message:")
 MAX_CONTEXT_CHARS = 9000
 WAIT_SECONDS = 120
 KEEP_SESSIONS_DAYS = 7
@@ -33,13 +36,15 @@ ENTRY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def on_prompt(payload):
     """On user prompt. Returns comments to hand to our own agent, or an empty string."""
     config, session = load_config(), str(payload.get("session_id") or "")
-    prompt = (payload.get("prompt") or "").strip()
+    prompt = REMINDER.sub("", payload.get("prompt") or "").strip()
     if os.environ.get(AGENT_MARK) or not config["connected"] or not session:
         return ""
     title = conversation_title(payload, config["harness"])
     _remember_session(session, title, prompt, payload.get("cwd") or "")
     if not _is_shared(config, session, payload.get("cwd")):
         return ""
+    if prompt.startswith(AUTOMATIC):
+        prompt = ""  # still overwrite the saved one, or the next reply gets paired with an old prompt
     with open(_prompt_path(session), "w", encoding="utf-8") as file:
         file.write(prompt)  # saved for "after" mode
 
@@ -64,7 +69,7 @@ def on_stop(payload):
         return
     prompt = read_text(_prompt_path(session)) or ""
     answer = (payload.get("last_assistant_message") or "").strip()
-    if answer and _worth_sending(prompt):
+    if answer and _worth_sending(prompt) and not was_automatic(payload, prompt):
         half = MAX_PROMPT_CHARS // 2
         body = "## 本人对自己的代理说的\n\n%s\n\n## 代理最后的回答\n\n%s" % (prompt[:half], answer[:half])
         _remember_sent(send("r", prompt[:16], body, "after", describe_turn(payload, config["harness"])), session)

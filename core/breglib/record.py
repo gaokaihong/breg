@@ -66,6 +66,16 @@ def describe_turn(payload, harness):
     }
 
 
+def was_automatic(payload, prompt):
+    """Whether this prompt came from a schedule or another session. It reads like the user's own words, but Claude
+    Code marks the source in the transcript."""
+    start = json.dumps(prompt[:40], ensure_ascii=False)[1:-1]
+    lines = _transcript_tail(payload.get("transcript_path")).splitlines()
+    sources = [re.search(r'"promptSource":\s*"(\w+)"', line) for line in lines if start in line]
+    found = [source.group(1) for source in sources if source]
+    return bool(found) and found[-1] == "system"
+
+
 def conversation_title(payload, harness, tail=None):
     """The conversation title as shown in the client, or an empty string if it has none."""
     session = str(payload.get("session_id") or "")

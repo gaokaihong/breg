@@ -202,8 +202,11 @@ class BregTest(unittest.TestCase):
         result = self.ann.run("hook-stop", payload={"session_id": "s1", "last_assistant_message": "已实现自动释放。"})
         self.assertEqual(json.loads(result.stdout), {"continue": True})
         deadline = time.time() + 20
-        while not self.ann.files("r/bob") and time.time() < deadline:
+        # Watch the mailbox itself: pulling here would collide with the detached sender working in the same clone
+        remote = ["git", "-C", os.path.join(self.temp.name, "mailbox.git"), "ls-tree", "-r", "--name-only", "main"]
+        while "r/bob" not in subprocess.run(remote, capture_output=True, text=True).stdout and time.time() < deadline:
             time.sleep(0.3)
+        time.sleep(0.5)  # let the sender finish its own cleanup
         self.assertIn("已实现自动释放", self.ann.read("r/bob"))
         self.bob.respond()
         self.ann.files("c/bob")
@@ -557,6 +560,44 @@ class BregTest(unittest.TestCase):
         self.bob.respond()
         self.ann.files("c/bob")
         self.assertEqual(self.prompt(self.ann, "好").stdout, "", "nothing to add means no interruption")
+
+    def test_automatic_messages_are_not_shared(self):
+        self.ann.set(mode="after")
+        transcript = os.path.join(self.ann.home, "t.jsonl")
+        scheduled, typed = "【每天早上】" + LONG_PROMPT, "这句是我说的。" + LONG_PROMPT
+        with open(transcript, "w") as file:
+            for source, text in (("system", scheduled), ("typed", typed)):
+                line = {"type": "user", "message": {"content": text}, "promptSource": source}
+                file.write(json.dumps(line, ensure_ascii=False) + "\n")
+        reminder = "<system-reminder>\n内部提示\n</system-reminder>\n"
+        for text in (typed, "<task-notification>\n/private/x\n</task-notification>", scheduled, reminder + typed):
+            self.prompt(self.ann, text)
+            payload = {"session_id": "s1", "last_assistant_message": "答：" + text[:6], "transcript_path": transcript}
+            self.ann.run("hook-stop-send", payload=payload)
+            time.sleep(1)  # filenames have one-second resolution
+        names = self.ann.files("r/bob")
+        self.assertEqual(len(names), 2, names)
+        self.assertNotIn("内部提示", self.ann.read("r/bob"))
+        self.assertIn("这句是我说的", self.ann.read("r/bob"))
+
+    def test_time_limits_hold_when_the_agent_is_behind_a_launcher(self):
+        launcher = os.path.join(self.bob.home, "launcher")
+        with open(launcher, "w") as file:
+            file.write("#!/bin/zsh\nsleep 30 &\necho $! >> $0.pid\nwait\n")
+        os.chmod(launcher, 0o755)
+        code = (
+            "import sys; from breglib import process; from breglib.codex_threads import AppServer\n"
+            "def server():\n    with AppServer(%r, 1): pass\n"
+            "for attempt in (server, lambda: process.run([%r], 1)):\n"
+            "    try: attempt()\n    except RuntimeError as error: print(error)"
+        ) % (launcher, launcher)
+        started = time.time()
+        self.assertEqual(len(self.bob.python(code).splitlines()), 2, "both give up with a reason")
+        self.assertLess(time.time() - started, 10)
+        with open(launcher + ".pid") as file:
+            for pid in file.read().split():
+                with self.assertRaises(ProcessLookupError, msg="the real program must not keep running"):
+                    os.kill(int(pid), 0)
 
     def test_daily_limit_is_set_by_the_answering_side(self):
         self.bob.set(caps={"answer": 1, "reflect": 0})
