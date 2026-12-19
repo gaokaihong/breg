@@ -6,11 +6,12 @@ import time
 from breglib.access import reach
 from breglib.agent import ask_agent
 from breglib.config import FileLock, load_config, log, read_json, run_path, stale_after, write_json
-from breglib.mailbox import NOTHING_TO_ADD, publish, read_text, sent_time, title_of
+from breglib.mailbox import NOTHING_TO_ADD, earlier_exchanges, publish, read_text, sent_time, title_of
 from breglib.record import now, split_record, with_record
 from breglib.redact import redact
 
 MAX_INPUT_CHARS = 8000
+MAX_EARLIER_CHARS = 600  # per side of an earlier exchange; enough to know what was meant
 TIMEOUTS = {"answer": 900, "reflect": 300, "daily": 900}
 LABELS = {"answer": "答", "reflect": "评"}
 NO_PROGRESS = "没有新的推进"
@@ -42,7 +43,8 @@ def respond(name, path, channel):
     """Reply to one item. Even a failure gets a reply, so the peer isn't left waiting."""
     kind, label, started = channel.kind, LABELS[channel.kind], time.time()
     asked, text = split_record(read_text(path))
-    body, model = _compose(name, _with_context(asked, text), kind)
+    earlier = earlier_exchanges(load_config(), name, asked, channel)
+    body, model = _compose(name, _with_context(asked, text), kind, earlier)
     config = load_config()
     if not config["connected"]:
         log("中途断开，没有发出：%s" % name)
@@ -57,7 +59,7 @@ def respond(name, path, channel):
     }
     if model:  # absent when the cap was hit or the run failed, since no agent answered
         choice = config["reflect" if kind == "reflect" else "answer"]
-        fields.update(agent=config["harness"], model=model, effort=choice["effort"])
+        fields.update(agent=config["harness"], model=model, effort=choice["effort"], earlier=len(earlier))
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
     publish({reply_path: with_record(fields, body, config)}, "%s：%s" % (label, title_of(name)))
 
@@ -89,7 +91,29 @@ def _with_context(asked, text):
     return "（%s）\n\n%s" % ("，".join(where), text) if where and text else text
 
 
-def _compose(name, text, kind):
+def _earlier_note(earlier):
+    """What was said before, cut short: the files are still there if the agent needs the details."""
+    if not earlier:
+        return ""
+    lines = []
+    for seconds, kind, ask, reply in earlier:
+        lines.append("【%s】对方%s：%s" % (_ago(seconds), "说" if kind == "reflect" else "问", _clip(ask)))
+        lines.append("你%s：%s" % ("评" if kind == "reflect" else "答", _clip(reply)))
+    return "<earlier>\n%s\n</earlier>\n\n" % "\n".join(lines)
+
+
+def _ago(seconds):
+    for size, unit in ((86400, "天"), (3600, "小时"), (60, "分钟")):
+        if seconds >= size:
+            return "%d %s前" % (seconds // size, unit)
+    return "刚才"
+
+
+def _clip(text):
+    return text if len(text) <= MAX_EARLIER_CHARS else text[:MAX_EARLIER_CHARS] + "……"
+
+
+def _compose(name, text, kind, earlier):
     """Returns (body, model actually used)."""
     config, label = load_config(), LABELS[kind]
     used = today_usage()[kind]
@@ -103,7 +127,8 @@ def _compose(name, text, kind):
     progress["current"] = {"kind": kind, "title": title_of(name), "since": int(time.time())}
     tag = "turn" if kind == "reflect" else "question"
     try:
-        answer, model = ask_agent(kind, "<%s>\n%s\n</%s>" % (tag, text[:MAX_INPUT_CHARS], tag), TIMEOUTS[kind])
+        message = "%s<%s>\n%s\n</%s>" % (_earlier_note(earlier), tag, text[:MAX_INPUT_CHARS], tag)
+        answer, model = ask_agent(kind, message, TIMEOUTS[kind])
     except Exception as error:  # timeout, not signed in, out of quota: the log has the reason
         log("没%s成 %s：%s" % (label, name, str(error)[:200]))
         progress["problem"] = str(error)[:200]

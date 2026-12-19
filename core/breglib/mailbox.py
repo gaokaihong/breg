@@ -15,7 +15,7 @@ import time
 from collections import namedtuple
 from datetime import datetime
 
-from breglib.config import FileLock, load_config, read_json, run_path
+from breglib.config import FileLock, load_config, read_json, recall_window, run_path
 from breglib.record import now, split_record, with_record
 
 GIT_ENV = {
@@ -176,6 +176,37 @@ def unanswered(config):
             if not os.path.exists(os.path.join(config["box"], channel.outbox, config["side"], name)):
                 found.append((name, path, channel))
     return sorted(found)
+
+
+def earlier_exchanges(config, name, asked, channel, scan=60):
+    """The last few exchanges this item may be picking up from, oldest first: [(seconds ago, kind, ask, reply)].
+
+    Every run starts fresh, so this is what makes a follow-up like "why?" work. A question can refer to anything we
+    said lately, comments included. A shared turn only looks back at its own conversation, so we don't repeat
+    ourselves. Only real replies count: no "nothing to add", no failed or skipped runs.
+    """
+    if not config["recall"]["on"]:
+        return []
+    sent, found = sent_time(asked, name), []
+    channels = CHANNELS if channel.kind == "answer" else (channel,)
+    older = []
+    for source in channels:
+        for path in glob.glob(os.path.join(config["box"], source.inbox, config["side"], "*.md")):
+            if os.path.basename(path) < name:  # all named by the peer's clock, so the order holds
+                older.append((os.path.basename(path), path, source))
+    for old_name, path, source in sorted(older, reverse=True)[:scan]:
+        record, ask = split_record(read_text(path))
+        age = sent - sent_time(record, old_name)
+        if age > recall_window(config) or len(found) >= config["recall"]["turns"]:
+            break
+        if channel.kind == "reflect" and (not record.get("session") or record["session"] != asked.get("session")):
+            continue
+        reply_record, reply = split_record(
+            read_text(os.path.join(config["box"], source.outbox, config["side"], old_name))
+        )
+        if reply_record.get("model") and reply and not is_quiet(reply):
+            found.append((max(0, age), source.kind, ask, reply))
+    return found[::-1]
 
 
 def read_text(path, limit=None):

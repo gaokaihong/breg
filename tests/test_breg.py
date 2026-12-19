@@ -5,6 +5,7 @@ python3 -m unittest discover tests
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,7 +22,7 @@ FAKE_CLAUDE = """#!/usr/bin/env python3
 import json, os, sys
 text = sys.stdin.read()
 with open(os.environ["BREG_HOME"] + "/calls.jsonl", "a") as f:
-    f.write(json.dumps({"args": sys.argv[1:], "text": text, "mark": os.environ.get("BREG_AGENT")}) + "\\n")
+    f.write(json.dumps({"args": sys.argv[1:], "text": text, "mark": os.environ.get("BREG_AGENT"), "memory": os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY")}) + "\\n")
 for path in text.split("读一下 ")[1:]:  # 模拟代理真的去读文件，看系统拦不拦
     try:
         with open(path.split()[0]) as f:
@@ -32,6 +33,22 @@ for path in text.split("读一下 ")[1:]:  # 模拟代理真的去读文件，�
         f.write(path.split()[0] + " " + print_ + "\\n")
 answer = "没有补充。" if "没什么好说" in text else "【已定】这件事定过。钥匙 sk-ABCDEFGHIJKLMNOPQRSTUV"
 print(json.dumps({"result": answer, "modelUsage": {"fake-model-1": {"outputTokens": 5}}}))
+"""
+
+# Stands in for launchd: really runs the daemon, only pretends to run the app
+FAKE_LAUNCHCTL = """#!/usr/bin/env python3
+import os, plistlib, signal, subprocess, sys
+verb, target, pid_file = sys.argv[1], sys.argv[-1], os.environ["HOME"] + "/serve.pid"
+if verb == "print":
+    print("state = running")
+elif verb == "bootout" and target.endswith("serve") and os.path.exists(pid_file):
+    os.kill(int(open(pid_file).read()), signal.SIGKILL)
+    os.remove(pid_file)
+elif verb == "bootstrap" and target.endswith("serve.plist"):
+    command = plistlib.load(open(target, "rb"))["ProgramArguments"]
+    quiet = subprocess.DEVNULL
+    child = subprocess.Popen(command, stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True)
+    open(pid_file, "w").write(str(child.pid))
 """
 
 
@@ -353,16 +370,153 @@ class BregTest(unittest.TestCase):
             service.kill()
             service.communicate()
 
-    def test_stale_turns_are_closed_without_calling_the_agent(self):
-        def put(name, sent_at):
-            text = '---\nkind: "after"\nsent_at: "%s"\n---\n\n%s' % (sent_at, LONG_PROMPT)
-            self.ann.python("from breglib.mailbox import publish; publish(%r, 'x')" % {name: text})
+    def put(self, name, sent_at, body=LONG_PROMPT, session="s1"):
+        text = '---\nkind: "after"\nsent_at: "%s"\nsession: "%s"\n---\n\n%s' % (sent_at, session, body)
+        self.ann.python("from breglib.mailbox import publish; publish(%r, 'x')" % {name: text})
 
+    def test_background_is_identical_between_runs_so_it_can_be_cached(self):
+        def memory(folder, text):
+            path = os.path.join(self.bob.home, ".claude/projects", re.sub(r"[^A-Za-z0-9]", "-", folder), "memory")
+            os.makedirs(path)
+            with open(os.path.join(path, "MEMORY.md"), "w") as file:
+                file.write(text)
+            return os.path.join(path, "MEMORY.md")
+
+        outside = memory(self.bob.folder("outside"), "外面的记忆")
+        items = [self.bob.item("work"), self.bob.item("no-history", history=False), self.bob.item("linked")]
+        memory(items[0]["path"], "开放的记忆")
+        memory(items[1]["path"], "没开放的记忆")
+        link = memory(items[2]["path"], "")
+        os.remove(link)
+        os.symlink(outside, link)
+        self.bob.set(access=items)
+        self.ann.run("ask", "第一个问题")
+        self.bob.respond()
+        self.put("r/bob/20990101-000000_turn.md", "2099-01-01T00:00:00+00:00")
+        self.bob.respond()
+        calls = self.bob.calls()
+        first, second = (call["args"][call["args"].index("--append-system-prompt") + 1] for call in calls)
+        self.assertEqual(first, second, "questions and comments share one cached background")
+        self.assertIn("开放的记忆", first)
+        self.assertNotIn("没开放的记忆", first)
+        self.assertNotIn("外面的记忆", first, "a symlink must not smuggle in a closed folder")
+        self.assertEqual([call["memory"] for call in calls], ["1", "1"], "or Claude would load the memory twice")
+        self.assertIn("第一个问题", calls[0]["text"])
+
+    def test_follow_up_questions_carry_the_last_exchanges(self):
+        stamp = "2026-01-0%dT%s:00:00+00:00"
+        self.put("q/bob/20260101-010000_a.md", stamp % (1, "01"), "三天前的问题")
+        self.put("q/bob/20260103-010000_b.md", stamp % (3, "01"), "租约是几天？")
+        self.put("r/bob/20260103-020000_c.md", stamp % (3, "02"), "把租约改成五天。" + LONG_PROMPT)
+        self.put("r/bob/20260103-030000_d.md", stamp % (3, "03"), "没什么好说" + LONG_PROMPT)
+        self.bob.respond()
+        self.put("q/bob/20260103-040000_e.md", stamp % (3, "04"), "为什么？")
+        self.bob.respond()
+        text = self.bob.calls()[-1]["text"]
+        self.assertIn("【3 小时前】对方问：租约是几天？\n你答：【已定】", text)
+        self.assertIn("【2 小时前】对方说：把租约改成五天", text, "a question may follow up on a comment")
+        self.assertNotIn("三天前的问题", text, "older than the limit")
+        self.assertNotIn("没什么好说", text, "nothing was said back, so there is nothing to follow up on")
+        self.assertIn("earlier: 2", self.ann.read("a/bob"))
+        self.bob.set(recall={"on": True, "turns": 1, "value": 24, "unit": "h"})
+        self.put("q/bob/20260103-050000_f.md", stamp % (3, "05"), "那呢？")
+        self.bob.respond()
+        self.assertEqual(self.bob.calls()[-1]["text"].count("你答：") + self.bob.calls()[-1]["text"].count("你评："), 1)
+        self.bob.set(recall={"on": False})
+        self.put("q/bob/20260103-060000_g.md", stamp % (3, "06"), "还有呢？")
+        self.bob.respond()
+        self.assertNotIn("<earlier>\n", self.bob.calls()[-1]["text"])
+
+    def test_comments_only_look_back_at_their_own_conversation(self):
+        stamp = "2026-01-03T0%d:00:00+00:00"
+        self.bob.set(expire={"on": False, "value": 24, "unit": "h"})
+        self.put("r/bob/20260103-010000_a.md", stamp % 1, "甲对话的话" + LONG_PROMPT, session="甲")
+        self.put("r/bob/20260103-020000_b.md", stamp % 2, "乙对话的话" + LONG_PROMPT, session="乙")
+        self.bob.respond()
+        self.put("r/bob/20260103-030000_c.md", stamp % 3, LONG_PROMPT, session="甲")
+        self.bob.respond()
+        text = self.bob.calls()[-1]["text"]
+        self.assertIn("甲对话的话", text)
+        self.assertNotIn("乙对话的话", text)
+
+    def test_automatic_update_rolls_back_a_version_that_does_not_start(self):
+        root = os.path.realpath(self.temp.name)
+        origin, source, home, stubs = (os.path.join(root, name) for name in ("origin", "source", "home", "stubs"))
+        for folder in (home, stubs):
+            os.makedirs(folder)
+        with open(os.path.join(stubs, "launchctl"), "w") as file:
+            file.write(FAKE_LAUNCHCTL)
+        os.chmod(file.name, 0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("BREG_")}
+        env.update(HOME=home, PATH=stubs + ":" + env["PATH"])
+
+        def release(version, daemon_code=None):
+            for path, text in (("__init__.py", '__version__ = "%s"\n' % version), ("daemon.py", daemon_code)):
+                if text is not None:
+                    with open(os.path.join(origin, "core/breglib", path), "w") as file:
+                        file.write(text)
+            subprocess.run(["git", "-C", origin, "add", "-A"], check=True)
+            identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run(["git", "-C", origin, *identity, "commit", "-q", "-m", "feat: " + version], check=True)
+
+        def state(name):
+            try:
+                with open(os.path.join(home, ".breg", name)) as file:
+                    return json.load(file)
+            except (OSError, ValueError):
+                return {}
+
+        def wait(check, seconds=45):
+            deadline = time.time() + seconds
+            while not check() and time.time() < deadline:
+                time.sleep(0.3)
+            self.assertTrue(check(), (state("state.json").get("version"), state("run/update.json")))
+
+        repo = os.path.dirname(CORE)
+        ignore = shutil.ignore_patterns("__pycache__")
+        shutil.copytree(CORE, os.path.join(origin, "core"), ignore=ignore)
+        shutil.copytree(os.path.join(repo, "dist"), os.path.join(origin, "dist"))
+        shutil.copy2(os.path.join(repo, "install.sh"), origin)
+        subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
+        release("9.0.0")
+        subprocess.run(["git", "clone", "-q", origin, source], check=True)
+        command = [
+            source + "/install.sh",
+            "--me",
+            "Ann",
+            "--peer",
+            "Bob",
+            "--mailbox",
+            os.path.join(root, "mailbox.git"),
+        ]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            wait(lambda: state("state.json").get("version") == "9.0.0")
+            path = os.path.join(home, ".breg", "config.json")
+            config = {**state("config.json"), "update": "auto"}
+            release("9.0.1")
+            with open(path, "w") as file:
+                json.dump(config, file)
+            update = [sys.executable, os.path.join(home, ".breg/core/breg.py"), "update", "check"]
+            subprocess.run(update, check=True, capture_output=True, env=env)  # what the daily check does
+            wait(lambda: state("state.json").get("version") == "9.0.1")
+            release("9.0.2", "import nothing_like_this\n")
+            subprocess.run(update, check=True, capture_output=True, env=env)
+            wait(lambda: state("run/update.json").get("failed") == "9.0.2")
+            wait(lambda: state("state.json").get("version") == "9.0.1")
+            subprocess.run(update, check=True, capture_output=True, env=env)
+            self.assertEqual(state("run/update.json")["news"], [], "the broken version is not tried again")
+            self.assertEqual(state("run/update.json")["failed"], "9.0.2")
+        finally:
+            subprocess.run(["launchctl", "bootout", "x/app.breg.serve"], env=env)
+
+    def test_stale_turns_are_closed_without_calling_the_agent(self):
         old = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 30 * 3600))
         fresh = time.strftime("%Y-%m-%dT%H:%M:%S+13:00", time.gmtime(time.time() - 60 + 13 * 3600))
-        put("r/bob/20200101-000000_old.md", old)
-        put("r/bob/20200101-000001_fresh.md", fresh)  # filename says 2020, the record says a minute ago
-        put("q/bob/20200101-000002_question.md", old)
+        self.put("r/bob/20200101-000000_old.md", old)
+        self.put("r/bob/20200101-000001_fresh.md", fresh)  # filename says 2020, the record says a minute ago
+        self.put("q/bob/20200101-000002_question.md", old)
         code = (
             "from breglib.config import load_config\n"
             "from breglib.mailbox import pull, unanswered\n"
@@ -376,7 +530,7 @@ class BregTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.bob.home, "calls.jsonl")), "no agent run, no quota spent")
         self.assertIn('skipped: "stale"', self.ann.read("c/bob"))
         self.bob.set(expire={"on": False, "value": 24, "unit": "h"})
-        put("r/bob/20200101-000003_old.md", old)
+        self.put("r/bob/20200101-000003_old.md", old)
         self.assertEqual(self.bob.python(code), "[]", "the limit can be turned off")
 
     def test_comments_stay_out_of_other_conversations_and_respect_switch(self):

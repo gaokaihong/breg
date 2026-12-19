@@ -20,10 +20,10 @@ struct SettingsPage: View {
         sec(store.t("外观", "Appearance")) {
             SettingRow(title: store.t("界面大小", "Interface size")) {
                 Picker("", selection: store.bind("size", "medium")) {
-                    Text(store.t("小", "Small")).tag("small")
-                    Text(store.t("中", "Medium")).tag("medium")
-                    Text(store.t("大", "Large")).tag("large")
-                }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: ui(store.zh ? 130 : 180))
+                    Text(store.t("小", "S")).tag("small")
+                    Text(store.t("中", "M")).tag("medium")
+                    Text(store.t("大", "L")).tag("large")
+                }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: ui(130))
             }
             Separator()
             SettingRow(title: store.t("语言", "Language")) { languagePicker }
@@ -45,16 +45,22 @@ struct SettingsPage: View {
             ) { SwitchControl(l: store.t("过期的不评", "Skip stale turns"), on: store.bind("expire.on", true)) }
             if store.bool("expire.on", true) {
                 SettingRow(title: store.t("超过", "Older than")) {
-                    HStack(spacing: ui(6)) {
-                        NumberField(
-                            v: store.bind("expire.value", 24, 1...999), range: 1...999,
-                            label: store.t("超过多久算过期", "Stale after"))
-                        Picker("", selection: store.bind("expire.unit", "h")) {
-                            Text(store.t("小时", "hr")).tag("h")
-                            Text(store.t("天", "day")).tag("d")
-                            Text(store.t("周", "wk")).tag("w")
-                        }.labelsHidden().frame(width: ui(76)).controlSize(.small)
-                    }
+                    SpanField(store: store, key: "expire", label: store.t("超过多久算过期", "Stale after"))
+                }
+            }
+            Separator()
+            SettingRow(
+                title: store.t("接着上文答", "Follow up on earlier exchanges"),
+                note: store.t("带上同一话题最近几次往来，对方可以追问", "Includes recent exchanges, so \(store.peer) can ask follow-ups")
+            ) { SwitchControl(l: store.t("接着上文答", "Follow up"), on: store.bind("recall.on", true)) }
+            if store.bool("recall.on", true) {
+                SettingRow(title: store.t("最多带几次", "How many")) {
+                    NumberField(
+                        v: store.bind("recall.turns", 3, 1...20), range: 1...20,
+                        label: store.t("最多带几次", "How many"))
+                }
+                SettingRow(title: store.t("只带多久以内的", "Not older than")) {
+                    SpanField(store: store, key: "recall", label: store.t("只带多久以内的", "Not older than"))
                 }
             }
             Text(
@@ -109,14 +115,27 @@ struct SettingsPage: View {
         sec(store.t("通用", "General")) {
             SettingRow(
                 title: store.t("版本", "Version") + " " + (store.state["version"] as? String ?? ""),
-                note: store.news.isEmpty ? store.t("已经是最新", "Up to date") : store.news.prefix(3).joined(separator: "\n")
+                note: store.updateStatus
             ) {
-                if !store.news.isEmpty {
+                if store.news.isEmpty {
+                    Button(store.t("检查更新", "Check")) {
+                        store.run(["update", "check"]) { ok, m in
+                            store.say(!ok ? m : m.isEmpty ? store.t("已经是最新", "Up to date") : store.t("有新版本", "Update available"))
+                        }
+                    }.controlSize(.small)
+                } else {
                     Button(store.t("更新", "Update")) {
                         store.say(store.t("正在更新，挂件会重开", "Updating; the menu will reopen"))
                         store.run(["update", "apply"]) { ok, m in if !m.isEmpty { store.say(m) } }
                     }.controlSize(.small)
                 }
+            }
+            SettingRow(title: store.t("有新版本时", "New versions"), note: updateNote) {
+                Picker("", selection: store.bind("update", "notify")) {
+                    Text(store.t("不检查", "Don't check")).tag("off")
+                    Text(store.t("提醒我", "Tell me")).tag("notify")
+                    Text(store.t("自动装", "Install")).tag("auto")
+                }.labelsHidden().frame(width: ui(store.zh ? 92 : 112)).controlSize(.small)
             }
             Separator()
             HStack {
@@ -126,6 +145,17 @@ struct SettingsPage: View {
                 Spacer()
                 Button(store.t("退出", "Quit")) { NSApp.terminate(nil) }
             }.controlSize(.small).padding(.top, ui(3))
+        }
+    }
+    var updateNote: String {
+        switch store.str("update", "notify") {
+        case "off": return store.t("只在你点“检查更新”时才看", "Only when you click Check")
+        case "auto":
+            return store.t(
+                "每 24 小时看一次，空闲时装，起不来就退回原版。能改源码仓库的人，等于能在你电脑上运行代码",
+                "Checks every 24 hours, installs when idle, rolls back if it won't start. Anyone who can push to the source repo can run code on this Mac"
+            )
+        default: return store.t("每 24 小时看一次，点了才装", "Checks every 24 hours, installs when you click")
         }
     }
     var languagePicker: some View {
@@ -174,5 +204,22 @@ struct SettingsPage: View {
         return Binding(
             get: { f.date(from: store.str("daily.time", "19:30")) ?? Date() },
             set: { store.set("daily.time", f.string(from: $0)) })
+    }
+}
+
+/// A length of time: a number and a unit, stored as {value, unit} under `key`.
+struct SpanField: View {
+    @ObservedObject var store: Store
+    let key: String
+    let label: String
+    var body: some View {
+        HStack(spacing: ui(6)) {
+            NumberField(v: store.bind("\(key).value", 24, 1...999), range: 1...999, label: label)
+            Picker("", selection: store.bind("\(key).unit", "h")) {
+                Text(store.t("小时", "hr")).tag("h")
+                Text(store.t("天", "day")).tag("d")
+                Text(store.t("周", "wk")).tag("w")
+            }.labelsHidden().frame(width: ui(76)).controlSize(.small)
+        }
     }
 }

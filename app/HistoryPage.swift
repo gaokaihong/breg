@@ -90,6 +90,7 @@ struct ConversationPage: View {
             return parts.isEmpty ? nil : parts.joined(separator: "  ")
         }
         let seconds = store.num(reply["seconds"]).map { store.t("\(Int($0)) 秒", "\(Int($0)) s") }
+        let earlier = store.num(reply["earlier"]).map { store.t("前 \(Int($0)) 次往来", "last \(Int($0)) exchanges") }
         let rows: [(String, String?)] = [
             (store.t("发出", "Sent"), store.fullTime(ask["sent_at"])),
             (store.t("对话", "Conversation"), ask["conversation"] as? String),
@@ -97,6 +98,7 @@ struct ConversationPage: View {
             (store.t("发话的代理", "Sender's agent"), agent(ask)),
             (store.t("回复", "Replied"), store.fullTime(reply["answered_at"])),
             (store.t("回复的代理", "Replying agent"), agent(reply)),
+            (store.t("接着", "Picked up from"), earlier),
             (store.t("用时", "Took"), seconds),
         ]
         return rows.compactMap { label, value in value.map { (label, $0) } }

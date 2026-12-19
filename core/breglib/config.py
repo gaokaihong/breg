@@ -36,10 +36,12 @@ DEFAULTS = {
     "inject": True,  # feed incoming comments to our own agent too
     "interval": {"value": 5, "unit": "s"},  # mailbox polling interval
     "expire": {"on": True, "value": 24, "unit": "h"},  # skip shared turns older than this; h, d or w
+    "recall": {"on": True, "turns": 3, "value": 24, "unit": "h"},  # pick up where the last few exchanges left off
     "caps": {"answer": 40, "reflect": 80},  # daily caps on replies and comments for the peer
     "answer": {"model": "opus", "effort": "medium"},
     "reflect": {"model": "opus", "effort": "low"},
     "daily": {"on": False, "time": "19:30"},
+    "update": "notify",  # off: never check; notify: check and tell; auto: check and install
     "lang": "auto",
     "size": "medium",  # UI size: small, medium or large
 }
@@ -64,6 +66,11 @@ def check_interval(config):
 def stale_after(config):
     """Max age in seconds for a shared turn to still get a comment, or None for no limit."""
     return _seconds(config["expire"]) if config["expire"]["on"] else None
+
+
+def recall_window(config):
+    """How far back an earlier exchange still counts as the same topic, in seconds."""
+    return _seconds(config["recall"])
 
 
 def _seconds(span):

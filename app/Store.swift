@@ -121,7 +121,17 @@ final class Store: ObservableObject {
     func num(_ a: Any?) -> Double? { (a as? NSNumber)?.doubleValue }
     func used(_ k: String) -> Int { Int(num((state["used"] as? JSON)?[k]) ?? 0) }
     func actual(_ k: String) -> String? { (state["actual"] as? JSON)?[k] as? String }
-    var news: [String] { (state["update"] as? JSON)?["news"] as? [String] ?? [] }
+    var update: JSON { state["update"] as? JSON ?? [:] }
+    var news: [String] { update["news"] as? [String] ?? [] }
+    var updateStatus: String {
+        if !news.isEmpty { return news.prefix(3).joined(separator: "\n") }
+        if let failed = update["failed"] as? String {
+            return t("\(failed) 没装成，已退回原来的版本", "\(failed) didn't start, so the previous version was restored")
+        }
+        guard let at = num(update["at"]) else { return t("还没检查过", "Not checked yet") }
+        let when = ago(Date(timeIntervalSince1970: at))
+        return t("已经是最新，\(when)查过", "Up to date, checked \(when)")
+    }
     var hooksOn: Bool { (state["hooks"] as? NSNumber)?.boolValue ?? false }
     var threads: [Conversation] {
         (state["threads"] as? [JSON] ?? []).map { d in

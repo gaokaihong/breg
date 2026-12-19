@@ -1,14 +1,22 @@
-"""Updates. We only notify; a human clicks install. Push access to the repo must never mean code execution on
-someone's Mac."""
+"""Updates. By default we only notify and a human clicks install, so push access to the repo doesn't mean code
+execution on someone's Mac. Installing automatically gives that up, which is why it's opt-in.
+
+The installer keeps the previous version and goes back to it if the new one doesn't start.
+"""
 
 import os
 import subprocess
 import time
 
-from breglib.config import HOME, run_path, write_json
+from breglib.config import HOME, read_json, run_path, write_json
 from breglib.mailbox import git
 
 SOURCE_DIR = os.path.join(HOME, "src")
+
+
+def update_status():
+    """{news: [one line per commit], at: last check, failed: version that didn't start and was rolled back}"""
+    return read_json(run_path("update.json"), {})
 
 
 def check_updates():
@@ -17,7 +25,10 @@ def check_updates():
         return []
     git("fetch", "-q", "origin", cwd=SOURCE_DIR)
     news = git("log", "--format=%s", "HEAD..origin/main", cwd=SOURCE_DIR).stdout.splitlines()
-    write_json(run_path("update.json"), {"news": news, "at": int(time.time())})
+    status = {"news": news, "at": int(time.time())}
+    if not news and update_status().get("failed"):
+        status["failed"] = update_status()["failed"]  # keep saying so until something newer comes out
+    write_json(run_path("update.json"), status)
     return news
 
 
@@ -26,7 +37,7 @@ def apply_updates():
         return "已经是最新"
     if git("merge", "--ff-only", "origin/main", cwd=SOURCE_DIR, check=False).returncode != 0:
         return "本机改过源码，没有自动合并"
-    write_json(run_path("update.json"), {"news": []})
+    write_json(run_path("update.json"), {"news": [], "at": int(time.time())})
     with open(run_path("update.log"), "w") as output:
         # The installer restarts the app and the daemon, so run it detached or it would kill itself
         subprocess.Popen(

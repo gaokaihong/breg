@@ -7,15 +7,16 @@ import time
 from breglib import __version__
 from breglib.access import migrate, real, refresh_repos
 from breglib.agent import available_models, find_binary
-from breglib.config import STATE_PATH, FileLock, check_interval, load_config, log, read_json, run_path, write_json
+from breglib.config import STATE_PATH, FileLock, check_interval, load_config, log, run_path, write_json
 from breglib.hooks import hooks_installed, recent_sessions
 from breglib.mailbox import conversations, git, pull, push_presence, read_presence, remote_refs, unanswered
 from breglib.places import describe_items, recent_places
 from breglib.responder import is_stale, progress, respond, send_daily_summary, skip_stale, today_usage
-from breglib.updates import check_updates
+from breglib.updates import apply_updates, check_updates, update_status
 
 PRESENCE_EVERY = 600  # presence heartbeat, 10 minutes
-UPDATES_EVERY = 6 * 3600
+UPDATES_EVERY = 24 * 3600
+CHORE_EVERY = {"repos": 60, "places": 2, "check": UPDATES_EVERY, "install": 3600}
 RETRY_AFTER = 120
 MAX_PER_ROUND = 3
 
@@ -24,7 +25,6 @@ class Daemon:
     def __init__(self):
         self.link = {"link": "connecting", "error": "", "checked": 0, "presence": None}
         self.last_check = 0.0
-        self.last_update_check = 0.0
         self.presence_sent = (None, 0.0)  # (last status sent, when)
         self.peer_presence_sha = None
         self.worker = None  # agent runs take tens of seconds, so use a thread and keep the UI fresh
@@ -36,6 +36,7 @@ class Daemon:
         log("后台启动 %s" % __version__)
         migrate()
         self._list_places(load_config())
+        self._write_state(load_config())  # before the first network call: the installer waits for this sign of life
         while True:
             try:
                 self.step(load_config())
@@ -49,9 +50,7 @@ class Daemon:
                 self._check_mailbox(config)
             if self.link["link"] == "ok" and not self._is_busy():
                 self._start_work(config)
-            if time.time() - self.last_update_check > UPDATES_EVERY:
-                self.last_update_check = time.time()
-                threading.Thread(target=self._quietly, args=(check_updates,), daemon=True).start()
+            self._keep_up_to_date(config)
         else:
             self._stay_offline(config)
         if self._take_note("poke_places"):  # dropped by the UI when the access page opens
@@ -61,6 +60,13 @@ class Daemon:
         ):
             self._do_chore("repos", refresh_repos, config)
         self._write_state(config)
+
+    def _keep_up_to_date(self, config):
+        if config["update"] == "off":
+            return
+        self._do_chore("check", check_updates)
+        if config["update"] == "auto" and update_status().get("news") and not self._is_busy():
+            self._do_chore("install", apply_updates)  # restarts us, so never in the middle of a reply
 
     # ---------- Access scope ----------
 
@@ -73,7 +79,7 @@ class Daemon:
     def _do_chore(self, name, target, *args):
         """Rate-limited, so a chore that keeps failing doesn't spin."""
         thread, at = self.chores.get(name, (None, 0))
-        if (thread and thread.is_alive()) or time.time() - at < (60 if name == "repos" else 2):
+        if (thread and thread.is_alive()) or time.time() - at < CHORE_EVERY[name]:
             return
         thread = threading.Thread(target=self._quietly, args=(target, *args), daemon=True)
         self.chores[name] = (thread, time.time())
@@ -195,7 +201,7 @@ class Daemon:
             "places": self.places,
             "problem": progress["problem"],
             "hooks": hooks_installed(),
-            "update": read_json(run_path("update.json"), {}),
+            "update": update_status(),
         }
         write_json(STATE_PATH, state)
 

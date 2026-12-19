@@ -66,13 +66,6 @@ PYTHON
   fi
 fi
 
-# Stop the old version before swapping files
-for name in app serve; do launchctl bootout "$domain/app.breg.$name" 2>/dev/null || true; done
-sleep 1
-rm -rf "$home_dir/core" "$HOME/Applications/BREG.app"
-cp -R "$source_dir/core" "$home_dir/core"
-ditto -x -k "$source_dir/dist/BREG.zip" "$HOME/Applications"
-
 # Register a launchd agent. Args: name, keep alive?, command
 register() {
   local label="app.breg.$1" keep_alive=$2
@@ -88,6 +81,46 @@ register() {
   } > "$agents_dir/$label.plist"
   launchctl bootstrap "$domain" "$agents_dir/$label.plist"
 }
-register serve true /usr/bin/python3 "$home_dir/core/breg.py" serve
-register app false "$HOME/Applications/BREG.app/Contents/MacOS/BREG"
+
+stop_all() {
+  for name in app serve; do launchctl bootout "$domain/app.breg.$name" 2>/dev/null || true; done
+  sleep 1
+}
+start_all() {
+  rm -f "$home_dir/state.json"  # whatever shows up next was written by the version we just started
+  register serve true /usr/bin/python3 "$home_dir/core/breg.py" serve
+  register app false "$app"
+}
+# The daemon reported in and the app is still running
+is_up() {
+  for _ in {1..20}; do
+    sleep 1
+    [[ -f "$home_dir/state.json" ]] && launchctl print "$domain/app.breg.app" | grep -q "state = running" && return 0
+  done
+  return 1
+}
+
+app="$HOME/Applications/BREG.app/Contents/MacOS/BREG"
+previous="$home_dir/previous"
+stop_all
+rm -rf "$previous"
+mkdir -p "$previous"
+[[ ! -d "$home_dir/core" ]] || mv "$home_dir/core" "$previous/"
+[[ ! -d "$HOME/Applications/BREG.app" ]] || mv "$HOME/Applications/BREG.app" "$previous/"
+cp -R "$source_dir/core" "$home_dir/core"
+ditto -x -k "$source_dir/dist/BREG.zip" "$HOME/Applications"
+start_all
+
+# An update may install with nobody watching, so a version that doesn't start must not leave them without one
+if [[ -n "$update" && -d "$previous/core" && -d "$previous/BREG.app" ]] && ! is_up; then
+  version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$home_dir/core/breglib/__init__.py")
+  stop_all
+  rm -rf "$home_dir/core" "$HOME/Applications/BREG.app"
+  mv "$previous/core" "$home_dir/"
+  mv "$previous/BREG.app" "$HOME/Applications/"
+  print -r -- "{\"news\": [], \"at\": $(date +%s), \"failed\": \"${version:-?}\"}" > "$home_dir/run/update.json"
+  start_all
+  echo "新版本没有起来，已经退回原来的版本。"
+  exit 1
+fi
 echo "装好了。屏幕右上角会出现 BREG 的图标，以后开机自己起来。"
