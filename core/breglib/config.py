@@ -25,6 +25,7 @@ DEFAULTS = {
     "peer_name": "Peer",
     "box": os.path.join(HOME, "box"),  # local clone of the mailbox
     "access": [],  # access scope, see access.py; empty means nothing is open
+    "unlocked": [],  # files that look like keys but may be read anyway, see keyfiles.py
     "secret_files": [],  # Bearer tokens found in these files get stripped from outgoing text
     "harness": "claude",  # claude or codex
     "bin": "",  # path to the agent binary; empty means auto-detect

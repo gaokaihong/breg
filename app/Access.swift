@@ -97,8 +97,11 @@ extension Store {
         let rest = items.filter { self.path($0) != path }
         save(rest + [["path": path, "on": true, "listen": true, "history": true]])
     }
-    /// Also drops any closed subfolders nested inside.
+    /// Also drops any closed subfolders nested inside, and forgets which key files were let through.
     func removePlace(_ path: String) {
+        let files = Set(keyFiles(in: path) ?? [])
+        let unlocked = value("unlocked") as? [String] ?? []
+        set("unlocked", unlocked.filter { !files.contains($0) && !$0.hasPrefix(path + "/") })
         save(items.filter { self.path($0) != path && !(self.path($0).hasPrefix(path + "/") && !flag($0, "on")) })
     }
     func addRepository(_ text: String) -> Bool {
@@ -123,6 +126,27 @@ extension Store {
     }
     func closedFolders(in outer: String) -> [String] {
         items.filter { !flag($0, "on") }.map(path).filter { $0.hasPrefix(outer + "/") }.sorted()
+    }
+
+    /// Files in this place that look like keys. They're blocked unless unlocked; nil means the daemon hasn't looked
+    /// yet.
+    func keyFiles(in outer: String) -> [String]? {
+        guard let found = ((state["access"] as? JSON)?[outer] as? JSON)?["keys"] as? [String] else { return nil }
+        let unlocked = (value("unlocked") as? [String] ?? []).filter { $0.hasPrefix(outer + "/") }
+        let closed = items.filter { !flag($0, "on") }.map(path)
+        return Set(found + unlocked).filter { file in
+            !closed.contains { file == $0 || file.hasPrefix($0 + "/") }
+        }.sorted()
+    }
+    /// macOS keeps the daemon out of this place, so it can't tell which key files are there.
+    func cannotListKeyFiles(in outer: String) -> Bool {
+        flag((state["access"] as? JSON)?[outer] as? JSON ?? [:], "unlisted")
+    }
+    func bindKeyFile(_ file: String) -> Binding<Bool> {
+        let unlocked = { self.value("unlocked") as? [String] ?? [] }
+        return Binding(
+            get: { unlocked().contains(file) },
+            set: { isOn in self.set("unlocked", unlocked().filter { $0 != file } + (isOn ? [file] : [])) })
     }
 
     /// Per-conversation override. No override means it follows its folder.

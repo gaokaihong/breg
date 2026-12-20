@@ -9,9 +9,11 @@ from breglib import process
 from breglib.access import claude_history, claude_slug, reach, refresh_repos
 from breglib.codex_threads import sync_history
 from breglib.config import HOME, load_config, log, read_json, run_path
+from breglib.keyfiles import clear_copies, copy_out, unlocked_files
 from breglib.lock import (
     CODEX_OFF,
-    check_codex_lock,
+    PROFILE,
+    check_lock,
     claude_deny_rules,
     claude_sandbox,
     codex_permissions,
@@ -129,10 +131,14 @@ def _background(config):
     return prompt
 
 
-def _scope_note(scope, history):
+def _scope_note(scope, history, unlocked):
+    """`unlocked` maps each key file the user let through to where the agent can read it."""
     lines = ["\n\n开放范围（只有这些读得到）："] + ["- 文件夹 " + path for path in scope["read"]]
     lines += ["- 过往对话 " + path for path in history]
     lines += ["- 不开放 " + path for path in scope["deny"]]
+    lines += ["- 不开放 以上各处名字像钥匙的文件（.env、私钥、凭证这类），读不到是正常的"]
+    for path, copy in unlocked.items():
+        lines.append("- 其中放行 " + path + ("" if copy == path else "，读这份副本：" + copy))
     return "\n".join(lines)
 
 
@@ -170,9 +176,12 @@ def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env
     history, hidden = claude_history(config, scope)
     main_folder = scope["read"][0]
     env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"  # we hand over the index ourselves, see _memory_index
-    system_prompt += _scope_note(scope, history) + _memory_index(scope, history)
+    unlocked = unlocked_files(config, scope)
+    system_prompt += _scope_note(scope, history, {path: path for path in unlocked}) + _memory_index(scope, history)
 
-    command = claude_sandbox(scope, history, hidden, binary) + [binary, "-p", "--output-format", "json"]
+    lock = claude_sandbox(scope, history, hidden, unlocked, binary)
+    check_lock(lock, "Claude Code")
+    command = lock + [binary, "-p", "--output-format", "json"]
     command += ["--model", choice["model"], "--effort", choice["effort"]]
     command += ["--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk"]
     command += ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
@@ -202,18 +211,34 @@ def _claude_settings(scope, hidden):
 
 
 def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env):
-    """Ignores the user's own config; permissions come from the access scope alone. The lock is verified before
-    every run."""
+    """Ignores the user's own config; permissions come from the access scope alone."""
     try:
         history = sync_history(config, scope, binary)
     except (OSError, RuntimeError, ValueError) as error:  # missing history only means a less informed answer
         log("没取到 Codex 的过往对话：%s" % error)
         history = []
-    permissions = codex_permissions(scope, history)
-    check_codex_lock(binary, permissions, scope)
-    system_prompt += _scope_note(scope, history)
-
     output = run_path("codex_%d_%d.txt" % (os.getpid(), threading.get_ident()))
+    try:
+        copies = copy_out(unlocked_files(config, scope))
+        permissions = codex_permissions(scope, history, copies)
+        check_lock([binary, "sandbox", *permissions, "-P", PROFILE], "Codex")
+        command = _codex_command(binary, choice, permissions, scope, output)
+        command.append(system_prompt + _scope_note(scope, history, copies) + "\n\n" + text)
+        result = process.run(command, timeout, env=env)
+        answer = ""
+        if os.path.exists(output):
+            with open(output, encoding="utf-8", errors="ignore") as file:
+                answer = file.read().strip()
+    finally:
+        clear_copies()
+        if os.path.exists(output):
+            os.remove(output)
+    if result.returncode != 0 or not answer:
+        raise RuntimeError((result.stderr or result.stdout).strip()[-200:] or "代理没有给出内容")
+    return answer, choice["model"] or "Codex 默认"
+
+
+def _codex_command(binary, choice, permissions, scope, output):
     command = [binary, "exec", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral"]
     command += codex_user_settings() + permissions
     command += ["-c", 'approval_policy="never"', "-c", 'web_search="disabled"']
@@ -223,16 +248,4 @@ def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env)
         command += ["-m", choice["model"]]
     if choice["effort"]:
         command += ["-c", "model_reasoning_effort=" + choice["effort"]]
-    command.append(system_prompt + "\n\n" + text)
-    try:
-        result = process.run(command, timeout, env=env)
-        answer = ""
-        if os.path.exists(output):
-            with open(output, encoding="utf-8", errors="ignore") as file:
-                answer = file.read().strip()
-    finally:
-        if os.path.exists(output):
-            os.remove(output)
-    if result.returncode != 0 or not answer:
-        raise RuntimeError((result.stderr or result.stdout).strip()[-200:] or "代理没有给出内容")
-    return answer, choice["model"] or "Codex 默认"
+    return command

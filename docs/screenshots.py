@@ -59,7 +59,12 @@ STATE = {
         {"id": "s2", "title": "整理测试数据", "cwd": WEB, "place": WEB, "at": int(time.time()) - 1700},
     ],
     "access": {
-        WEB: {"exists": True, "repo": True, "worktrees": [{"path": "/Users/ann/trees/login", "branch": "login"}]},
+        WEB: {
+            "exists": True,
+            "repo": True,
+            "worktrees": [{"path": "/Users/ann/trees/login", "branch": "login"}],
+            "keys": [WEB + "/.env", WEB + "/deploy/staging/server.pem", "/Users/ann/trees/login/.env"],
+        },
         "/Users/ann/specs": {"exists": True, "repo": False, "worktrees": []},
         "/Users/ann/.breg/repos/ann_api": {"exists": True, "repo": True, "worktrees": []},
     },
@@ -69,6 +74,7 @@ STATE = {
     ],
 }
 CONFIG = {"me_name": "Ann", "peer_name": "Bob", "connected": True, "mode": "after", "muted": ["s2"]}
+CONFIG["unlocked"] = [WEB + "/deploy/staging/server.pem"]
 OPEN = {"on": True, "listen": True, "history": True}
 CONFIG["access"] = [
     {**OPEN, "path": WEB},

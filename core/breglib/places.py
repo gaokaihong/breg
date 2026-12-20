@@ -5,9 +5,10 @@ import os
 import re
 import subprocess
 
-from breglib.access import CLAUDE_PROJECTS, claude_slug, find_item, is_inside, real, repo_status, worktrees
+from breglib.access import CLAUDE_PROJECTS, claude_slug, find_item, is_inside, is_readable, real, repo_status, worktrees
 from breglib.codex_threads import AppServer, recent_threads
 from breglib.config import HOME, log, read_json
+from breglib.keyfiles import key_files
 
 MAX_PLACES = 12
 # Not worth listing: temp dirs, agent scratch space, and the folders Codex creates for chats without a project
@@ -35,7 +36,7 @@ def recent_places(config, binary):
 
 
 def describe_items(config):
-    """Live status of each entry: does it exist, its worktrees, and any clone error."""
+    """Live status of each entry: does it exist, its worktrees, the key files in it, and any clone error."""
     described = {}
     for item in config["access"]:
         path = real(item["path"])
@@ -44,6 +45,8 @@ def describe_items(config):
             "repo": os.path.exists(os.path.join(path, ".git")),
             "broad": path in (real("~"), "/", "/Users", "/Volumes") or is_inside(real("~"), path),
             "worktrees": worktrees(path),
+            "keys": key_files(item["path"]),
+            "unlisted": bool(item.get("on")) and key_files(item["path"]) is None and not is_readable(path),
             "problem": repo_status.get(path, ""),
         }
     return described

@@ -318,6 +318,103 @@ class BregTest(unittest.TestCase):
         args = self.bob.calls()[0]["args"]
         self.assertIn(second["path"], args)
 
+    def read_as_agent(self, *paths):
+        """Have Bob's agent really try to open these files; True where it got in."""
+        self.ann.run("ask", " ".join("读一下 " + path for path in paths))
+        self.bob.respond()
+        with open(os.path.join(self.bob.home, "reads.txt")) as file:
+            results = dict(line.rstrip("\n").split(" ", 1) for line in file if line.strip())
+        os.remove(os.path.join(self.bob.home, "reads.txt"))
+        return [results[path] != "读不到" for path in paths]
+
+    def test_files_that_look_like_keys_are_blocked_until_unlocked(self):
+        second = self.bob.item("第二个-项目")
+        keys = [self.bob.work + "/.env", self.bob.work + "/deploy/Server.PEM", second["path"] + "/id_ed25519"]
+        keys += [self.bob.work + "/deploy/.env.local", self.bob.work + "/private/.env"]
+        plain = [self.bob.work + "/environment.md", self.bob.work + "/deploy/keys.md", self.bob.work + "/id_rsa.pub"]
+        for path in keys + plain:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as file:
+                file.write("x")
+        os.symlink(keys[0], self.bob.work + "/link.txt")
+        opened = [self.bob.item("work"), second]
+        self.bob.set(access=opened)
+        self.assertEqual(self.read_as_agent(*keys, self.bob.work + "/link.txt"), [False] * 6)
+        self.assertEqual(self.read_as_agent(*plain), [True] * 3, "similar names must not be caught")
+        private = {"path": self.bob.work + "/private", "on": False}
+        self.bob.set(access=[*opened, private], unlocked=[keys[0], keys[2], keys[4]])
+        self.assertEqual(self.read_as_agent(*keys), [True, False, True, False, False], "a closed folder stays closed")
+
+    def test_a_single_file_can_be_closed(self):
+        secret = self.bob.work + "/plans.md"
+        with open(secret, "w") as file:
+            file.write("x")
+        self.bob.set(access=[self.bob.item("work"), {"path": secret, "on": False}])
+        self.assertEqual(self.read_as_agent(secret, self.bob.work + "/note.txt"), [False, True])
+
+    def test_a_secret_file_we_cannot_read_is_closed_to_the_agent_too(self):
+        path = self.bob.work + "/api.md"
+        with open(path, "w") as file:
+            file.write("Authorization: Bearer abcdefghijklmnopqrst")
+        code = "from breglib.access import reach; from breglib.config import load_config; print(reach(load_config())['deny'])"
+        self.bob.set(secret_files=[path])
+        self.assertEqual(self.bob.python(code), "[]")
+        os.chmod(path, 0)
+        self.assertEqual(self.bob.python(code), str([path]))
+
+    def test_secrets_in_unlocked_files_are_still_removed(self):
+        path = self.bob.work + "/.env"
+        with open(path, "w") as file:
+            file.write("MODE=production\nDB_PASSWORD='correct-horse'\nCACHE_URL=redis://app:tr0ub4dor@cache:6379\n")
+        text = "production 用 correct-horse，缓存是 redis://app:tr0ub4dor@cache"
+        code = "from breglib.redact import redact; from breglib.config import load_config; print(redact(%r, load_config()))"
+        self.bob.set(unlocked=[path])
+        self.assertEqual(self.bob.python(code % text), "production 用 [已隐去]，缓存是 redis://app:[已隐去]@cache")
+
+    def test_the_list_of_key_files_covers_worktrees_and_keeps_up(self):
+        repo, tree = self.bob.folder("repo"), os.path.join(os.path.realpath(self.bob.home), "tree")
+        git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        subprocess.run([*git, "worktree", "add", "-q", tree], check=True, capture_output=True)
+        for path in (repo + "/a b.Key", tree + "/.env"):
+            with open(path, "w"):
+                pass
+        self.bob.set(access=[{"path": repo, "on": True}, {"path": self.bob.folder("off"), "on": False}])
+        code = (
+            "from breglib import keyfiles; from breglib.config import load_config; config = load_config()\n"
+            "due = keyfiles.places_to_scan(config); keyfiles.scan(config, due)\n"
+            "print([due, keyfiles.key_files(%r), keyfiles.places_to_scan(config), keyfiles.places_to_scan(config, -1)])"
+        )
+        self.assertEqual(self.bob.python(code % repo), str([[repo], [repo + "/a b.Key", tree + "/.env"], [], [repo]]))
+
+    def test_what_the_daemon_cannot_read_is_neither_listed_nor_unlocked(self):
+        item, path = self.bob.item("work"), self.bob.work + "/.env"
+        with open(path, "w") as file:
+            file.write("TOKEN=abcdefgh")
+        self.bob.set(access=[item], unlocked=[path])
+        code = (
+            "from breglib import keyfiles; from breglib.access import reach; from breglib.places import describe_items\n"
+            "from breglib.config import load_config; config = load_config(); row = describe_items(config)[%r]\n"
+            "print([row['unlisted'], keyfiles.places_to_scan(config), keyfiles.unlocked_files(config, reach(config))])"
+        )
+        self.assertEqual(self.bob.python(code % item["path"]), str([False, [item["path"]], [path]]))
+        os.chmod(path, 0)
+        self.assertEqual(self.bob.python(code % item["path"]), str([False, [item["path"]], []]), "can't redact it")
+        os.chmod(item["path"], 0o100)
+        result = self.bob.python(code % item["path"])
+        os.chmod(item["path"], 0o755)
+        self.assertEqual(result, "[True, [], []]", "an empty list would be a lie")
+
+    def test_no_answer_when_the_lock_does_not_hold(self):
+        code = (
+            "from breglib import lock; from breglib.agent import ask_agent; %s\n"
+            "try: ask_agent('answer', 'x', 30)\nexcept RuntimeError as error: print(error)"
+        )
+        self.assertIn("锁不住", self.bob.python(code % "lock.SANDBOX = '/nowhere'"))
+        self.assertIn("没有锁在", self.bob.python(code % "lock.NAMES = ['nothing']"), "key files must be covered too")
+        self.assertEqual(self.bob.calls(), [])
+
     def test_nothing_open_means_no_agent_is_called(self):
         self.bob.set(access=[])
         self.ann.run("ask", "在吗")
@@ -475,6 +572,11 @@ class BregTest(unittest.TestCase):
                 time.sleep(0.3)
             self.assertTrue(check(), (state("state.json").get("version"), state("run/update.json")))
 
+        def check_updates():
+            """What the daily check does. Git lets only one of us fetch, so try again if the daemon got there first."""
+            command = [sys.executable, os.path.join(home, ".breg/core/breg.py"), "update", "check"]
+            wait(lambda: subprocess.run(command, capture_output=True, env=env).returncode == 0)
+
         repo = os.path.dirname(CORE)
         ignore = shutil.ignore_patterns("__pycache__")
         shutil.copytree(CORE, os.path.join(origin, "core"), ignore=ignore)
@@ -494,21 +596,20 @@ class BregTest(unittest.TestCase):
         ]
         try:
             result = subprocess.run(command, capture_output=True, text=True, env=env)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             wait(lambda: state("state.json").get("version") == "9.0.0")
             path = os.path.join(home, ".breg", "config.json")
             config = {**state("config.json"), "update": "auto"}
             release("9.0.1")
             with open(path, "w") as file:
                 json.dump(config, file)
-            update = [sys.executable, os.path.join(home, ".breg/core/breg.py"), "update", "check"]
-            subprocess.run(update, check=True, capture_output=True, env=env)  # what the daily check does
+            check_updates()
             wait(lambda: state("state.json").get("version") == "9.0.1")
             release("9.0.2", "import nothing_like_this\n")
-            subprocess.run(update, check=True, capture_output=True, env=env)
+            check_updates()
             wait(lambda: state("run/update.json").get("failed") == "9.0.2")
             wait(lambda: state("state.json").get("version") == "9.0.1")
-            subprocess.run(update, check=True, capture_output=True, env=env)
+            check_updates()
             self.assertEqual(state("run/update.json")["news"], [], "the broken version is not tried again")
             self.assertEqual(state("run/update.json")["failed"], "9.0.2")
         finally:
@@ -594,10 +695,18 @@ class BregTest(unittest.TestCase):
         started = time.time()
         self.assertEqual(len(self.bob.python(code).splitlines()), 2, "both give up with a reason")
         self.assertLess(time.time() - started, 10)
+
+        def is_running(pid):
+            return (
+                subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True).stdout[:1] not in "Z"
+            )
+
         with open(launcher + ".pid") as file:
-            for pid in file.read().split():
-                with self.assertRaises(ProcessLookupError, msg="the real program must not keep running"):
-                    os.kill(int(pid), 0)
+            pids = file.read().split()
+        deadline = time.time() + 5  # a killed process can linger for a moment; left alone, these run for 30 seconds
+        while any(map(is_running, pids)) and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(any(map(is_running, pids)), "the real program must not keep running")
 
     def test_daily_limit_is_set_by_the_answering_side(self):
         self.bob.set(caps={"answer": 1, "reflect": 0})

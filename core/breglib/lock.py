@@ -11,6 +11,7 @@ import re
 
 from breglib import process
 from breglib.config import run_path
+from breglib.keyfiles import NAMES
 
 SANDBOX = "/usr/bin/sandbox-exec"
 # Dotfiles in $HOME are mostly tool config, so allow them, then deny the ones holding secrets or other projects'
@@ -29,12 +30,43 @@ def _quote(path):
     return json.dumps(path, ensure_ascii=False)
 
 
+def _practice_folder():
+    """A folder of our own that gets the same rules as an open one, so check_lock has a key file to try."""
+    folder = os.path.realpath(run_path("practice"))
+    os.makedirs(folder, exist_ok=True)
+    for name in ("note.txt", ".env"):
+        with open(os.path.join(folder, name), "w") as file:
+            file.write("practice\n")
+    return folder
+
+
+def check_lock(prefix, agent):
+    """Preflight before every reply: what's open must be readable, what's closed must not. If the lock doesn't hold,
+    don't answer. No model call, no quota.
+
+    Only tries files of our own: macOS may keep plain commands out of a folder that the agent itself gets into.
+    """
+    outside, practice = run_path("lock_canary.txt"), _practice_folder()
+    with open(outside, "w") as file:
+        file.write("canary\n")
+
+    def can(*command):
+        return process.run([*prefix, *command], 30).returncode == 0
+
+    if not can("/bin/cat", practice + "/note.txt"):
+        raise RuntimeError("%s 读不到开放的文件夹，可能版本太旧，请更新 %s" % (agent, agent))
+    if can("/bin/cat", outside) or can("/bin/cat", practice + "/.env"):
+        raise RuntimeError("%s 没有锁在开放范围里，这一条不答" % agent)
+
+
 # ---------- Claude Code ----------
 
 
-def claude_sandbox(scope, history, hidden, binary):
-    """macOS sandbox rules; the last match wins. Only file contents are gated, not metadata, or path lookups
-    would fail."""
+def claude_sandbox(scope, history, hidden, unlocked, binary):
+    """Command prefix that puts Claude Code in the macOS sandbox. The last matching rule wins. Only file contents are
+    gated, not metadata, or path lookups would fail."""
+    if not os.path.exists(SANDBOX):
+        raise RuntimeError("这台 Mac 上没有 sandbox-exec，锁不住开放范围，这一条不答")
     home = os.path.realpath(os.path.expanduser("~"))
     rules = ["(version 1)", "(allow default)"]
     rules.append('(deny file-read-data (subpath %s) (subpath "/Volumes") (subpath "/Users"))' % _quote(home))
@@ -42,51 +74,61 @@ def claude_sandbox(scope, history, hidden, binary):
     rules.append("(allow file-read-data (subpath %s))" % _quote(os.path.dirname(os.path.realpath(binary))))
     for name in PRIVATE:
         rules.append("(deny file-read-data (subpath %s))" % _quote(os.path.join(home, name)))
-    walls = [(path, "allow") for path in scope["read"] + history] + [(path, "deny") for path in scope["deny"] + hidden]
+    readable = scope["read"] + history + [_practice_folder()]
+    walls = [(path, "allow") for path in readable] + [(path, "deny") for path in scope["deny"] + hidden]
     for path, verb in sorted(walls, key=lambda wall: len(wall[0])):
         rules.append("(%s file-read-data (subpath %s))" % (verb, _quote(path)))
+    # Key files. Only in the places we opened: elsewhere a .pem is likely a root certificate the agent needs
+    places = " ".join("(subpath %s)" % _quote(path) for path in readable)
+    names = " ".join('(regex #"/%s$")' % _as_regex(name) for name in NAMES)
+    named = "(require-all (vnode-type REGULAR-FILE) (require-any %s) (require-any %s))" % (places, names)
+    rules.append("(deny file-read-data %s)" % named)
+    rules += ["(allow file-read-data (literal %s))" % _quote(path) for path in unlocked]
     path = run_path("claude_%d.sb" % os.getpid())
     with open(path, "w", encoding="utf-8") as file:
         file.write("\n".join(rules) + "\n")
-    return [SANDBOX, "-f", path] if os.path.exists(SANDBOX) else []
+    return [SANDBOX, "-f", path]
+
+
+def _as_regex(name):
+    """A shell-style name as a sandbox regex. Those have no case-insensitive flag, so spell out both cases."""
+
+    def spell(part):
+        if part == "*":
+            return "[^/]*"
+        if part.isalpha():
+            return "[%s%s]" % (part, part.upper())
+        return "\\." if part == "." else part
+
+    return "".join(spell(part) for part in re.findall(r"\[.*?\]|.", name))
 
 
 def claude_deny_rules(scope, hidden):
-    """Second layer: Claude's own deny rules. Its deny always wins, so a folder reopened inside a closed one is
-    left to the sandbox."""
+    """Second layer: Claude's own deny rules. Its deny always wins, so anything reopened inside a closed place, be it
+    a folder or a key file, is left to the sandbox."""
     walls = [path for path in scope["deny"] if not any(p.startswith(path + "/") for p in scope["read"])]
-    return ["Read(/%s/**)" % path for path in walls] + ["Read(/%s)" % path for path in hidden]
+    files = [path for path in walls if os.path.isfile(path)] + hidden
+    return ["Read(/%s/**)" % path for path in walls if path not in files] + ["Read(/%s)" % path for path in files]
 
 
 # ---------- Codex ----------
 
 
-def codex_permissions(scope, history):
-    """Permission profile: nothing is readable by default, open places are allow-listed, no writes, no network."""
+def codex_permissions(scope, history, copies):
+    """Permission profile: nothing is readable by default, open places are allow-listed, no writes, no network.
+
+    In Codex a deny pattern beats any allow, however specific. Files the user let through are read from a folder of
+    copies instead, which the patterns don't cover.
+    """
+    readable = scope["read"] + history + [_practice_folder()]
     rules = {":root": "deny", ":minimal": "read"}
-    rules.update({path: "read" for path in scope["read"] + history})
+    rules.update({path: "read" for path in readable + sorted({os.path.dirname(copy) for copy in copies.values()})})
     rules.update({path: "deny" for path in scope["deny"]})
+    rules.update({"%s/**/{%s}" % (path, ",".join(NAMES)): "deny" for path in readable})
     table = "{%s}" % ", ".join("%s = %s" % (_quote(key), _quote(value)) for key, value in rules.items())
     options = ['default_permissions="%s"' % PROFILE, "permissions.%s.filesystem=%s" % (PROFILE, table)]
     options += ["permissions.%s.network.enabled=false" % PROFILE]
     return [part for option in options for part in ("-c", option)]
-
-
-def check_codex_lock(binary, permissions, scope):
-    """Preflight before every reply: out of scope must fail, in scope must work. If the lock doesn't hold, don't
-    answer. No model call, no quota."""
-    canary = run_path("lock_canary.txt")
-    with open(canary, "w") as file:
-        file.write("canary\n")
-
-    def can(*command):
-        full = [binary, "sandbox", *permissions, "-P", PROFILE, *command]
-        return process.run(full, 30).returncode == 0
-
-    if not can("/bin/ls", scope["read"][0]):
-        raise RuntimeError("Codex 读不到开放的文件夹，可能版本太旧，请更新 Codex")
-    if can("/bin/cat", canary):
-        raise RuntimeError("Codex 没有锁在开放范围里，这一条不答")
 
 
 def codex_user_settings(path="~/.codex/config.toml"):

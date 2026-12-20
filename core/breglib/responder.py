@@ -174,6 +174,6 @@ def _recent_notes(config, hours=24, max_depth=5, limit=40):
             subfolders[:] = [d for d in subfolders if not d.startswith(SKIP_DIRS) and d not in closed]
             for name in names:
                 path = os.path.join(folder, name)
-                if name.endswith(".md") and os.path.getmtime(path) > newer_than:
+                if name.endswith(".md") and path not in scope["deny"] and os.path.getmtime(path) > newer_than:
                     found.append(path)
     return sorted(set(found), key=os.path.getmtime, reverse=True)[:limit]

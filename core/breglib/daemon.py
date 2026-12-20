@@ -4,7 +4,7 @@ import os
 import threading
 import time
 
-from breglib import __version__
+from breglib import __version__, keyfiles
 from breglib.access import migrate, real, refresh_repos
 from breglib.agent import available_models, find_binary
 from breglib.config import STATE_PATH, FileLock, check_interval, load_config, log, run_path, write_json
@@ -16,7 +16,8 @@ from breglib.updates import apply_updates, check_updates, update_status
 
 PRESENCE_EVERY = 600  # presence heartbeat, 10 minutes
 UPDATES_EVERY = 24 * 3600
-CHORE_EVERY = {"repos": 60, "places": 2, "check": UPDATES_EVERY, "install": 3600}
+KEYS_MAX_AGE = 600  # look for key files again when the access page opens, but not more often than this
+CHORE_EVERY = {"repos": 60, "places": 2, "keys": 2, "check": UPDATES_EVERY, "install": 3600}
 RETRY_AFTER = 120
 MAX_PER_ROUND = 3
 
@@ -53,8 +54,12 @@ class Daemon:
             self._keep_up_to_date(config)
         else:
             self._stay_offline(config)
-        if self._take_note("poke_places"):  # dropped by the UI when the access page opens
+        is_page_open = self._take_note("poke_places")  # dropped by the UI when the access page opens
+        if is_page_open:
             self._list_places(config)
+        places = keyfiles.places_to_scan(config, KEYS_MAX_AGE if is_page_open else None)
+        if places:
+            self._do_chore("keys", keyfiles.scan, config, places)
         if any(
             item.get("url") and item.get("on") and not os.path.isdir(real(item["path"])) for item in config["access"]
         ):

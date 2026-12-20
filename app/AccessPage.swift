@@ -142,6 +142,7 @@ struct PlacePage: View {
     @Binding var page: Page
     let path: String
     let fromSettings: Bool
+    @State private var isShowingAllKeyFiles = false
 
     var body: some View {
         if let place = store.topPlaces.first(where: { $0.path == path }) {
@@ -172,8 +173,9 @@ struct PlacePage: View {
             }
             Group {
                 if !place.worktrees.isEmpty { worktrees(place) }
-                if !place.isCloud { conversations }
                 closedFolders
+                keyFiles
+                if !place.isCloud { conversations }
             }.disabled(!place.isOn).opacity(place.isOn ? 1 : 0.42)
             Button(store.t("从列表里移除", "Remove from list")) {
                 store.removePlace(path)
@@ -225,7 +227,7 @@ struct PlacePage: View {
     private var closedFolders: some View {
         let closed = store.closedFolders(in: path)
         return VStack(alignment: .leading, spacing: ui(6)) {
-            SectionTitle(text: store.t("里面不开放的文件夹", "Folders inside to keep private"))
+            SectionTitle(text: store.t("里面不开放的文件夹和文件", "Folders and files inside to keep private"))
             Card {
                 VStack(alignment: .leading, spacing: ui(4)) {
                     ForEach(closed, id: \.self) { folder in
@@ -239,7 +241,7 @@ struct PlacePage: View {
                                 if folder.hasPrefix(path + "/") {
                                     store.setClosed(folder, true)
                                 } else {
-                                    store.say(store.t("要选这个位置里面的文件夹", "Choose a folder inside this one"))
+                                    store.say(store.t("要选这个位置里面的", "Choose something inside this folder"))
                                 }
                             }
                         }
@@ -247,5 +249,72 @@ struct PlacePage: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+    private var keyFiles: some View {
+        let files = store.keyFiles(in: path)
+        let few = 5
+        let shown = (files ?? []).enumerated().filter { index, file in
+            isShowingAllKeyFiles || index < few || store.bindKeyFile(file).wrappedValue
+        }.map(\.element)
+        let hidden = (files?.count ?? 0) - shown.count
+        return VStack(alignment: .leading, spacing: ui(6)) {
+            SectionTitle(text: store.t("像钥匙的文件，默认不给看", "Files that look like keys, blocked by default"))
+            Card {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(shown, id: \.self) { file in
+                        KeyFileRow(
+                            name: (file as NSString).lastPathComponent, folder: folder(of: file),
+                            isUnlocked: store.bindKeyFile(file)
+                        ).help(file)
+                        Separator()
+                    }
+                    if hidden > 0 {
+                        Button(store.t("还有 \(hidden) 个…", "\(hidden) more…")) { isShowingAllKeyFiles = true }
+                            .controlSize(.small).padding(.bottom, ui(8))
+                    }
+                    Text(keyFilesNote(files)).font(.system(size: pt(11))).foregroundStyle(.secondary).fixedSize(
+                        horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+    private func keyFilesNote(_ files: [String]?) -> String {
+        guard let files else {
+            if store.cannotListKeyFiles(in: path) {
+                return store.t(
+                    "照样拦着，只是列不出来：macOS 没让 BREG 的后台（python3）读这里。在“系统设置 → 隐私与安全性”里放行以后，才能在这里逐个打开。",
+                    "Blocked, but can't be listed: macOS keeps BREG's background service (python3) out of this folder. Allow it in System Settings → Privacy & Security to switch files on here.")
+            }
+            return store.t("正在找，大的文件夹要半分钟。没列出来之前也已经拦着。", "Looking; a big folder takes half a minute. They're blocked meanwhile.")
+        }
+        if files.isEmpty {
+            return store.t(
+                "现在没有。以后出现 .env、私钥、凭证这类文件，会自动拦住。",
+                "None right now. Any .env, private key or credentials file that shows up later is blocked too.")
+        }
+        return store.t(
+            "打开哪个，我的代理就能读哪个。里面的钥匙和密码，发给对方前还是会抹掉。",
+            "Switch one on to let my agent read it. Keys and passwords in it are still removed before anything is sent.")
+    }
+    private func folder(of file: String) -> String {
+        let folder = (file as NSString).deletingLastPathComponent
+        if folder == path { return store.t("最外层", "Top level") }
+        return folder.hasPrefix(path + "/")
+            ? String(folder.dropFirst(path.count + 1)) : (folder as NSString).abbreviatingWithTildeInPath
+    }
+}
+
+private struct KeyFileRow: View {
+    let name, folder: String
+    @Binding var isUnlocked: Bool
+    var body: some View {
+        HStack(spacing: ui(10)) {
+            VStack(alignment: .leading, spacing: ui(1)) {
+                Text(name).font(.system(size: pt(13)))
+                Text(folder).font(.system(size: pt(11))).foregroundStyle(.secondary)
+            }.lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: ui(8))
+            SwitchControl(l: name, on: $isUnlocked)
+        }.frame(minHeight: ui(30))
     }
 }

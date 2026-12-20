@@ -63,7 +63,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pop.performClose(nil)
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
-        panel.canChooseFiles = false
+        panel.canChooseFiles = start != nil  // a single file can be closed inside a place, but not opened as one
         panel.allowsMultipleSelection = true
         panel.prompt = store.t("选这个", "Choose")
         if let start { panel.directoryURL = URL(fileURLWithPath: start) }

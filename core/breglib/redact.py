@@ -16,18 +16,34 @@ PATTERNS = [
 ]
 
 
-def _known_secrets(paths):
-    """Collect known keys from user-listed files. Only used for matching, never sent."""
+# Where secrets sit in the key files our agent may read. A password has no shape of its own, so go by what's around it.
+IN_KEY_FILES = [
+    re.compile(
+        r"""(?:key|secret|token|passwd|password|pwd|credential)[\w-]*["']?\s*[:=]\s*["']?([^\s"',]{6,})""", re.I
+    ),
+    re.compile(r"://[^\s:/@]+:([^\s@]{6,})@"),  # https://user:password@host
+    re.compile(r"\blogin\s+\S+\s+password\s+(\S{6,})"),  # .netrc
+    re.compile(r"^([A-Za-z0-9+/=]{40,})$", re.M),  # one line of a private key
+]
+MAX_KEY_FILE_CHARS = 1_000_000
+
+
+def _secrets_in(paths, patterns):
+    """Collect the actual secrets from these files. Only used for matching, never sent."""
     for path in paths:
         try:
             with open(os.path.expanduser(path), encoding="utf-8", errors="ignore") as file:
-                yield from re.findall(r"Bearer\s+([0-9A-Za-z._\-]{16,})", file.read())
+                content = file.read(MAX_KEY_FILE_CHARS)
         except OSError:
             continue
+        for pattern in patterns:
+            yield from pattern.findall(content)
 
 
 def redact(text, config):
-    for secret in _known_secrets(config["secret_files"]):
+    secrets = set(_secrets_in(config["secret_files"], [re.compile(r"Bearer\s+([0-9A-Za-z._\-]{16,})")]))
+    secrets.update(_secrets_in(config["unlocked"], IN_KEY_FILES))
+    for secret in sorted(secrets, key=len, reverse=True):  # longest first, in case one contains another
         text = text.replace(secret, HIDDEN)
     for pattern in PATTERNS:
         text = pattern.sub(HIDDEN, text)

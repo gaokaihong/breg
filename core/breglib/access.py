@@ -36,6 +36,18 @@ def is_inside(path, folder):
     return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
+def is_readable(path):
+    """Whether macOS lets the daemon itself in. Its privacy settings go by which program asks: the agent may get into a
+    folder, often one on an external drive, where a background Python can't even list the files."""
+    try:
+        os.close(os.open(path, os.O_RDONLY))
+    except PermissionError:
+        return False
+    except OSError:  # gone; reported separately
+        pass
+    return True
+
+
 def worktrees(folder):
     """Linked worktrees living outside the repo. Main checkout only: opening one worktree must not expose the
     whole repo."""
@@ -98,6 +110,9 @@ def reach(config):
                 read.append(path)
         elif is_chosen:
             deny.append(path)
+    # What we can't read, redact can't keep out of an answer, so the agent doesn't get to read it either
+    secrets = [real(path) for path in config["secret_files"]]
+    deny += [path for path in secrets if os.path.isfile(path) and not is_readable(path)]
     read = [path for path in read if path not in deny]
     # Skip roots already covered by another open root, unless a closed one sits in between
     main = [p for p in read if not any(p != q and is_inside(p, q) and not _is_cut(p, q, deny) for q in read)]
