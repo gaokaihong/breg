@@ -5,7 +5,7 @@ struct SettingsPage: View {
     @ObservedObject var store: Store
     @Binding var page: Page
     var body: some View {
-        sec(store.t("Names")) {
+        titledCard(store.t("Names")) {
             SettingRow(title: store.t("Me")) {
                 NameField(label: store.t("My name"), name: store.bind("me_name", "Me"))
             }
@@ -13,7 +13,7 @@ struct SettingsPage: View {
                 NameField(label: store.t("Their name"), name: store.bind("peer_name", "Peer"))
             }
         }
-        sec(store.t("Appearance")) {
+        titledCard(store.t("Appearance")) {
             SettingRow(title: store.t("Interface size")) {
                 Picker("", selection: store.bind("size", "medium")) {
                     Text(store.t("S")).tag("small")
@@ -24,7 +24,7 @@ struct SettingsPage: View {
             Separator()
             SettingRow(title: store.t("Language")) { languagePicker }
         }
-        sec(store.t("My agent, replying to \(store.peer)")) {
+        titledCard(store.t("My agent, replying to \(store.peer)")) {
             SettingRow(
                 title: store.t("Let \(store.peer)'s side ask me"),
                 note: store.t("Reads only what you open up, changes nothing")
@@ -64,13 +64,13 @@ struct SettingsPage: View {
             ).font(.system(size: pt(11))).foregroundStyle(.secondary).padding(.top, ui(4)).fixedSize(
                 horizontal: false, vertical: true)
         }
-        sec(store.t("When a comment arrives")) {
+        titledCard(store.t("When a comment arrives")) {
             SettingRow(
                 title: store.t("Show it to my agent too"),
                 note: store.t("On: from my next message, my agent also knows what \(store.peer)'s side thinks. Off: it's only shown to me here")
             ) { SwitchControl(l: "", on: store.bind("inject", true)) }
         }
-        sec(store.t("Proactive updates")) {
+        titledCard(store.t("Proactive updates")) {
             SettingRow(
                 title: store.t("Send a daily summary"),
                 note: store.t("Skipped when nothing moved")
@@ -83,7 +83,7 @@ struct SettingsPage: View {
                 }
             }
         }
-        sec(store.t("Checking the mailbox")) {
+        titledCard(store.t("Checking the mailbox")) {
             SettingRow(title: store.t("Every")) {
                 HStack(spacing: ui(6)) {
                     NumberField(
@@ -105,7 +105,7 @@ struct SettingsPage: View {
                 .system(size: pt(11))
             ).foregroundStyle(.secondary)
         }
-        sec(store.t("General")) {
+        titledCard(store.t("General")) {
             SettingRow(
                 title: store.t("Version") + " " + (store.state["version"] as? String ?? ""),
                 note: store.updateStatus
@@ -156,12 +156,6 @@ struct SettingsPage: View {
             Text(Locale(identifier: "zh-Hans").localizedString(forLanguageCode: "zh") ?? "Chinese").tag("zh")
             Text("English").tag("en")
         }.labelsHidden().frame(width: ui(110)).controlSize(.small)
-    }
-    func sec<C: View>(_ t: String, @ViewBuilder _ c: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: ui(6)) {
-            SectionTitle(text: t)
-            Card { VStack(alignment: .leading, spacing: ui(2)) { c() } }
-        }
     }
     func effortName(_ id: String) -> String {
         switch id {
