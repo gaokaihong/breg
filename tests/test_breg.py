@@ -808,6 +808,24 @@ class BregTest(unittest.TestCase):
         self.bob.respond()
         self.assertEqual(len(self.ann.files("a/bob")), 1)
 
+    def test_reconnect_repairs_a_local_reply_even_when_no_new_mail_arrived(self):
+        self.ann.run("ask", "Can you still see this?")
+        self.bob.python("""
+from breglib import config, daemon, mailbox as m
+c, service = config.load_config(), daemon.Daemon()
+service._check_mailbox(c)
+name, _, _ = m.unanswered(c)[0]
+m._write(c["box"] + "/a/bob/" + name, "unsent draft")
+config.write_json(config.CONFIG_PATH, dict(c, connected=False))
+service._stay_offline(config.load_config())
+for thread, _ in service.chores.values():
+    thread.join()
+config.write_json(config.CONFIG_PATH, c)
+service._check_mailbox(c)
+assert not m.outbox.paths() and service.link["link"] == "ok"
+assert [job[0] for job in m.unanswered(c)] == [name], "an untracked draft still hides the question"
+""")
+
     def test_a_shared_turn_never_goes_out_late(self):
         """If the hook is killed before it can clean up after itself, the daemon must not send it hours later."""
         put = "from breglib import outbox; outbox.put({'r/bob/20260101-010000_x.md': 'said'}, 'x', until=%s)"

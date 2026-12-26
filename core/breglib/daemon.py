@@ -137,7 +137,8 @@ class Daemon:
             # When our copy is broken this is the first thing to fail. pull() then gets a new one
             ours = git("rev-parse", "--verify", "HEAD", check=False)
             refs = {} if ours.returncode else remote_refs(config["peer"])
-            if refs.get("refs/heads/main") != ours.stdout.strip():
+            # A disconnect can leave a withdrawn answer without moving either commit.
+            if self.link["link"] in ("off", "error") or refs.get("refs/heads/main") != ours.stdout.strip():
                 pull()
             sha = refs.get("refs/presence/" + config["peer"])
             if sha and sha != self.peer_presence_sha:
