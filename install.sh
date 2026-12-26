@@ -31,6 +31,11 @@ while (( $# )); do
 done
 
 mkdir -p "$home_dir/run" "$agents_dir" "$HOME/Applications"
+# Only an explicit reinstall may undo an uninstall, never an update that started running late.
+if [[ -n "$update" && -f "$home_dir/run/uninstalled" ]]; then
+  echo "BREG was uninstalled. Skipping the update." >&2
+  exit 1
+fi
 
 if [[ -z "$update" ]]; then
   if [[ ! "$me" =~ '^[A-Za-z0-9_-]+$' || ! "$peer" =~ '^[A-Za-z0-9_-]+$' || -z "$mailbox" || ! "$agent" =~ '^(claude|codex)$' ]]; then
@@ -215,4 +220,5 @@ if ! activate; then
   fi
   exit 1
 fi
+if [[ -z "$update" ]]; then rm -f "$home_dir/run/uninstalled"; fi
 echo "Done. The BREG icon is in the menu bar now, and will be there every time you log in."

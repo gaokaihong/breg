@@ -3,6 +3,10 @@
 # ~/.breg.
 home_dir="$HOME/.breg"
 failed=0
+# The core stays on disk for repair. Disable late hook calls before changing registrations.
+if [[ -d "$home_dir" ]]; then
+  mkdir -p "$home_dir/run" && touch "$home_dir/run/uninstalled" || failed=1
+fi
 if [[ -f "$home_dir/core/breg.py" || -f "$home_dir/config.json" ]]; then
   /usr/bin/python3 "$home_dir/core/breg.py" hooks remove || failed=1
 fi

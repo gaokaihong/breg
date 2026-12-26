@@ -1696,6 +1696,17 @@ outbox.put({"a/bob/history.md": "from the subfolder"}, "answer", permission(load
         self.assertEqual(self.ann.files("a/bob"), [])
         self.assertEqual(self.bob.python(self.PENDING), "0")
 
+    def test_uninstall_stops_a_run_even_when_its_saved_settings_stay_the_same(self):
+        checks = self.bob.python("""
+from breglib.access import load_config, permission
+from breglib.config import run_path
+allowed = permission(load_config(), "connected")
+print(allowed())
+open(run_path("uninstalled"), "w").close()
+print(allowed())
+""")
+        self.assertEqual(checks.splitlines(), ["True", "False"])
+
     def test_opening_more_does_not_stop_the_run(self):
         more = [*self.bob.config["access"], self.bob.item("another")]
         self.assertEqual(self._while_answering(lambda: self.bob.set(access=more, accept=True)), (1, True))
