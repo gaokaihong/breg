@@ -148,8 +148,8 @@ class Daemon:
             # When our copy is broken this is the first thing to fail. pull() then gets a new one
             ours = git("rev-parse", "--verify", "HEAD", check=False)
             refs = {} if ours.returncode else remote_refs(config["peer"])
-            # A crash can leave half an answer or a missing file without moving either commit.
-            if not self.link["checked"] or refs.get("refs/heads/main") != ours.stdout.strip():
+            # A crash or disconnect can leave a partial or withdrawn answer without moving either commit.
+            if self.link["link"] != "ok" or refs.get("refs/heads/main") != ours.stdout.strip():
                 pull()
             if not load_config()["connected"]:  # a slow poll may finish after the switch was turned off
                 return
