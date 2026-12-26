@@ -46,12 +46,12 @@ BACKGROUND = (
 
 TASKS = {
     "answer": """Answer the question in <question>.
-How to write it, usually in under 300 words: the conclusion first, in one to three sentences. Then the main points, each marked as decided, suggested or not on record. If it's about work in progress, say where it stands, what it is stuck on and what comes next. A view of your own goes under a separate "My view". End with the files you actually read. Put these labels in the language of the question too.""",
+How to write it, usually in under 300 words: the conclusion first, in one to three sentences. Then the main points, each marked as decided, suggested or not on record. If it's about work in progress, say where it stands, what it is stuck on and what comes next. A view of your own goes in a part of its own, with a short heading. End with the files you actually read. Every label and heading is in the language of the question as well.""",
     "reflect": """{peer} is working with an agent on their own computer. <turn> holds what they just said, sometimes with their agent's reply. Going by what {me}'s side has already been through, give one short comment. Look up only what bears directly on this turn.
 Comment, nothing more: don't write code for them and don't review theirs.
 If there is nothing to add, reply with exactly this line, in English whatever language the turn is in: Nothing to add.
 Don't pad, don't repeat what they said, and don't bring up again what is already in <earlier>.
-How to write it, in under 120 words: first whether {me}'s side has decided or done something about this, marked as decided or suggested, and whether it clashes with their plan or repeats work. If you have a view, one or two sentences starting with "My view:". Last line: one to three sources. Put these labels in the language of the turn too.""",
+How to write it, in under 120 words: first whether {me}'s side has decided or done something about this, marked as decided or suggested, and whether it clashes with their plan or repeats work. If you have a view of your own, one or two sentences, marked as yours. Last line: one to three sources. Every label is in the language of the turn as well.""",
     "daily": """Write {peer} a one-page summary of today, readable in two minutes. Only what you can back up. No client names, no secrets.
 If nothing today is worth {peer}'s knowing, reply with exactly this line, in English: No progress today.
 How to write it, in under 250 words: what was decided, what got done, what is stuck and who it is waiting for, what {peer} should know or do. Leave out any part that would be empty. Write in the language most of today's notes are in.""",
