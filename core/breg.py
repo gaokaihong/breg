@@ -85,7 +85,7 @@ def main(args):
 
         serve()
     elif command == "ask" and len(args) > 1:
-        return ask(args[1], "--wait" in args, "--menu" in args)
+        return ask(args[1], "--wait" in args[2:], "--menu" in args[2:])
     elif command == "milestone" and len(args) > 1:
         add_milestone(args[1])
     elif command == "daily":
@@ -94,13 +94,13 @@ def main(args):
         send_daily_summary(by_hand=True)
     elif command == "seen":
         mark_seen()
-    elif command.startswith("hook-"):
+    elif command in ("hook-prompt", "hook-stop", "hook-stop-send"):
         run_hook(command)
-    elif command == "hooks" and len(args) > 1:
+    elif command == "hooks" and len(args) == 2 and args[1] in ("install", "remove"):
         from breglib.hooks import change_hooks
 
         change_hooks(install=args[1] == "install")
-    elif command == "update" and len(args) > 1:
+    elif command == "update" and len(args) == 2 and args[1] in ("check", "apply"):
         from breglib.updates import apply_updates, check_updates
 
         print("\n".join(check_updates()) if args[1] == "check" else apply_updates())

@@ -1061,6 +1061,29 @@ m.deliver()
         self.ann.python(self.DELIVER)
         self.assertEqual(len(self.bob.files("r/bob")), 1)
 
+    def test_unknown_subcommands_do_not_change_settings_or_apply_updates(self):
+        result = self.ann.python("""
+from unittest.mock import patch
+import breg
+from breglib import hooks, updates
+with patch.object(hooks, "change_hooks") as edit, patch.object(updates, "apply_updates", return_value="") as apply:
+    with patch("builtins.print"), patch.object(breg, "run_hook") as event:
+        codes = [breg.main([command, "--help"]) for command in ("hooks", "update", "hook-help")]
+    print(codes, edit.call_count, apply.call_count, event.call_count)
+""")
+        self.assertEqual(result, "[1, 1, 1] 0 0 0")
+
+    def test_question_text_is_not_an_option(self):
+        result = self.ann.python("""
+from unittest.mock import patch
+import breg
+with patch.object(breg, "ask") as ask:
+    for args in (["--wait", "--menu"], ["--menu", "--wait"]):
+        breg.main(["ask", *args])
+        print(ask.call_args.args)
+""")
+        self.assertEqual(result.splitlines(), ["('--wait', False, True)", "('--menu', True, False)"])
+
     def test_the_same_failure_is_logged_once(self):
         code = (
             "from breglib.daemon import Daemon\nd = Daemon()\ndef deliver(): raise RuntimeError(why)\n"
