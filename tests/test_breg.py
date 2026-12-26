@@ -351,6 +351,68 @@ class BregTest(unittest.TestCase):
         self.share(LONG_PROMPT)
         self.assertEqual(len(self.ann.files("r/bob")), 1)
 
+    def test_overlapping_turns_stay_paired_and_send_once(self):
+        self.ann.set(mode="after")
+        for key in ("turn_id", "prompt_id"):
+            base = {"session_id": key, "cwd": self.ann.work}
+            for turn in ("first", "next"):
+                self.ann.run("hook-prompt", payload={**base, key: turn, "prompt": turn + " question " + LONG_PROMPT})
+            for turn in ("first", "next", "next"):
+                self.ann.run("hook-stop-send", payload={**base, key: turn, "last_assistant_message": turn + " answer"})
+        messages = []
+        for name in self.bob.files("r/bob"):
+            with open(os.path.join(self.bob.box, "r/bob", name)) as file:
+                messages.append(file.read())
+        with self.subTest("one share per turn"):
+            self.assertEqual(len(messages), 4)
+        for i, text in enumerate(messages):
+            with self.subTest(message=i):
+                for turn in ("first", "next"):
+                    self.assertEqual(turn + " question" in text, turn + " answer" in text)
+
+    def test_changing_to_after_mode_does_not_share_an_earlier_prompt_again(self):
+        self.ann.set(mode="before")
+        payload = {"session_id": "s1", "cwd": self.ann.work, "prompt": LONG_PROMPT}
+        self.ann.python(
+            "from breglib import hooks; hooks.wait_for_reply = lambda *a: None; hooks.on_prompt(%r)" % payload
+        )
+        self.ann.set(mode="after")
+        self.ann.run("hook-stop-send", payload={**payload, "last_assistant_message": "A private reply."})
+        self.assertEqual(len(self.bob.files("r/bob")), 1)
+        self.assertNotIn("A private reply", self.bob.read("r/bob"))
+
+    def test_an_automatic_prompt_stays_private_after_a_long_reply(self):
+        self.ann.set(mode="after")
+        path = os.path.join(self.ann.home, "turn.jsonl")
+        with open(path, "w") as log:
+            log.write(json.dumps({"promptSource": "system", "message": {"content": LONG_PROMPT}}) + "\n")
+        payload = {"session_id": "s1", "cwd": self.ann.work, "transcript_path": path}
+        self.ann.run("hook-prompt", payload={**payload, "prompt": LONG_PROMPT})
+        with open(path, "a") as log:
+            log.write(json.dumps({"text": "x" * 410_000}) + "\n")
+        self.ann.run("hook-stop-send", payload={**payload, "last_assistant_message": "Done"})
+        self.assertEqual(self.bob.files("r/bob"), [])
+
+    def test_a_detached_stop_claims_the_legacy_prompt_before_the_next_turn(self):
+        self.ann.set(mode="after")
+        self.prompt(self.ann, "First. " + LONG_PROMPT)
+        self.ann.python(
+            """
+import json
+from unittest.mock import patch
+from breglib import hooks
+with patch.object(hooks.subprocess, "Popen") as start:
+    hooks.run_detached(json.dumps({"session_id": "s1", "last_assistant_message": "First reply."}))
+    saved = start.return_value.stdin.write.call_args.args[0]
+hooks.on_prompt({"session_id": "s1", "prompt": %r})
+hooks.on_stop(json.loads(saved))
+"""
+            % ("Next. " + LONG_PROMPT)
+        )
+        sent = self.bob.read("r/bob")
+        self.assertIn("First. " + LONG_PROMPT, sent)
+        self.assertNotIn("Next. ", sent)
+
     def test_what_was_said_while_switched_off_is_never_shared(self):
         """Nor may the reply to it go out under whatever was said before."""
         self.ann.set(mode="after")
