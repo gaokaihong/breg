@@ -304,6 +304,8 @@ class BregTest(unittest.TestCase):
         shutil.copy2(os.path.join(os.path.dirname(CORE), "install.sh"), source)
         env = {k: v for k, v in os.environ.items() if not k.startswith("BREG_")}
         env.update(HOME=home, PATH=stubs + ":" + env["PATH"])
+        # Simulate running from a project Git hook. Its checkout must remain unrelated.
+        env.update(GIT_DIR=self.bob.box + "/.git", GIT_WORK_TREE=self.bob.box)
         for role in ("AUTHOR", "COMMITTER"):
             env["GIT_" + role + "_NAME"] = "Other"
             env["GIT_" + role + "_EMAIL"] = "other@example.invalid"
@@ -1118,6 +1120,18 @@ with patch.object(breg, "ask") as ask:
         self.assertEqual(
             [line.split(" ", 2)[2] for line in self.log(self.ann).splitlines()].count("deliver failed: no network"), 2
         )
+
+    def test_a_callers_git_checkout_cannot_redirect_mailbox_commands(self):
+        # A Git hook can launch the CLI with these set. Both checkouts here are test fixtures.
+        env = {"GIT_DIR": self.bob.box + "/.git", "GIT_WORK_TREE": self.bob.box}
+        index = os.path.join(self.temp.name, "caller-index")
+        with self.subTest("checkout"):
+            result = self.ann.run("ask", "Use the mailbox", env=env)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(len(self.bob.files("q/bob")), 1)
+        with self.subTest("index"):
+            self.ann.run("ask", "Use the mailbox index", env={"GIT_INDEX_FILE": index})
+            self.assertFalse(os.path.exists(index))
 
     def test_two_questions_in_the_same_second_both_arrive(self):
         code = (
