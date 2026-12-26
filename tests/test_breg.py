@@ -400,7 +400,7 @@ class BregTest(unittest.TestCase):
         passed = json.loads(args[args.index("--settings") + 1])
         self.assertEqual((passed.get("env"), passed.get("hooks")), (settings["env"], None))
         self.assertNotIn("allow", passed["permissions"])
-        self.assertIn("Read(/%s/.claude.json)" % os.path.realpath(self.bob.home), passed["permissions"]["deny"])
+        self.assertIn("Read(/%s/.claude.json*)" % os.path.realpath(self.bob.home), passed["permissions"]["deny"])
 
     def test_older_claude_code_still_answers(self):
         with open(self.bob.config["bin"], "w") as file:
@@ -708,6 +708,28 @@ class BregTest(unittest.TestCase):
             os.chmod(os.path.join(tools, name), 0o755)
         code = "import os\nos.environ['PATH'] = '/usr/bin:/bin'\nfrom breglib import lock\nprint(lock._program_folders(%r))"
         self.assertIn(repr(os.path.dirname(tools)), self.bob.python(code % os.path.join(tools, "claude")))
+
+    def test_a_sign_in_renewed_during_a_run_can_be_saved(self):
+        """Claude Code renews an expired sign-in itself and writes it back to the keychain. Locked out of there, it would
+        work this once, and the user would find themselves signed out. A keychain of our own, never the real one."""
+        folder = os.path.join(os.path.realpath(self.bob.home), "Library", "Keychains")
+        os.makedirs(folder)
+        keychain = folder + "/login.keychain-db"
+        subprocess.run(["security", "create-keychain", "-p", "x", keychain], check=True, env=self.bob.env)
+        item = ["security", "add-generic-password", "-U", "-a", "me", "-s", "breg-test", "-w", "renewed", keychain]
+        code = (
+            "import subprocess\nfrom breglib import lock\nfrom breglib.config import load_config\n"
+            "from breglib.access import reach\n"
+            "prefix = lock.claude_sandbox(reach(load_config()), [], [], [], %r, lock.agent_temp())\n"
+            "result = subprocess.run(prefix + %r, capture_output=True, text=True)\nprint(result.returncode, result.stderr)"
+        )
+        self.assertEqual(self.bob.python(code % (self.bob.config["bin"], item)), "0")
+        home = os.path.realpath(self.bob.home)
+        self.bob.set(access=[{"path": home, "on": True}, {"path": home + "/Library", "on": False}])
+        self.assertEqual(self.bob.python(code % (self.bob.config["bin"], item)), "0", "closing Library is no sign-out")
+        find = ["security", "find-generic-password", "-w", "-s", "breg-test", keychain]
+        found = subprocess.run(find, capture_output=True, text=True, env=self.bob.env)
+        self.assertEqual(found.stdout.strip(), "renewed")
 
     def test_nothing_open_means_no_agent_is_called(self):
         self.bob.set(access=[])

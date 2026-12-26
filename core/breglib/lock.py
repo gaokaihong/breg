@@ -31,7 +31,14 @@ SYSTEM += ["/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Conte
 SYSTEM += [base + part for base in ("/opt/homebrew", "/usr/local") for part in ("/bin", "/lib", "/opt", "/Cellar")]
 SYSTEM += ["/Library/Application Support/ClaudeCode"]  # rules set by a company's admin must keep working
 # How Claude Code knows who's signed in. Its process may read these, its tools may not, see claude_deny_rules
-SIGN_IN = [".claude.json", "Library/Keychains/login.keychain-db"]
+SIGN_IN = [".claude.json", ".claude/.credentials.json", "Library/Keychains/login.keychain-db"]
+# A sign-in runs out now and then, and whichever run notices renews it. If the new one can't be saved, the old one is
+# no good either and the user has to sign in again. Saving takes lock files and temporary copies next to the original,
+# and macOS won't write to a keychain before it has read the empty .fl12345678 beside it. {folder: names start with}
+RENEWAL = {
+    ".claude": r"\.credentials\.json|\.oauth_refresh\.lock|\.storage-write\.lock",
+    "Library/Keychains": r"login\.keychain-db|\.fl",
+}
 
 # Git keeps every version of every file, so with the history readable a closed folder or a deleted .env can still be
 # dug out with "git show"
@@ -111,7 +118,6 @@ def claude_sandbox(scope, history, hidden, unlocked, binary, temp):
     rules = ["(version 1)", "(allow default)", "(deny file-read-data)", '(allow file-read-data (literal "/"))']
     needed = [*SYSTEM, *_program_folders(binary), temp]
     rules += ["(allow file-read-data (subpath %s))" % _quote(path) for path in needed]
-    rules += ["(allow file-read-data (literal %s))" % _quote(path) for path in _sign_in_files()]
     readable = scope["read"] + history + [_practice_folder()]
     walls = [(path, "allow") for path in readable] + [(path, "deny") for path in scope["deny"] + hidden]
     for path, verb in sorted(walls, key=lambda wall: len(wall[0])):
@@ -123,6 +129,8 @@ def claude_sandbox(scope, history, hidden, unlocked, binary, temp):
     rules.append("(deny file-read-data %s)" % named)
     rules.append('(deny file-read-data (regex #"/%s(/|$)"))' % GIT_HISTORY.replace(".", "\\."))
     rules += ["(allow file-read-data (literal %s))" % _quote(path) for path in unlocked]
+    # After the walls: someone may have opened their home folder and closed Library in it, and still be signed in
+    rules += ["(allow file-read-data %s)" % files for files in _sign_in_rules()]
     rules += NO_HANDING_OFF
     path = run_path("claude_%d.sb" % os.getpid())
     with open(path, "w", encoding="utf-8") as file:
@@ -133,6 +141,15 @@ def claude_sandbox(scope, history, hidden, unlocked, binary, temp):
 def _sign_in_files():
     home = os.path.realpath(os.path.expanduser("~"))
     return [os.path.join(home, name) for name in SIGN_IN]
+
+
+def _sign_in_rules():
+    home = os.path.realpath(os.path.expanduser("~"))
+    rules = ["(literal %s)" % _quote(path) for path in _sign_in_files()]
+    for folder, names in RENEWAL.items():
+        place = _quote(os.path.join(home, folder))
+        rules.append('(require-all (subpath %s) (regex #"/(%s)[^/]*$"))' % (place, names))
+    return rules
 
 
 def agent_path(binary):
@@ -184,7 +201,8 @@ def claude_deny_rules(scope, hidden):
     """Second layer: Claude's own deny rules. Its deny always wins, so anything reopened inside a closed place, be it
     a folder or a key file, is left to the sandbox."""
     walls = [path for path in scope["deny"] if not any(p.startswith(path + "/") for p in scope["read"])]
-    files = [path for path in walls if os.path.isfile(path)] + hidden + _sign_in_files()
+    files = [path for path in walls if os.path.isfile(path)] + hidden
+    files += [path + "*" for path in _sign_in_files()]  # and the copies next to them
     return ["Read(/%s/**)" % path for path in walls if path not in files] + ["Read(/%s)" % path for path in files]
 
 
