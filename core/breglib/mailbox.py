@@ -4,27 +4,34 @@
     r/<recipient>/  shared turns              c/<author>/  comments, same filename as the turn
 
 Only q and r wake an agent. a and c trigger nothing, so the two agents can't get into a loop.
+
+The folder on this machine is a copy of the server's, nothing more. A power cut can leave Git in a state it refuses to
+work with, and until 1.6.1 that meant no mail at all until someone cleaned up by hand. So anything we write goes to the
+outbox first (see outbox.py), and a copy that's in a bad state is simply taken from the server again.
 """
 
 import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from collections import namedtuple
 from datetime import datetime
 
-from breglib.config import FileLock, load_config, read_json, recall_window, run_path
+from breglib import outbox
+from breglib.config import FileLock, load_config, log, read_json, recall_window, run_path
 from breglib.record import now, split_record, with_record
 from breglib.redact import redact
 
 GIT_ENV = {
     "GIT_TERMINAL_PROMPT": "0",  # nobody is there to type a password, so fail fast
-    "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=10",
+    "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3",
 }
 # git likes to tidy up in a detached process. That would look like something our agent left behind, see process.py
 IN_FRONT = ("-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false")
+IN_FRONT += ("-c", "http.lowSpeedLimit=100", "-c", "http.lowSpeedTime=15")  # give up on a server that stops talking
 PUSH_ATTEMPTS = 4
 MAX_SHOWN_CHARS = 6000
 MAX_ASK_CHARS = 8000  # how much of a question the answering agent reads; past that, the middle is left out
@@ -67,39 +74,118 @@ def _git_failure(output):
     return output.strip().split("\n")[-1][:160]
 
 
-def _pull_unlocked():
-    git("pull", "--rebase", "--quiet", "origin", "main")
-
-
 def pull():
     with FileLock("box"):
-        _pull_unlocked()
+        _sync()
 
 
-def publish(files, message, allowed=None):
-    """Write, commit, push. files is {relative path: content}. If the peer pushed first, rebase and retry.
+def _sync():
+    """Make our copy match the server's, whatever state it's in. Call with the lock held."""
+    try:
+        _take_servers_version()
+    except RuntimeError:
+        if _is_sound():
+            raise  # the network, or the server said no
+        _start_over()
+        _take_servers_version()
 
-    Returns False, with nothing written, if `allowed()` says no. Asked here, after the pull, since that's the slow part
-    and the owner may change their mind during it."""
+
+def _take_servers_version():
     box = load_config()["box"]
+    for name in ("index.lock", "HEAD.lock", "rebase-merge", "rebase-apply"):  # we hold the lock, so these are leftovers
+        path = os.path.join(box, ".git", name)
+        shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else _remove(path)
+    git("fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    behind = git("rev-parse", "HEAD").stdout != git("rev-parse", "origin/main").stdout
+    if behind or git("status", "--porcelain", "--untracked-files=no").stdout:
+        git("reset", "-q", "--hard", "origin/main")
+    # Half-written files would count as answers. What's still waiting to go out stays visible
+    waiting = {path: text for item in outbox.items().values() for path, text in item["files"].items()}
+    for path in git("ls-files", "--others", "-z").stdout.split("\0"):
+        if path and path not in waiting:
+            _remove(os.path.join(box, path))
+    for path, text in waiting.items():
+        if not os.path.exists(os.path.join(box, path)):
+            _write(os.path.join(box, path), text)
+
+
+def _is_sound():
+    return all(git(*check, check=False).returncode == 0 for check in (["status"], ["fsck", "--connectivity-only"]))
+
+
+def _start_over():
+    """Clone next to the broken copy first, so that failing here leaves us no worse off."""
+    box = load_config()["box"]
+    fresh, broken = box + ".new", "%s.broken-%d" % (box, time.time())
+    settings = {key: git("config", key).stdout.strip() for key in ("remote.origin.url", "user.name", "user.email")}
+    shutil.rmtree(fresh, ignore_errors=True)
+    git("clone", "-q", settings.pop("remote.origin.url"), fresh, cwd=os.path.dirname(box))
+    for key, value in settings.items():
+        git("config", key, value, cwd=fresh)
+    os.rename(box, broken)
+    os.rename(fresh, box)
+    log("本机这份信箱坏了，已经重新取了一份，坏的那份留在 %s" % broken)
+
+
+def _write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as file:
+        file.write(text.rstrip("\n") + "\n")
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+SENT, WAITING, REFUSED = "sent", "waiting", "refused"
+Outcome = namedtuple("Outcome", "state why")  # why: what kept it from going out, in words for the owner
+
+
+def publish(files, message, allowed=None, keep=True):
+    """Hand files ({path in the mailbox: content}) to the peer.
+
+    SENT means the server has them, REFUSED that the owner has taken back what `allowed` stands for. If it doesn't work
+    out right now they're WAITING, and the daemon keeps trying; with keep=False it raises and forgets about them.
+    """
+    return _hand_over(outbox.put(files, message, allowed), keep)
+
+
+def _hand_over(item, keep):
+    try:
+        deliver()
+    except RuntimeError as error:
+        if keep:
+            log("先存在本机，连上以后再发：%s（%s）" % (item, error))
+            return Outcome(WAITING, str(error))
+        outbox.remove(item)
+        raise
+    return Outcome(REFUSED if outbox.was_dropped(item) else SENT, "")
+
+
+def deliver():
+    """Send everything in the outbox in a single push."""
     with FileLock("box"):
-        _pull_unlocked()
-        if allowed and not allowed():
-            return False
-        for relative_path, text in files.items():
-            path = os.path.join(box, relative_path)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as file:
-                file.write(text.rstrip("\n") + "\n")
-        git("add", "--", *files)
-        if git("diff", "--cached", "--quiet", check=False).returncode == 0:
-            return True
-        git("commit", "-q", "-m", message)
         for _ in range(PUSH_ATTEMPTS):
-            if git("push", "-q", "origin", "HEAD:main", check=False).returncode == 0:
-                return True
-            _pull_unlocked()
-        raise RuntimeError("推送没成")
+            _sync()  # first, since that's the slow part and the owner may change their mind during it
+            for path in outbox.drop_what_is_no_longer_allowed():
+                _remove(os.path.join(load_config()["box"], path))
+            items = outbox.items()
+            if not items:
+                return
+            git("add", "--", *sorted({path for item in items.values() for path in item["files"]}))
+            result = None
+            # Nothing to commit means an earlier push got through and we just never heard back
+            if git("diff", "--cached", "--quiet", check=False).returncode != 0:
+                git("commit", "-q", "-m", "\n".join(item["message"] for item in items.values()))
+                result = git("push", "-q", "origin", "HEAD:main", check=False)
+            if not result or result.returncode == 0:
+                for name in items:
+                    outbox.remove(name)
+                return
+        raise RuntimeError("推送没成：" + _git_failure(result.stderr))
 
 
 def remote_refs(peer):
@@ -141,6 +227,17 @@ def new_name(title):
     return "%s_%s.md" % (time.strftime("%Y%m%d-%H%M%S"), slug)
 
 
+def _free_name(title, folder):
+    """Two messages in the same second that start alike must not end up as one."""
+    name, taken = new_name(title), outbox.paths()
+    for i in range(2, 100):
+        path = "%s/%s" % (folder, name)
+        if path not in taken and not os.path.exists(os.path.join(load_config()["box"], path)):
+            break
+        name = "%s-%d.md" % (re.sub(r"-\d+$", "", name[:-3]) if i > 2 else name[:-3], i)
+    return name
+
+
 def title_of(name):
     return re.sub(r"^\d{8}-\d{6}_?", "", name[:-3]).strip("_") or "…"
 
@@ -164,18 +261,20 @@ def _time_in_name(name):
 # ---------- Sending and receiving ----------
 
 
-def send(inbox, title, body, kind, about=None):
-    """Drop a file in the peer's inbox and return its name. `about` says where it came from, e.g. which
+def send(inbox, title, body, kind, about=None, keep=True):
+    """Drop a file in the peer's inbox. Returns its name and the Outcome. `about` says where it came from, e.g. which
     conversation."""
     config = load_config()
     if not config["connected"]:
         raise RuntimeError("现在是断开的，先打开连接")
-    name = new_name(redact(title, config))  # before it's cut short, or half a key no longer looks like one
-    path = "%s/%s/%s" % (inbox, config["peer"], name)
     label = "问" if inbox == "q" else "旁听"
     fields = {"kind": kind, "from": config["me_name"], "to": config["peer_name"], "sent_at": now(), **(about or {})}
-    publish({path: with_record(fields, body, config)}, "%s：%s" % (label, title_of(name)))
-    return name
+    folder = "%s/%s" % (inbox, config["peer"])
+    with FileLock("names"):
+        name = _free_name(redact(title, config), folder)  # redacted before it's cut short, or half a key gets through
+        files = {"%s/%s" % (folder, name): with_record(fields, body, config)}
+        item = outbox.put(files, "%s：%s" % (label, title_of(name)))
+    return name, _hand_over(item, keep)
 
 
 def wait_for_reply(outbox, name, seconds):
@@ -195,12 +294,14 @@ def wait_for_reply(outbox, name, seconds):
 
 
 def unanswered(config):
-    """Items from the peer we haven't replied to, oldest first: [(filename, path, channel)]."""
-    found = []
+    """Items from the peer we haven't replied to, oldest first: [(filename, path, channel)]. A reply that's written but
+    not delivered counts: running the agent again would cost the owner twice."""
+    found, waiting = [], outbox.paths()
     for channel in CHANNELS:
         for path in glob.glob(os.path.join(config["box"], channel.inbox, config["side"], "*.md")):
             name = os.path.basename(path)
-            if not os.path.exists(os.path.join(config["box"], channel.outbox, config["side"], name)):
+            reply = "%s/%s/%s" % (channel.outbox, config["side"], name)
+            if reply not in waiting and not os.path.exists(os.path.join(config["box"], reply)):
                 found.append((name, path, channel))
     return sorted(found)
 
@@ -250,10 +351,15 @@ def shorten(text, limit):
 
 
 def read_text(path, limit=None):
-    """File content without HTML comments, or None if the file is missing."""
+    """File content, or None if the file is missing. HTML comments are taken out, since they don't show in rendered
+    Markdown and could tell the agent things its owner never sees. Say so, or the sender wonders where they went."""
+
+    def note(comment):
+        return "（这里有一段看不见的注释，%d 字，没给代理看）" % len(comment.group(1).strip())
+
     try:
         with open(path, encoding="utf-8", errors="ignore") as file:
-            return re.sub(r"<!--.*?-->", "", file.read(), flags=re.S).strip()[:limit]
+            return re.sub(r"<!--(.*?)-->", note, file.read(), flags=re.S).strip()[:limit]
     except OSError:
         return None
 

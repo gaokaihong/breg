@@ -51,7 +51,7 @@ def on_prompt(payload):
 
     if config["mode"] == "before" and _worth_sending(prompt):
         body = "## 本人对自己的代理说的\n\n" + shorten(prompt, MAX_PROMPT_CHARS)[0]
-        name = send("r", prompt, body, "before", describe_turn(payload, config["harness"]))
+        name, _ = send("r", prompt, body, "before", describe_turn(payload, config["harness"]), keep=False)
         _remember_sent(name, session)
         wait_for_reply("c", name, WAIT_SECONDS)
     return _collect_comments(config, session) if config["inject"] else ""
@@ -73,7 +73,9 @@ def on_stop(payload):
     if answer and _worth_sending(prompt) and not was_automatic(payload, prompt):
         said, answered = (shorten(text, MAX_PROMPT_CHARS // 2)[0] for text in (prompt, answer))
         body = "## 本人对自己的代理说的\n\n%s\n\n## 代理最后的回答\n\n%s" % (said, answered)
-        _remember_sent(send("r", prompt, body, "after", describe_turn(payload, config["harness"])), session)
+        # Not kept if it can't go out now: nobody wants to find out later that what they said offline was sent after all
+        name, _ = send("r", prompt, body, "after", describe_turn(payload, config["harness"]), keep=False)
+        _remember_sent(name, session)
 
 
 def run_detached(raw_payload):

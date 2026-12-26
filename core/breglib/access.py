@@ -131,33 +131,45 @@ def allows(scope, folder):
     return best_read > best_deny
 
 
-def permission(config, *switches):
-    """A check to repeat while an agent runs, and once more before its answer goes out: do the switches still stand, and
-    is everything it could read still open?
+class Permission:
+    """What the owner allowed when a run started: which switches were on, and what was open. Call it to ask whether all of
+    that still stands. We ask every second while an agent runs, and once more before its answer goes out.
 
     Asking only once at the start isn't enough. The answer already holds what the agent has read, so closing a folder
     halfway has to stop that answer as well. Opening more doesn't.
     """
-    before = _opened(config)
-    last = {"seen": None, "allowed": True}
 
-    def allowed():
+    def __init__(self, switches, opened):
+        self._switches, self._opened = switches, opened
+        self._seen, self._allowed = None, True
+
+    def __call__(self):
         try:
             seen = os.stat(CONFIG_PATH).st_mtime_ns
         except OSError:
             return False
-        if seen != last["seen"]:
+        if seen != self._seen:
             now = load_config()
-            last.update(seen=seen, allowed=all(now[name] for name in switches) and _still_covers(_opened(now), before))
-        return last["allowed"]
+            stands = all(now[name] for name in self._switches) and _still_covers(_opened(now), self._opened)
+            self._seen, self._allowed = seen, stands
+        return self._allowed
 
-    return allowed
+    def save(self):
+        return {"switches": list(self._switches), "opened": {key: list(paths) for key, paths in self._opened.items()}}
+
+    @classmethod
+    def load(cls, saved):
+        return cls(saved["switches"], saved["opened"])
+
+
+def permission(config, *switches):
+    return Permission(switches, _opened(config))
 
 
 def _opened(config):
-    history = {real(item["path"]) for item in config["access"] if item.get("on") and item.get("history")}
-    unlocked = {real(path) for path in config["unlocked"]}
-    return {**reach(config), "history": history, "unlocked": unlocked, "muted": set(config["muted"])}
+    history = [real(item["path"]) for item in config["access"] if item.get("on") and item.get("history")]
+    unlocked = [real(path) for path in config["unlocked"]]
+    return {**reach(config), "history": history, "unlocked": unlocked, "muted": config["muted"]}
 
 
 def _still_covers(now, before):
@@ -165,7 +177,9 @@ def _still_covers(now, before):
         return False
     if any(allows(before, wall) for wall in now["deny"]):  # closed a place inside an open one
         return False
-    return now["history"] >= before["history"] and now["unlocked"] >= before["unlocked"] and now["muted"] <= before["muted"]
+    if set(now["muted"]) - set(before["muted"]):
+        return False
+    return all(set(before[key]) <= set(now[key]) for key in ("history", "unlocked"))
 
 
 def claude_slug(path):

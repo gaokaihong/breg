@@ -1,12 +1,14 @@
 """Replies to the peer: answers, comments and the daily summary."""
 
 import os
+import re
 import time
 
 from breglib.access import permission, reach
 from breglib.agent import ask_agent
 from breglib.config import FileLock, load_config, log, read_json, run_path, stale_after, write_json
 from breglib.mailbox import (
+    REFUSED,
     MAX_ASK_CHARS,
     NOTHING_TO_ADD,
     earlier_exchanges,
@@ -85,8 +87,7 @@ def respond(name, path, channel):
         choice = config["reflect" if kind == "reflect" else "answer"]
         fields.update(agent=config["harness"], model=model, effort=choice["effort"], earlier=len(earlier))
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
-    if not publish({reply_path: with_record(fields, body, config)}, "%s：%s" % (label, title_of(name)), allowed):
-        log("主人收回了权限（要发的时候），没有发出：%s" % name)
+    publish({reply_path: with_record(fields, body, config)}, "%s：%s" % (label, title_of(name)), allowed)
 
 
 def is_stale(config, name, path, channel):
@@ -122,9 +123,14 @@ def _earlier_note(earlier):
         return ""
     lines = []
     for seconds, kind, ask, reply in earlier:
-        lines.append("【%s】对方%s：%s" % (_ago(seconds), "说" if kind == "reflect" else "问", _clip(ask)))
+        lines.append("【%s】对方%s：%s" % (_ago(seconds), "说" if kind == "reflect" else "问", _defuse(_clip(ask))))
         lines.append("你%s：%s" % ("评" if kind == "reflect" else "答", _clip(reply)))
     return "<earlier>\n%s\n</earlier>\n\n" % "\n".join(lines)
+
+
+def _defuse(text):
+    """The peer's text sits between our own tags. It must not be able to close them and go on as if it were us."""
+    return re.sub(r"<(?=/?(?:question|turn|earlier)\b)", "＜", text, flags=re.I)
 
 
 def _ago(seconds):
@@ -155,7 +161,7 @@ def _compose(name, text, kind, earlier, config, allowed):
     if left_out:
         log("%s 有 %d 字，中间省略了 %d 字" % (name, len(text), left_out))
     try:
-        message = "%s<%s>\n%s\n</%s>" % (_earlier_note(earlier), tag, shown, tag)
+        message = "%s<%s>\n%s\n</%s>" % (_earlier_note(earlier), tag, _defuse(shown), tag)
         answer, model = ask_agent(kind, message, TIMEOUTS[kind], config, allowed)
     except Stopped:
         raise
@@ -203,7 +209,7 @@ def send_daily_summary():
         log("今天没有新的推进，不发小结")
     else:
         page = "# %s %s\n\n%s" % (today, config["me_name"], redact(summary, config))
-        if publish({"daily/%s_%s.md" % (today, config["side"]): page}, "小结：" + today, allowed):
+        if publish({"daily/%s_%s.md" % (today, config["side"]): page}, "小结：" + today, allowed).state != REFUSED:
             log("已发小结")
 
 

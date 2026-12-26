@@ -168,7 +168,8 @@ struct MainPage: View {
             if ok {
                 q = ""
                 store.poke()
-                store.say(store.t("已发出，回答到了会亮起圆点", "Sent. A dot appears when the answer arrives"))
+                let sent = store.t("已发出，回答到了会亮起圆点", "Sent. A dot appears when the answer arrives")
+                store.say(m.hasSuffix(".md") ? sent : m)  // otherwise it's waiting here for the network, and says so
             } else {
                 store.say(m)
             }

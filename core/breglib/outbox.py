@@ -1,0 +1,69 @@
+"""What we've written but the mailbox server doesn't have yet. One file per item, kept until the server confirms it.
+
+Goal: nothing gets lost, sent twice or answered twice, whatever comes in between: no network, a crash, a power cut, the
+lid closed halfway through a push. The mailbox folder is only a copy of the server's and can be thrown away at any time.
+This folder can't.
+
+An item that carries an answer also carries the permission it was made under, and is dropped if the owner has taken
+that back by the time it can go out.
+"""
+
+import os
+import time
+
+from breglib.access import Permission
+from breglib.config import log, read_json, run_path, write_json
+
+_dropped = set()
+
+
+def put(files, message, allowed=None):
+    """files is {path in the mailbox: content}. Returns the item's id."""
+    item = "%d-%d-%s" % (time.time_ns(), os.getpid(), os.path.basename(next(iter(files)))[:60])
+    under = allowed.save() if allowed else None
+    write_json(_path(item), {"files": files, "message": message, "under": under, "at": int(time.time())})
+    return item
+
+
+def items():
+    """{id: item}, oldest first."""
+    names = sorted(name[:-5] for name in os.listdir(_folder()) if name.endswith(".json"))
+    return {name: item for name, item in ((name, read_json(_path(name), None)) for name in names) if item}
+
+
+def paths():
+    """Every path in the mailbox that something in here is waiting to fill."""
+    return {path for item in items().values() for path in item["files"]}
+
+
+def remove(item):
+    try:
+        os.remove(_path(item))
+    except FileNotFoundError:
+        pass
+
+
+def drop_what_is_no_longer_allowed():
+    """Returns the paths that must not go out any more."""
+    gone = set()
+    for name, item in items().items():
+        if item["under"] and not Permission.load(item["under"])():
+            log("主人收回了权限（还没发出去），不发了：%s" % name)
+            _dropped.add(name)
+            remove(name)
+            gone.update(item["files"])
+    return gone
+
+
+def was_dropped(item):
+    return item in _dropped
+
+
+def _folder():
+    folder = run_path("outbox")
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def _path(item):
+    return os.path.join(_folder(), item + ".json")

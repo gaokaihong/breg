@@ -22,15 +22,18 @@ ASK_WAIT_SECONDS = 600
 
 
 def ask(question, wait, from_menu):
-    from breglib.mailbox import MAX_ASK_CHARS, send, wait_for_reply
+    from breglib.mailbox import MAX_ASK_CHARS, WAITING, send, wait_for_reply
     from breglib.record import split_record
 
     if len(question) > MAX_ASK_CHARS:  # an older peer cuts off the rest without saying so, so say it here
         print("问题有 %d 字，超过 %d 字，对方的代理看不全。" % (len(question), MAX_ASK_CHARS), file=sys.stderr)
     via = {"via": "menu bar"} if from_menu else {"via": "command"}
-    name = send("q", question, question, "question", via)
-    if not wait:
+    name, outcome = send("q", question, question, "question", via)
+    if outcome.state == WAITING:
+        print("还没发出去：%s。先存在本机，连上以后自动发，不用再问一遍。" % outcome.why)
+    elif not wait:
         print(name)
+    if not wait:
         return 0
     _, answer = split_record(wait_for_reply("a", name, ASK_WAIT_SECONDS))
     print(answer or "十分钟内没等到，到了会出现在挂件里。")
@@ -48,7 +51,8 @@ def add_milestone(text):
     )
     line = redact(text, config).replace("|", "／").replace("\n", " ")
     row = "| %s | %s | %s |" % (time.strftime("%Y-%m-%d"), config["side"], line)
-    publish({"milestones.md": rows + "\n" + row}, "里程碑：" + line[:40])
+    # Rewrites the whole table, so it can't wait around: the peer may add a row in the meantime
+    publish({"milestones.md": rows + "\n" + row}, "里程碑：" + line[:40], keep=False)
 
 
 def mark_seen():

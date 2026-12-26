@@ -5,12 +5,12 @@ import signal
 import threading
 import time
 
-from breglib import __version__, keyfiles, process
+from breglib import __version__, keyfiles, outbox, process
 from breglib.access import migrate, real, refresh_repos
 from breglib.agent import available_models, find_binary
 from breglib.config import STATE_PATH, FileLock, check_interval, load_config, log, run_path, write_json
 from breglib.hooks import hooks_installed, recent_sessions
-from breglib.mailbox import conversations, git, pull, push_presence, read_presence, remote_refs, unanswered
+from breglib.mailbox import conversations, deliver, git, pull, push_presence, read_presence, remote_refs, unanswered
 from breglib.places import describe_items, recent_places
 from breglib.responder import is_stale, progress, respond, send_daily_summary, skip_stale, today_usage
 from breglib.updates import apply_updates, check_updates, is_installing, update_status
@@ -18,7 +18,8 @@ from breglib.updates import apply_updates, check_updates, is_installing, update_
 PRESENCE_EVERY = 600  # presence heartbeat, 10 minutes
 UPDATES_EVERY = 24 * 3600
 KEYS_MAX_AGE = 600  # look for key files again when the access page opens, but not more often than this
-CHORE_EVERY = {"repos": 60, "places": 2, "keys": 2, "check": UPDATES_EVERY, "install": 3600}
+CHORE_EVERY = {"repos": 60, "places": 2, "keys": 2, "check": UPDATES_EVERY, "install": 3600, "mailbox": 0, "deliver": 15}
+ASLEEP = 10  # seconds. The loop turns once a second, so a longer gap means the machine was asleep
 RETRY_AFTER = 120
 MAX_PER_ROUND = 3
 
@@ -41,7 +42,11 @@ class Daemon:
         migrate()
         self._list_places(load_config())
         self._write_state(load_config())  # before the first network call: the installer waits for this sign of life
+        last_turn = time.time()
         while True:
+            if time.time() - last_turn > ASLEEP:  # don't sit out the rest of the interval with yesterday's news
+                self.last_check, self.presence_sent = 0.0, (None, 0.0)
+            last_turn = time.time()
             try:
                 self.step(load_config())
             except Exception as error:  # one bad iteration must not kill the daemon
@@ -56,7 +61,10 @@ class Daemon:
     def step(self, config):
         if config["connected"]:
             if self._is_due(config):
-                self._check_mailbox(config)
+                # Not in this loop: a network that hangs would freeze the UI and the switches along with it
+                self._do_chore("mailbox", self._check_mailbox, config)
+            if self.link["link"] == "ok" and outbox.paths():
+                self._do_chore("deliver", deliver)
             if self.link["link"] == "ok" and not self._is_busy() and not is_installing():
                 self._start_work(config)
             self._keep_up_to_date(config)
@@ -210,6 +218,7 @@ class Daemon:
             "version": __version__,
             "working": progress["current"],
             "actual": progress["models"],
+            "waiting": len(outbox.items()),
             "used": {"answer": usage["answer"], "reflect": usage["reflect"]},
             "threads": threads,
             "unread": unread,
