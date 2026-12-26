@@ -21,7 +21,7 @@ struct ModelOption: Identifiable, Hashable {
     let efforts: [String]
 }
 struct Session: Identifiable {
-    let id, title, cwd, place: String
+    let id, title, place: String
     let at: Date
 }
 
@@ -175,7 +175,7 @@ final class Store: ObservableObject {
     var sessions: [Session] {
         (state["sessions"] as? [JSON] ?? []).map {
             Session(
-                id: $0["id"] as? String ?? "", title: $0["title"] as? String ?? "", cwd: $0["cwd"] as? String ?? "",
+                id: $0["id"] as? String ?? "", title: $0["title"] as? String ?? "",
                 place: $0["place"] as? String ?? "",
                 at: Date(timeIntervalSince1970: num($0["at"]) ?? 0))
         }
