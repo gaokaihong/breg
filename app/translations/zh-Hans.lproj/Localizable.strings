@@ -234,6 +234,7 @@
 
 /* Updates (core/breglib/updates.py) */
 "The source on this computer has been changed, so the update wasn't merged" = "本机改过源码，没有自动合并";
+"Couldn't check local changes, so the update wasn't merged" = "无法确认本机有没有改动，没有合并更新";
 "Installing" = "正在安装";
 
 /* What BREG writes in place of an agent; %@ is the name of whoever's agent it is (core/breglib/responder.py) */

@@ -39,18 +39,22 @@ def is_installing():
     return _is_applying or (_installer is not None and _installer.poll() is None)
 
 
-def _start_over():
+def _advance():
     """The repository may be replaced by a new one at the same address, or have its history rewritten. The two then have
     no commit in common, Git won't merge them, and nobody would ever get an update again. That isn't a change made on
     this computer, so follow it. What we had stays in a branch; edits that aren't committed are never overwritten."""
 
-    def ask(*command):
-        return git(*command, cwd=SOURCE_DIR, check=False).stdout.strip()
-
-    if ask("merge-base", "HEAD", "origin/main") or ask("status", "--porcelain"):
+    result = git("merge", "--ff-only", "--no-overwrite-ignore", "origin/main", cwd=SOURCE_DIR, check=False)
+    if result.returncode == 0:
+        return True
+    # Exit 1 means unrelated histories. An error must never be mistaken for permission to replace a checkout.
+    if git("merge-base", "HEAD", "origin/main", cwd=SOURCE_DIR, check=False).returncode != 1:
+        return False
+    # Even reset --keep can replace an ignored file. Count every untracked path before switching histories.
+    if git("ls-files", "--others", "--directory", cwd=SOURCE_DIR).stdout:
         return False
     git("branch", "-f", "before-the-new-history", "HEAD", cwd=SOURCE_DIR)
-    return git("reset", "-q", "--hard", "origin/main", cwd=SOURCE_DIR, check=False).returncode == 0
+    return git("reset", "-q", "--keep", "origin/main", cwd=SOURCE_DIR, check=False).returncode == 0
 
 
 def apply_updates():
@@ -66,8 +70,12 @@ def _apply_updates():
     global _installer
     if not check_updates():
         return "Up to date"
-    merged = git("merge", "--ff-only", "origin/main", cwd=SOURCE_DIR, check=False).returncode == 0
-    if not merged and not _start_over():
+    # A fast-forward can preserve local edits but then install them. Check both update paths and override
+    # status.showUntrackedFiles so a user's display preference can't hide a file we would replace.
+    status = git("status", "--porcelain", "--untracked-files=normal", cwd=SOURCE_DIR, check=False)
+    if status.returncode:
+        return "Couldn't check local changes, so the update wasn't merged"
+    if status.stdout or not _advance():
         return "The source on this computer has been changed, so the update wasn't merged"
     write_json(run_path("update.json"), {"news": [], "at": int(time.time())})
     with open(run_path("update.log"), "w") as output:

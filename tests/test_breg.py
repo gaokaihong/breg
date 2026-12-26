@@ -2221,6 +2221,59 @@ print(m.earlier_exchanges(m.load_config(), "20260101-020000_b.md",
         for said, (text, expected) in zip(json.loads(self.ann.python(code)), cases.items()):
             self.assertIn(expected, said, text)
 
+    def test_update_checks_for_edits_before_either_kind_of_switch(self):
+        """An unavailable status or a preference hiding new files isn't evidence that the source is clean."""
+        for case in ("hidden", "status error", "local edit", "ignored", "ignored fast-forward"):
+            with self.subTest(case):
+                result = self.ann.python(
+                    """
+from pathlib import Path
+from types import SimpleNamespace
+from breglib import updates as u, config
+case = %r
+source = Path(config.HOME, case)
+source.mkdir()
+u.SOURCE_DIR = str(source)
+def git(*args):
+    return u.git(*args, cwd=u.SOURCE_DIR).stdout.strip()
+git("init", "-q", "-b", "main")
+git("config", "user.name", "local")
+git("config", "user.email", "local@example.invalid")
+git("config", "status.showUntrackedFiles", "no")
+local = source / "mine.txt"
+local.write_text("original")
+if case not in ("hidden", "ignored", "ignored fast-forward"):
+    git("add", "mine.txt")
+git("commit", "-qm", "old", "--allow-empty")
+if case != "local edit":
+    local.write_text("new source")
+    git("add", "mine.txt")
+(source / "update.txt").write_text("next")
+git("add", "update.txt")
+parent = ["-p", "HEAD"] if case in ("local edit", "ignored fast-forward") else []
+target = git("commit-tree", git("write-tree"), "-m", "next", *parent)
+git("update-ref", "refs/remotes/origin/main", target)
+git("read-tree", "HEAD")
+(source / "update.txt").unlink()
+local.write_text("my own edit")
+if case.startswith("ignored"):
+    (source / ".git/info/exclude").write_text("mine.txt\\n")
+u.check_updates = lambda: ["next"]
+u.subprocess = SimpleNamespace(Popen=lambda *a, **k: None, DEVNULL=None, STDOUT=None)
+original = u.git
+def run(*args, **kwargs):
+    if args[0] == "status" and case == "status error":
+        return SimpleNamespace(returncode=128, stdout="", stderr="unavailable")
+    return original(*args, **kwargs)
+u.git = run
+print(u.apply_updates())
+print(local.read_text())
+"""
+                    % case
+                )
+                self.assertIn("wasn't merged", result)
+                self.assertTrue(result.endswith("my own edit"))
+
     def test_updates_follow_a_repository_that_started_over(self):
         """Same address, new history: that must not cut off everybody who has BREG installed."""
         root = os.path.realpath(self.temp.name)
