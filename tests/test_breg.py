@@ -1327,6 +1327,33 @@ service.chores["mailbox"][0].join()
 assert (due, sent, d.push_presence.call_count) == (True, [1, 2], 2), (due, sent, d.push_presence.call_count)
 """)
 
+    def test_only_automatic_updates_install_when_idle(self):
+        self.ann.python("""
+from breglib import daemon as d
+service = d.Daemon()
+started = []
+d.update_status = lambda: {"news": ["available"]}
+service._is_busy = lambda: busy
+service._do_chore = lambda kind, *args: started.append(kind)
+for setting, busy in [("off", False), ("notify", False), ("auto", True), ("auto", False)]:
+    service._keep_up_to_date({"update": setting})
+assert started == ["check"] * 3 + ["install"], started
+""")
+
+    def test_new_releases_get_their_own_retry(self):
+        result = self.ann.python("""
+from breglib import daemon as d
+d.check_updates = lambda: None
+d.apply_updates = lambda: print(news)
+d.update_status = lambda: {"news": [news]}
+service = d.Daemon()
+for news in ("one", "one", "next"):
+    service._keep_up_to_date({"update": "auto"})
+    for thread, _ in list(service.chores.values()):
+        thread.join()
+""")
+        self.assertEqual(result.splitlines(), ["one", "next"])
+
     def test_the_same_failure_is_logged_once(self):
         code = (
             "from breglib.daemon import Daemon\nd = Daemon()\ndef deliver(): raise RuntimeError(why)\n"
