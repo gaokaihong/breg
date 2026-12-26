@@ -43,6 +43,7 @@ class Daemon:
         self.retry_at = {}
         self.places = []  # "Recently used" folders for the UI
         self.chores = {}  # background chores, at most one of each at a time
+        self.last_offer = None
         self.failures = {}  # {chore: what went wrong last time}
 
     def run(self):
@@ -96,8 +97,15 @@ class Daemon:
         if config["update"] == "off":
             return
         self._do_chore("check", check_updates)
-        if config["update"] == "auto" and update_status().get("news") and not self._is_busy():
-            self._do_chore("install", apply_updates)  # restarts us, so never in the middle of a reply
+        if config["update"] != "auto" or self._is_busy():
+            return  # never restart in the middle of a reply
+        news = update_status().get("news")
+        if news:
+            # A failed attempt throttles this release, not the next one that might fix it.
+            if news != self.last_offer:
+                self.chores.pop("install", None)
+                self.last_offer = news
+            self._do_chore("install", apply_updates)
 
     # ---------- Access scope ----------
 

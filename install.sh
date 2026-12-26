@@ -78,7 +78,7 @@ register() {
     echo "</array><key>RunAtLoad</key><true/><key>KeepAlive</key><$keep_alive/>"
     echo "<key>ProcessType</key><string>Interactive</string>"
     echo "<key>StandardErrorPath</key><string>$home_dir/run/${label##*.}.err</string></dict></plist>"
-  } > "$agents_dir/$label.plist"
+  } > "$agents_dir/$label.plist" || return 1
   launchctl bootstrap "$domain" "$agents_dir/$label.plist"
 }
 
@@ -87,8 +87,8 @@ stop_all() {
   sleep 1
 }
 start_all() {
-  rm -f "$home_dir/state.json"  # whatever shows up next was written by the version we just started
-  register serve true /usr/bin/python3 "$home_dir/core/breg.py" serve
+  rm -f "$home_dir/state.json" || return 1  # the installer needs a fresh sign of life
+  register serve true /usr/bin/python3 "$home_dir/core/breg.py" serve || return 1
   register app false "$app"
 }
 # The daemon reported in and the app is still running
@@ -102,31 +102,69 @@ is_up() {
 
 app="$HOME/Applications/BREG.app/Contents/MacOS/BREG"
 previous="$home_dir/previous"
-stop_all
-rm -rf "$previous"
-mkdir -p "$previous"
-[[ ! -d "$home_dir/core" ]] || mv "$home_dir/core" "$previous/"
-[[ ! -d "$HOME/Applications/BREG.app" ]] || mv "$HOME/Applications/BREG.app" "$previous/"
-put_in_place() {
-  cp -R "$source_dir/core" "$home_dir/core" && ditto -x -k "$source_dir/dist/BREG.zip" "$HOME/Applications"
+prepared=$(mktemp -d "$home_dir/run/install.XXXXXXXX")
+trap 'rm -rf "$prepared"' EXIT
+bundle="$HOME/Applications/BREG.app"
+installed=
+if [[ -d "$home_dir/core" && -f "$app" ]]; then installed=1; fi
+
+prepare() {
+  # The old pair stays usable if the disk fills or the package won't open.
+  cp -R "$source_dir/core" "$prepared/core" &&
+    ditto -x -k "$source_dir/dist/BREG.zip" "$prepared" &&
+    [[ -f "$prepared/core/breg.py" && -x "$prepared/BREG.app/Contents/MacOS/BREG" ]]
 }
 
-if [[ -n "$update" && -d "$previous/core" && -d "$previous/BREG.app" ]]; then
-  # An update may install with nobody watching. Whatever goes wrong, a full disk as much as a version that doesn't
-  # start, must not leave them without one. "set -e" is off inside an if, so every step has to be chained to the next
-  if ! { put_in_place && start_all && is_up }; then
-    version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$source_dir/core/breglib/__init__.py")
-    stop_all
-    rm -rf "$home_dir/core" "$HOME/Applications/BREG.app"
+remember_failure() {
+  [[ -n "$update" ]] || return 0
+  local version
+  version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$source_dir/core/breglib/__init__.py" 2>/dev/null) || version=
+  print -r -- "{\"news\": [], \"at\": $(date +%s), \"failed\": \"${version:-?}\"}" > "$home_dir/run/update.json" || true
+}
+
+activate() {
+  # set -e is off inside an if. Even a failure moving the old pair must reach the recovery path.
+  if [[ -d "$home_dir/core" ]]; then mv "$home_dir/core" "$previous/" || return 1; fi
+  if [[ -d "$bundle" ]]; then mv "$bundle" "$previous/" || return 1; fi
+  mv "$prepared/core" "$home_dir/" &&
+    mv "$prepared/BREG.app" "$HOME/Applications/" &&
+    start_all && { [[ -z "$update" ]] || is_up; }
+}
+
+if ! prepare; then
+  remember_failure
+  if [[ -n "$update" && -n "$installed" ]]; then
+    echo "The new version didn't start, so the previous one was put back."
+  else
+    echo "Couldn't prepare the new version. The installed files were left in place." >&2
+  fi
+  exit 1
+fi
+rm -rf "$previous"
+mkdir -p "$previous"
+stop_all
+if ! activate; then
+  stop_all
+  # Only replace a path that actually moved to the backup. The other one may still be the working copy.
+  if [[ -d "$previous/core" ]]; then
+    rm -rf "$home_dir/core"
     mv "$previous/core" "$home_dir/"
+  fi
+  if [[ -d "$previous/BREG.app" ]]; then
+    rm -rf "$bundle"
     mv "$previous/BREG.app" "$HOME/Applications/"
-    print -r -- "{\"news\": [], \"at\": $(date +%s), \"failed\": \"${version:-?}\"}" > "$home_dir/run/update.json" || true
+  fi
+  remember_failure
+  if [[ -n "$installed" ]]; then
     start_all
     echo "The new version didn't start, so the previous one was put back."
-    exit 1
+  else
+    # A failed first setup must not quietly start a service without its menu at the next login.
+    for job in app serve; do
+      plist="$agents_dir/app.breg.$job.plist"
+      [[ ! -f "$plist" ]] || mv "$plist" "$home_dir/run/"
+    done
   fi
-else
-  put_in_place
-  start_all
+  exit 1
 fi
 echo "Done. The BREG icon is in the menu bar now, and will be there every time you log in."
