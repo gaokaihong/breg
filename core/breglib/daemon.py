@@ -36,7 +36,7 @@ STILL_RUNNING = "Some programs the agent started didn't stop. Restarting this co
 class Daemon:
     def __init__(self):
         self.link = {"link": "connecting", "error": "", "checked": 0, "presence": None}
-        self.last_check = 0.0
+        self.last_check = None
         self.presence_sent = (None, 0.0)  # (last status sent, when)
         self.peer_presence_sha = None
         self.worker = None  # agent runs take tens of seconds, so use a thread and keep the UI fresh
@@ -55,7 +55,7 @@ class Daemon:
         last_turn = time.time()
         while True:
             if time.time() - last_turn > ASLEEP:  # don't sit out the rest of the interval with yesterday's news
-                self.last_check, self.presence_sent = 0.0, (None, 0.0)
+                self.last_check, self.presence_sent = None, (None, 0.0)
             last_turn = time.time()
             try:
                 self.step(load_config())
@@ -110,10 +110,10 @@ class Daemon:
     def _do_chore(self, name, target, *args):
         """Rate-limited, so a chore that keeps failing doesn't spin."""
         thread, at = self.chores.get(name, (None, 0))
-        if (thread and thread.is_alive()) or time.time() - at < CHORE_EVERY[name]:
+        if thread and (thread.is_alive() or time.monotonic() - at < CHORE_EVERY[name]):
             return
         thread = threading.Thread(target=self._quietly, args=(target, *args), daemon=True)
-        self.chores[name] = (thread, time.time())
+        self.chores[name] = (thread, time.monotonic())
         thread.start()
 
     @staticmethod
@@ -129,10 +129,11 @@ class Daemon:
     def _is_due(self, config):
         if self._take_note("poke"):  # dropped by the UI on "Check now"
             return True
-        return time.time() - self.last_check >= check_interval(config)
+        # Wall time dates the mail. Elapsed time must keep moving if the user corrects the clock.
+        return self.last_check is None or time.monotonic() - self.last_check >= check_interval(config)
 
     def _check_mailbox(self, config):
-        self.last_check = time.time()
+        self.last_check = time.monotonic()
         try:
             # When our copy is broken this is the first thing to fail. pull() then gets a new one
             ours = git("rev-parse", "--verify", "HEAD", check=False)
@@ -150,16 +151,16 @@ class Daemon:
     def _report_presence(self, config):
         status = (config["connected"], config["accept"])
         last_status, last_time = self.presence_sent
-        if status != last_status or time.time() - last_time > PRESENCE_EVERY:
+        if status != last_status or time.monotonic() - last_time > PRESENCE_EVERY:
             push_presence(config)
-            self.presence_sent = (status, time.time())
+            self.presence_sent = (status, time.monotonic())
 
     def _stay_offline(self, config):
         """Tell the peer once that we're offline, then stay off the network."""
         if self.presence_sent[0] is None or self.presence_sent[0][0]:
             self._quietly(self._report_presence, config)
-            self.presence_sent = ((False, config["accept"]), time.time())
-        self.peer_presence_sha, self.last_check = None, 0.0
+            self.presence_sent = ((False, config["accept"]), time.monotonic())
+        self.peer_presence_sha, self.last_check = None, None
         self.link.update(link="off", error="", presence=None)
 
     # ---------- Replying ----------
@@ -170,7 +171,7 @@ class Daemon:
     def _start_work(self, config):
         jobs = []
         if config["accept"]:
-            jobs = [job for job in unanswered(config) if self.retry_at.get(job[0], 0) < time.time()]
+            jobs = [job for job in unanswered(config) if self.retry_at.get(job[0], 0) < time.monotonic()]
             stale = [job for job in jobs if is_stale(config, *job)]
             if stale:
                 self._run_in_background(self._skip_all, stale)
@@ -190,7 +191,7 @@ class Daemon:
         try:
             skip_stale(jobs)
         except Exception as error:
-            self.retry_at.update({job[0]: time.time() + RETRY_AFTER for job in jobs})
+            self.retry_at.update({job[0]: time.monotonic() + RETRY_AFTER for job in jobs})
             log("Couldn't send: %s" % error)
 
     def _respond_all(self, jobs):
@@ -198,7 +199,7 @@ class Daemon:
             try:
                 respond(*job)
             except Exception as error:
-                self.retry_at[job[0]] = time.time() + RETRY_AFTER
+                self.retry_at[job[0]] = time.monotonic() + RETRY_AFTER
                 log("Couldn't send %s: %s" % (job[0], error))
 
     @staticmethod
