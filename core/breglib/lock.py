@@ -4,6 +4,9 @@ Enforced by the OS, not by the prompt: the agent's process simply can't read fil
 Claude Code gets wrapped in the macOS sandbox. Codex already sandboxes its commands and sandboxes don't nest,
 so there we use its own permission profiles.
 
+Neither can write to anything that's open, or anywhere else but its own temp folder. Codex's profile is read-only;
+Claude Code has no tool that writes, and the sandbox makes sure of it.
+
 Both start from "nothing is readable" and add what's open. Until 1.6.1 Claude's started from "everything is readable" and
 took things away, which left out whatever nobody had thought of: ~/.npmrc, ~/Library, other projects' scratch files.
 Claude's own permission prompt still stood in front of those, but not for someone whose settings allow reading.
@@ -39,6 +42,9 @@ RENEWAL = {
     ".claude": r"\.credentials\.json|\.oauth_refresh\.lock|\.storage-write\.lock",
     "Library/Keychains": r"login\.keychain-db|\.fl",
 }
+
+# Where macOS keeps each user's caches. Checking a server's certificate writes there
+CACHES = "/private/var/folders"
 
 # Git keeps every version of every file, so with the history readable a closed folder or a deleted .env can still be
 # dug out with "git show"
@@ -105,6 +111,8 @@ def check_lock(prefix, agent):
             file.flush()
         if any(can("/bin/cat", path) for path in (inside.name, elsewhere.name, practice + "/.env")):
             raise process.Failed("lock", "%s 没有锁在开放范围里，这一条不答" % agent)
+    if can("/usr/bin/touch", practice + "/written"):
+        raise process.Failed("lock", "%s 改得了开放文件夹里的文件，这一条不答" % agent)
 
 
 # ---------- Claude Code ----------
@@ -131,6 +139,10 @@ def claude_sandbox(scope, history, hidden, unlocked, binary, temp):
     rules += ["(allow file-read-data (literal %s))" % _quote(path) for path in unlocked]
     # After the walls: someone may have opened their home folder and closed Library in it, and still be signed in
     rules += ["(allow file-read-data %s)" % files for files in _sign_in_rules()]
+    rules += ["(deny file-write*)", '(allow file-write* (subpath "/dev") (subpath "%s"))' % CACHES]
+    rules += ["(deny file-write* (subpath %s))" % _quote(path) for path in readable]
+    rules += ["(allow file-write* (subpath %s))" % _quote(temp)]
+    rules += ["(allow file-write* %s)" % files for files in _sign_in_rules(renewing=True)]
     rules += NO_HANDING_OFF
     path = run_path("claude_%d.sb" % os.getpid())
     with open(path, "w", encoding="utf-8") as file:
@@ -143,9 +155,11 @@ def _sign_in_files():
     return [os.path.join(home, name) for name in SIGN_IN]
 
 
-def _sign_in_rules():
+def _sign_in_rules(renewing=False):
+    """Which files, in the sandbox's own language. .claude.json isn't written on renewal. It also says which programs
+    Claude Code starts by itself next time, so that one stays as it is."""
     home = os.path.realpath(os.path.expanduser("~"))
-    rules = ["(literal %s)" % _quote(path) for path in _sign_in_files()]
+    rules = [] if renewing else ["(literal %s)" % _quote(path) for path in _sign_in_files()]
     for folder, names in RENEWAL.items():
         place = _quote(os.path.join(home, folder))
         rules.append('(require-all (subpath %s) (regex #"/(%s)[^/]*$"))' % (place, names))

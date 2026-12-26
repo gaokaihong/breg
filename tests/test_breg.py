@@ -601,6 +601,8 @@ class BregTest(unittest.TestCase):
         )
         self.assertIn("锁不住", self.bob.python(code % "lock.SANDBOX = '/nowhere'"))
         self.assertIn("没有锁在", self.bob.python(code % "lock.NAMES = ['nothing']"), "key files must be covered too")
+        no_wall = "lock.NO_HANDING_OFF = [*lock.NO_HANDING_OFF, '(allow file-write* (subpath \"/\"))']"
+        self.assertIn("改得了", self.bob.python(code % no_wall))
         self.assertEqual(self.bob.calls(), [])
 
     # ---------- Taking permission back ----------
@@ -708,6 +710,28 @@ class BregTest(unittest.TestCase):
             os.chmod(os.path.join(tools, name), 0o755)
         code = "import os\nos.environ['PATH'] = '/usr/bin:/bin'\nfrom breglib import lock\nprint(lock._program_folders(%r))"
         self.assertIn(repr(os.path.dirname(tools)), self.bob.python(code % os.path.join(tools, "claude")))
+
+    def test_agent_cannot_write_to_what_is_open(self):
+        """Claude Code has no tool that writes. Should it get one, or be tricked past that, the system still says no."""
+        code = (
+            "import os, subprocess\nfrom breglib import lock\nfrom breglib.config import load_config\n"
+            "from breglib.access import reach\nfolder, temp = %r, lock.agent_temp()\n"
+            "prefix = lock.claude_sandbox(reach(load_config()), [], [], [], %r, temp)\n"
+            "for command in (['/usr/bin/touch', folder + '/new'], ['/bin/mv', folder + '/note.txt', temp],\n"
+            "                ['/bin/sh', '-c', 'echo x >> ' + folder + '/note.txt'], ['/usr/bin/touch', temp + '/own']):\n"
+            "    print(subprocess.run(prefix + command, capture_output=True).returncode == 0)"
+        )
+        before = self.contents(self.bob.work)
+        said = self.bob.python(code % (self.bob.work, self.bob.config["bin"]))
+        self.assertEqual(said.split(), ["False", "False", "False", "True"], "its own temp folder is all it gets")
+        self.assertEqual(self.contents(self.bob.work), before)
+
+    def contents(self, folder):
+        found = {}
+        for name in os.listdir(folder):
+            with open(os.path.join(folder, name)) as file:
+                found[name] = file.read()
+        return found
 
     def test_a_sign_in_renewed_during_a_run_can_be_saved(self):
         """Claude Code renews an expired sign-in itself and writes it back to the keychain. Locked out of there, it would
