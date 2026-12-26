@@ -1,10 +1,11 @@
 """Long-running daemon: polls the mailbox, replies to the peer, and publishes state for the UI every second."""
 
 import os
+import signal
 import threading
 import time
 
-from breglib import __version__, keyfiles
+from breglib import __version__, keyfiles, process
 from breglib.access import migrate, real, refresh_repos
 from breglib.agent import available_models, find_binary
 from breglib.config import STATE_PATH, FileLock, check_interval, load_config, log, run_path, write_json
@@ -12,7 +13,7 @@ from breglib.hooks import hooks_installed, recent_sessions
 from breglib.mailbox import conversations, git, pull, push_presence, read_presence, remote_refs, unanswered
 from breglib.places import describe_items, recent_places
 from breglib.responder import is_stale, progress, respond, send_daily_summary, skip_stale, today_usage
-from breglib.updates import apply_updates, check_updates, update_status
+from breglib.updates import apply_updates, check_updates, is_installing, update_status
 
 PRESENCE_EVERY = 600  # presence heartbeat, 10 minutes
 UPDATES_EVERY = 24 * 3600
@@ -35,6 +36,8 @@ class Daemon:
 
     def run(self):
         log("后台启动 %s" % __version__)
+        process.sweep_leftovers()
+        signal.signal(signal.SIGTERM, self._quit)  # uninstalling or restarting: no next daemon may come to sweep
         migrate()
         self._list_places(load_config())
         self._write_state(load_config())  # before the first network call: the installer waits for this sign of life
@@ -45,11 +48,16 @@ class Daemon:
                 log("循环出错：%r" % error)
             time.sleep(1)
 
+    @staticmethod
+    def _quit(*_):
+        process.stop_all()
+        os._exit(0)
+
     def step(self, config):
         if config["connected"]:
             if self._is_due(config):
                 self._check_mailbox(config)
-            if self.link["link"] == "ok" and not self._is_busy():
+            if self.link["link"] == "ok" and not self._is_busy() and not is_installing():
                 self._start_work(config)
             self._keep_up_to_date(config)
         else:
@@ -180,6 +188,11 @@ class Daemon:
         return daily["on"] and is_past and today_usage()["daily"] != time.strftime("%Y-%m-%d")
 
     @staticmethod
+    def _still_running():
+        left = process.still_running()
+        return "有 %d 个程序没停下来，重启这台电脑就会停" % left if left else ""
+
+    @staticmethod
     def _quietly(target, *args):
         try:
             target(*args)
@@ -204,7 +217,7 @@ class Daemon:
             "sessions": recent_sessions(config),
             "access": describe_items(config),
             "places": self.places,
-            "problem": progress["problem"],
+            "problem": progress["problem"] or self._still_running(),
             "hooks": hooks_installed(),
             "update": update_status(),
         }

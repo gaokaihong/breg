@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -410,12 +411,103 @@ class BregTest(unittest.TestCase):
 
     def test_no_answer_when_the_lock_does_not_hold(self):
         code = (
-            "from breglib import lock; from breglib.agent import ask_agent; %s\n"
-            "try: ask_agent('answer', 'x', 30)\nexcept RuntimeError as error: print(error)"
+            "from breglib import lock; from breglib.agent import ask_agent; from breglib.config import load_config; %s\n"
+            "try: ask_agent('answer', 'x', 30, load_config(), lambda: True)\nexcept RuntimeError as error: print(error)"
         )
         self.assertIn("锁不住", self.bob.python(code % "lock.SANDBOX = '/nowhere'"))
         self.assertIn("没有锁在", self.bob.python(code % "lock.NAMES = ['nothing']"), "key files must be covered too")
         self.assertEqual(self.bob.calls(), [])
+
+    # ---------- Taking permission back ----------
+
+    def _while_answering(self, change):
+        """Ask something the agent needs seconds for and make a change once it has started. Returns how many answers
+        went out, and whether the agent got to finish."""
+        marks = [os.path.join(self.bob.home, name) for name in ("started", "finished")]
+        for mark in marks:
+            if os.path.exists(mark):
+                os.remove(mark)
+        with open(self.bob.config["bin"], "w") as file:
+            file.write("#!/bin/sh\ncat > /dev/null\ntouch '%s'\nsleep 4\ntouch '%s'\n" % tuple(marks))
+            file.write("echo '{\"result\": \"answered\"}'\n")
+        before = len(self.ann.files("a/bob"))
+        self.ann.run("ask", "这件事现在到哪一步了")
+
+        def owner():
+            while not os.path.exists(marks[0]):
+                time.sleep(0.05)
+            change()
+
+        thread = threading.Thread(target=owner)
+        thread.start()
+        self.bob.respond()
+        thread.join()
+        return len(self.ann.files("a/bob")) - before, os.path.exists(marks[1])
+
+    def test_taking_permission_back_stops_the_run(self):
+        inside = {"path": self.bob.folder("work/inside"), "on": False}
+        env = os.path.join(self.bob.work, ".env")
+        with open(env, "w") as file:
+            file.write("X=1")
+        whole = {"connected": True, "accept": True, "access": self.bob.config["access"], "unlocked": [env]}
+        changes = {
+            "disconnected": {"connected": False},
+            "auto-reply off": {"accept": False},
+            "folder removed": {"access": []},
+            "folder unticked": {"access": [self.bob.item("work", on=False)]},
+            "subfolder closed": {"access": [*whole["access"], inside]},
+            "key file locked again": {"unlocked": []},
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.bob.set(**whole)
+                self.assertEqual(self._while_answering(lambda: self.bob.set(**change)), (0, False))
+                waiting = len(self.ann.files("a/bob"))
+                self.bob.set(**whole)
+                self.bob.respond()
+                self.assertEqual(len(self.ann.files("a/bob")), waiting + 1, "left unanswered, so answered once reopened")
+
+    def test_opening_more_does_not_stop_the_run(self):
+        more = [*self.bob.config["access"], self.bob.item("another")]
+        self.assertEqual(self._while_answering(lambda: self.bob.set(access=more, accept=True)), (1, True))
+
+    def test_nothing_is_swept_outside_our_own_service(self):
+        code = (
+            "import os\nfrom breglib import process\nprocess._all_pids = lambda: 1 / 0\n"
+            "for name in ('', 'app.breg.serve', 'com.apple.Terminal'):\n"
+            "    os.environ['XPC_SERVICE_NAME'] = name\n    print(process._strays())"
+        )
+        self.assertEqual(self.bob.python(code).split(), ["[]", "[]", "[]"], "the parent isn't launchd here")
+
+    def test_only_what_the_run_left_behind_is_swept(self):
+        """Fakes the system's answer, and records what would be killed instead of killing it."""
+        code = (
+            "from breglib import process\nthere, killed = %s, []\n"
+            "process._strays = lambda: [item for item in there if item[0] not in killed]\n"
+            "process.os.kill = lambda pid, sign: killed.append(pid)\n"
+            "process.sweep({(10, 1), (11, 1)})\nprint(sorted(killed), len(process._survivors))"
+        )
+        # 10 was there before the run, and so was an 11 that has since ended and had its pid reused
+        few, many = "[(10, 1), (11, 2), (12, 2)]", "[(pid, 2) for pid in range(100, 151)]"
+        self.assertEqual(self.bob.python(code % few), "[11, 12] 0")
+        self.assertEqual(self.bob.python(code % many), "[] 51", "that many means we misjudged, so hands off")
+
+    def test_quitting_mid_run_is_not_a_failed_run(self):
+        code = (
+            "import threading, time\nfrom breglib import process\n"
+            "threading.Timer(1.5, process.stop_all).start()\n"
+            "try: process.run_agent(['/bin/sleep', '30'], 60, lambda: True)\n"
+            "except process.Stopped: print('stopped')"
+        )
+        self.assertEqual(self.bob.python(code), "stopped", "or the peer is told it failed, and it's never answered")
+
+    def test_quitting_on_request_leaves_no_note_behind(self):
+        code = (
+            "import os\nfrom breglib import process\nfrom breglib.config import run_path\n"
+            "with process._on_record():\n    print(os.path.exists(run_path(process.NOTE)))\n"
+            "    process.stop_all()\n    print(os.path.exists(run_path(process.NOTE)))"
+        )
+        self.assertEqual(self.bob.python(code).split(), ["True", "False"])
 
     def test_nothing_open_means_no_agent_is_called(self):
         self.bob.set(access=[])

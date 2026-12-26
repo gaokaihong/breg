@@ -8,7 +8,7 @@ import threading
 from breglib import process
 from breglib.access import claude_history, claude_slug, reach, refresh_repos
 from breglib.codex_threads import sync_history
-from breglib.config import HOME, load_config, log, read_json, run_path
+from breglib.config import HOME, log, read_json, run_path
 from breglib.keyfiles import clear_copies, copy_out, unlocked_files
 from breglib.lock import (
     CODEX_OFF,
@@ -80,9 +80,9 @@ CLAUDE_MODELS = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("f
 CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 
-def ask_agent(kind, text, timeout):
-    """One agent run. Returns (answer, model actually used); raises RuntimeError if there's no answer."""
-    config = load_config()
+def ask_agent(kind, text, timeout, config, allowed):
+    """One agent run. Returns (answer, model actually used); raises RuntimeError if there's no answer, and Stopped if
+    `allowed()` turns false on the way. `config` is the one `allowed` was made from, so both mean the same scope."""
     binary = find_binary(config)
     refresh_repos(config)
     scope = reach(config)
@@ -92,7 +92,7 @@ def ask_agent(kind, text, timeout):
     run = _run_claude if config["harness"] == "claude" else _run_codex
     choice = config["reflect" if kind == "reflect" else "answer"]
     task = _fill(TASKS[kind], config) + "\n\n" + text
-    return run(config, binary, choice, _background(config), scope, task, timeout, env)
+    return run(config, binary, choice, _background(config), scope, task, timeout, env, allowed)
 
 
 def available_models(config):
@@ -182,7 +182,7 @@ def _memory_index(scope, history):
     return "\n\n记忆索引（每行指向同一个文件夹里的一个文件，要细节就打开那个文件）：\n" + "\n\n".join(parts)
 
 
-def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env):
+def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env, allowed):
     """Two layers: only Read/Grep/Glob, so it can't run commands or write files, and the macOS sandbox around it
     for everything out of scope."""
     history, hidden = claude_history(config, scope)
@@ -202,7 +202,7 @@ def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env
     for directory in scope["read"][1:] + history:
         command += ["--add-dir", directory]
 
-    result = process.run(command, timeout, input=text, cwd=main_folder, env=env)
+    result = process.run_agent(command, timeout, allowed, input=text, cwd=main_folder, env=env)
     try:
         reply = json.loads(result.stdout)
     except ValueError:
@@ -223,7 +223,7 @@ def _claude_settings(scope, hidden):
     return json.dumps(settings, ensure_ascii=False)  # pass inline; as a file, the sandbox would block it too
 
 
-def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env):
+def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env, allowed):
     """Ignores the user's own config; permissions come from the access scope alone."""
     try:
         history = sync_history(config, scope, binary)
@@ -237,7 +237,7 @@ def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env)
         check_lock([binary, "sandbox", *permissions, "-P", PROFILE], "Codex")
         command = _codex_command(binary, choice, permissions, scope, output)
         prompt = system_prompt + _scope_note(scope, history, copies) + "\n\n" + text
-        result = process.run(command + [prompt], timeout, env=env)
+        result = process.run_agent(command + [prompt], timeout, allowed, env=env)
         answer = ""
         if os.path.exists(output):
             with open(output, encoding="utf-8", errors="ignore") as file:

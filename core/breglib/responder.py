@@ -3,7 +3,7 @@
 import os
 import time
 
-from breglib.access import reach
+from breglib.access import permission, reach
 from breglib.agent import ask_agent
 from breglib.config import FileLock, load_config, log, read_json, run_path, stale_after, write_json
 from breglib.mailbox import (
@@ -16,6 +16,7 @@ from breglib.mailbox import (
     shorten,
     title_of,
 )
+from breglib.process import Stopped
 from breglib.record import now, split_record, with_record
 from breglib.redact import redact
 
@@ -62,12 +63,14 @@ def today_usage(add=None):
 def respond(name, path, channel):
     """Reply to one item. Even a failure gets a reply, so the peer isn't left waiting."""
     kind, label, started = channel.kind, LABELS[channel.kind], time.time()
-    asked, text = split_record(read_text(path))
-    earlier = earlier_exchanges(load_config(), name, asked, channel)
-    body, model, failed = _compose(name, _with_context(asked, text), kind, earlier)
     config = load_config()
-    if not config["connected"]:
-        log("中途断开，没有发出：%s" % name)
+    allowed = permission(config, "connected", "accept")
+    asked, text = split_record(read_text(path))
+    earlier = earlier_exchanges(config, name, asked, channel)
+    try:
+        body, model, failed = _compose(name, _with_context(asked, text), kind, earlier, config, allowed)
+    except Stopped as reason:  # left unanswered: it gets a fresh run under whatever is open by then
+        log("主人收回了权限（%s），没有发出：%s" % (reason, name))
         return
     fields = {
         "kind": "comment" if kind == "reflect" else "answer",
@@ -82,7 +85,8 @@ def respond(name, path, channel):
         choice = config["reflect" if kind == "reflect" else "answer"]
         fields.update(agent=config["harness"], model=model, effort=choice["effort"], earlier=len(earlier))
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
-    publish({reply_path: with_record(fields, body, config)}, "%s：%s" % (label, title_of(name)))
+    if not publish({reply_path: with_record(fields, body, config)}, "%s：%s" % (label, title_of(name)), allowed):
+        log("主人收回了权限（要发的时候），没有发出：%s" % name)
 
 
 def is_stale(config, name, path, channel):
@@ -134,9 +138,9 @@ def _clip(text):
     return text if len(text) <= MAX_EARLIER_CHARS else text[:MAX_EARLIER_CHARS] + "……"
 
 
-def _compose(name, text, kind, earlier):
+def _compose(name, text, kind, earlier, config, allowed):
     """Returns (body, model actually used, why it failed)."""
-    config, label = load_config(), LABELS[kind]
+    label = LABELS[kind]
     used = today_usage()[kind]
     if used >= config["caps"][kind]:
         return "今天替你%s了 %d 条，到了 %s 这边设的上限。" % (label, used, config["me_name"]), "", ""
@@ -152,7 +156,9 @@ def _compose(name, text, kind, earlier):
         log("%s 有 %d 字，中间省略了 %d 字" % (name, len(text), left_out))
     try:
         message = "%s<%s>\n%s\n</%s>" % (_earlier_note(earlier), tag, shown, tag)
-        answer, model = ask_agent(kind, message, TIMEOUTS[kind])
+        answer, model = ask_agent(kind, message, TIMEOUTS[kind], config, allowed)
+    except Stopped:
+        raise
     except Exception as error:  # out of quota, not signed in, timed out, crashed
         reason = getattr(error, "reason", "other")
         log("没%s成 %s（%s）：%s" % (label, name, reason, str(error)[:200]))
@@ -181,6 +187,7 @@ def _failure_note(reason, kind, config):
 def send_daily_summary():
     """Summarize the notes changed in the last day. Sends nothing if there's no progress."""
     config = load_config()
+    allowed = permission(config, "connected")
     files = _recent_notes(config)
     if not files:
         log("今天没有改动过的记录，不发小结")
@@ -188,16 +195,16 @@ def send_daily_summary():
     today = time.strftime("%Y-%m-%d")
     prompt = "今天是 %s。近一天改动过的记录（新的在前）：\n%s" % (today, "\n".join(files))
     try:
-        summary, _ = ask_agent("daily", prompt, TIMEOUTS["daily"])
+        summary, _ = ask_agent("daily", prompt, TIMEOUTS["daily"], config, allowed)
     except Exception as error:
         log("小结没写成：%s" % str(error)[:200])
         return
     if NO_PROGRESS in summary[:40]:
         log("今天没有新的推进，不发小结")
-    elif load_config()["connected"]:
+    else:
         page = "# %s %s\n\n%s" % (today, config["me_name"], redact(summary, config))
-        publish({"daily/%s_%s.md" % (today, config["side"]): page}, "小结：" + today)
-        log("已发小结")
+        if publish({"daily/%s_%s.md" % (today, config["side"]): page}, "小结：" + today, allowed):
+            log("已发小结")
 
 
 def _recent_notes(config, hours=24, max_depth=5, limit=40):

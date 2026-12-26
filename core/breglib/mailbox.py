@@ -22,6 +22,8 @@ GIT_ENV = {
     "GIT_TERMINAL_PROMPT": "0",  # nobody is there to type a password, so fail fast
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=10",
 }
+# git likes to tidy up in a detached process. That would look like something our agent left behind, see process.py
+IN_FRONT = ("-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false")
 PUSH_ATTEMPTS = 4
 MAX_SHOWN_CHARS = 6000
 MAX_ASK_CHARS = 8000  # how much of a question the answering agent reads; past that, the middle is left out
@@ -46,7 +48,7 @@ CHANNELS = (Channel("q", "a", "answer"), Channel("r", "c", "reflect"))
 
 
 def git(*args, check=True, cwd=None, timeout=60):
-    command = ["git", "-C", cwd or load_config()["box"], *args]
+    command = ["git", *IN_FRONT, "-C", cwd or load_config()["box"], *args]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env={**os.environ, **GIT_ENV})
     except subprocess.TimeoutExpired:
@@ -73,11 +75,16 @@ def pull():
         _pull_unlocked()
 
 
-def publish(files, message):
-    """Write, commit, push. files is {relative path: content}. If the peer pushed first, rebase and retry."""
+def publish(files, message, allowed=None):
+    """Write, commit, push. files is {relative path: content}. If the peer pushed first, rebase and retry.
+
+    Returns False, with nothing written, if `allowed()` says no. Asked here, after the pull, since that's the slow part
+    and the owner may change their mind during it."""
     box = load_config()["box"]
     with FileLock("box"):
         _pull_unlocked()
+        if allowed and not allowed():
+            return False
         for relative_path, text in files.items():
             path = os.path.join(box, relative_path)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -85,11 +92,11 @@ def publish(files, message):
                 file.write(text.rstrip("\n") + "\n")
         git("add", "--", *files)
         if git("diff", "--cached", "--quiet", check=False).returncode == 0:
-            return
+            return True
         git("commit", "-q", "-m", message)
         for _ in range(PUSH_ATTEMPTS):
             if git("push", "-q", "origin", "HEAD:main", check=False).returncode == 0:
-                return
+                return True
             _pull_unlocked()
         raise RuntimeError("推送没成")
 

@@ -25,6 +25,18 @@ CODEX_OFF = ["apps", "plugins", "memories", "computer_use", "browser_use", "brow
 CODEX_OFF += ["view_image", "image_generation", "multi_agent", "hooks", "shell_snapshot"]
 PROFILE = "breg"
 
+# Work handed to a program outside the sandbox escapes both the lock and our stop button, see process.py. DNS lookups go
+# through a local socket too, so that one stays. Codex's own sandbox already refuses all of these.
+NO_HANDING_OFF = [
+    "(deny job-creation)",  # launchctl
+    "(deny lsopen)",  # open
+    "(deny appleevent-send)",  # osascript telling another app what to do
+    "(deny network-outbound (remote unix-socket))",  # a tmux, docker or ssh-agent that is already running
+    '(allow network-outbound (literal "/private/var/run/mDNSResponder"))',
+    "(deny signal)",
+    "(allow signal (target same-sandbox))",
+]
+
 
 def _quote(path):
     return json.dumps(path, ensure_ascii=False)
@@ -84,6 +96,7 @@ def claude_sandbox(scope, history, hidden, unlocked, binary):
     named = "(require-all (vnode-type REGULAR-FILE) (require-any %s) (require-any %s))" % (places, names)
     rules.append("(deny file-read-data %s)" % named)
     rules += ["(allow file-read-data (literal %s))" % _quote(path) for path in unlocked]
+    rules += NO_HANDING_OFF
     path = run_path("claude_%d.sb" % os.getpid())
     with open(path, "w", encoding="utf-8") as file:
         file.write("\n".join(rules) + "\n")

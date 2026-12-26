@@ -17,7 +17,7 @@ import re
 import subprocess
 import time
 
-from breglib.config import CONFIG_PATH, HOME, log, read_json, write_json
+from breglib.config import CONFIG_PATH, HOME, load_config, log, read_json, write_json
 
 CLAUDE_PROJECTS = os.path.expanduser("~/.claude/projects")
 REPOS_DIR = os.path.join(HOME, "repos")
@@ -129,6 +129,43 @@ def allows(scope, folder):
     best_read = max((len(p) for p in scope["read"] if is_inside(folder, p)), default=-1)
     best_deny = max((len(p) for p in scope["deny"] if is_inside(folder, p)), default=-1)
     return best_read > best_deny
+
+
+def permission(config, *switches):
+    """A check to repeat while an agent runs, and once more before its answer goes out: do the switches still stand, and
+    is everything it could read still open?
+
+    Asking only once at the start isn't enough. The answer already holds what the agent has read, so closing a folder
+    halfway has to stop that answer as well. Opening more doesn't.
+    """
+    before = _opened(config)
+    last = {"seen": None, "allowed": True}
+
+    def allowed():
+        try:
+            seen = os.stat(CONFIG_PATH).st_mtime_ns
+        except OSError:
+            return False
+        if seen != last["seen"]:
+            now = load_config()
+            last.update(seen=seen, allowed=all(now[name] for name in switches) and _still_covers(_opened(now), before))
+        return last["allowed"]
+
+    return allowed
+
+
+def _opened(config):
+    history = {real(item["path"]) for item in config["access"] if item.get("on") and item.get("history")}
+    unlocked = {real(path) for path in config["unlocked"]}
+    return {**reach(config), "history": history, "unlocked": unlocked, "muted": set(config["muted"])}
+
+
+def _still_covers(now, before):
+    if any(not allows(now, path) for path in before["read"]):
+        return False
+    if any(allows(before, wall) for wall in now["deny"]):  # closed a place inside an open one
+        return False
+    return now["history"] >= before["history"] and now["unlocked"] >= before["unlocked"] and now["muted"] <= before["muted"]
 
 
 def claude_slug(path):

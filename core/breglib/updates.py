@@ -12,6 +12,7 @@ from breglib.config import HOME, read_json, run_path, write_json
 from breglib.mailbox import git
 
 SOURCE_DIR = os.path.join(HOME, "src")
+_installer = None
 
 
 def update_status():
@@ -32,7 +33,13 @@ def check_updates():
     return news
 
 
+def is_installing():
+    """No new agent runs meanwhile: the installer is about to restart us, and the run would be cut short."""
+    return _installer is not None and _installer.poll() is None
+
+
 def apply_updates():
+    global _installer
     if not check_updates():
         return "已经是最新"
     if git("merge", "--ff-only", "origin/main", cwd=SOURCE_DIR, check=False).returncode != 0:
@@ -40,7 +47,7 @@ def apply_updates():
     write_json(run_path("update.json"), {"news": [], "at": int(time.time())})
     with open(run_path("update.log"), "w") as output:
         # The installer restarts the app and the daemon, so run it detached or it would kill itself
-        subprocess.Popen(
+        _installer = subprocess.Popen(
             ["/bin/zsh", os.path.join(SOURCE_DIR, "install.sh"), "--update"],
             stdin=subprocess.DEVNULL,
             stdout=output,
