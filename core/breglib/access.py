@@ -249,15 +249,16 @@ def claude_history(config, scope):
         entries = os.listdir(folder)
         started = {entry[:-6]: started_in(os.path.join(folder, entry)) for entry in entries if entry.endswith(".jsonl")}
         places = set(filter(None, started.values()))
-        if not places and name in slugs:  # nothing but memory
+        if not started and name in slugs:  # nothing but memory
             places = {slugs[name]}
         opened = {place for place in places if is_open(place)}
         if not opened:
             continue
         folders.append(folder)
         fine = {session for session, place in started.items() if place in opened} - set(config["muted"])
-        if places == opened:
-            fine.add("memory")  # all of them share one, so it's open only if they all are
+        # Paths can share a slug. Even one unidentified conversation leaves its shared memory in doubt.
+        if places == opened and None not in started.values():
+            fine.add("memory")
         # The rest isn't always a conversation: some versions keep an index with the opening words of every one
         closed += [os.path.join(folder, entry) for entry in entries if entry.split(".")[0] not in fine]
     return folders, closed

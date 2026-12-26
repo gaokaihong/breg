@@ -501,6 +501,29 @@ class BregTest(unittest.TestCase):
             file.write(json.dumps({"cwd": cwd}) + "\n" if name.endswith(".jsonl") else "what is in " + name)
         return path
 
+    def test_memory_without_conversations_is_still_available(self):
+        folder = re.sub(r"[^A-Za-z0-9]", "-", self.bob.work)
+        self.conversation(folder, "memory/MEMORY.md", None)
+        self.assertIn("what is in memory", self.memory_prompt())
+
+    def memory_prompt(self):
+        return self.bob.python("""
+from breglib import access, agent
+config = access.load_config()
+scope = access.reach(config)
+print(agent._memory_index(scope, *access.claude_history(config, scope)))
+""")
+
+    def test_unknown_conversations_keep_shared_memory_out(self):
+        folder = re.sub(r"[^A-Za-z0-9]", "-", self.bob.work)
+        self.conversation(folder, "memory/MEMORY.md", None)
+        self.conversation(folder, "unknown.jsonl", None)
+        with self.subTest("unknown only"):
+            self.assertNotIn("what is in memory", self.memory_prompt())
+        self.conversation(folder, "open.jsonl", self.bob.work)
+        with self.subTest("unknown and open"):
+            self.assertNotIn("what is in memory", self.memory_prompt())
+
     def test_folders_that_look_the_same_to_claude_code_stay_apart(self):
         """It replaces every symbol in the path, so two Chinese names of the same length share one folder."""
         ours, other = self.bob.item(CHINESE[:2]), self.bob.item(CHINESE[2:4], on=False)
