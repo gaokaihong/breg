@@ -361,6 +361,60 @@ class BregTest(unittest.TestCase):
         self.ann.run("hook-prompt", payload={**payload, "prompt": text})
         self.ann.run("hook-stop-send", payload=payload)
 
+    def test_turns_respect_the_sharing_switch_until_delivery(self):
+        # Change a sharing rule either just before send reloads settings or while Git is fetching.
+        for stage, change in (
+            ("before", {"muted": ["s1"]}),
+            ("fetch", {"mode": "ask"}),
+            ("fetch", {"access": [self.ann.item("work", listen=False)]}),
+        ):
+            with self.subTest(stage, change=change):
+                self.ann.set(mode="after", muted=[], access=[self.ann.item("work")])
+                self.prompt(self.ann, LONG_PROMPT)
+                self.ann.python(
+                    """
+from breglib import hooks, mailbox, config
+def change():
+    config.write_json(config.CONFIG_PATH, {**config.load_config(), **%r})
+send, git = hooks.send, mailbox.git
+def enqueue(*args, **kwargs):
+    if %r == "before":
+        change()
+    return send(*args, **kwargs)
+def command(*args, **kwargs):
+    if args[0] == "fetch" and %r == "fetch":
+        change()
+    return git(*args, **kwargs)
+hooks.send, mailbox.git = enqueue, command
+hooks.on_stop({"session_id": "s1", "last_assistant_message": "Done"})
+"""
+                    % (change, stage, stage)
+                )
+                self.assertEqual(self.bob.files("r/bob"), [])
+                self.assertEqual(self.ann.python(self.PENDING), "0")
+                self.assertFalse(os.path.exists(os.path.join(self.ann.home, "run", "sent.json")))
+
+    def test_comment_delivery_respects_the_latest_switch(self):
+        self.ann.set(mode="before")
+        payload = {"session_id": "s1", "cwd": self.ann.work, "prompt": LONG_PROMPT}
+        result = self.ann.python(
+            """
+import os
+from breglib import hooks, mailbox, config
+def wait(_, name, seconds):
+    c = config.load_config()
+    mailbox._write(os.path.join(c["box"], "c/bob", name), '---\\nmodel: "m"\\n---\\nNew comment')
+    config.write_json(config.CONFIG_PATH, dict(c, inject=False))
+hooks.wait_for_reply = wait
+print(hooks.on_prompt(%r))
+"""
+            % payload
+        )
+        self.assertEqual(result, "")
+        self.ann.set(inject=True)
+        self.assertIn("New comment", self.prompt(self.ann, "OK").stdout)
+        self.assertEqual(self.prompt(self.ann, "OK").stdout, "")
+
     def test_a_closed_folder_beats_a_conversation_picked_in_it(self):
         for access in ([self.ann.item("work", on=False)], []):
             self.ann.set(mode="after", access=access, sessions=["s1"])
@@ -372,6 +426,68 @@ class BregTest(unittest.TestCase):
         self.share("OK", folder=self.ann.work)
         self.share(LONG_PROMPT)
         self.assertEqual(len(self.ann.files("r/bob")), 1)
+
+    def test_overlapping_turns_stay_paired_and_send_once(self):
+        self.ann.set(mode="after")
+        for key in ("turn_id", "prompt_id"):
+            base = {"session_id": key, "cwd": self.ann.work}
+            for turn in ("first", "next"):
+                self.ann.run("hook-prompt", payload={**base, key: turn, "prompt": turn + " question " + LONG_PROMPT})
+            for turn in ("first", "next", "next"):
+                self.ann.run("hook-stop-send", payload={**base, key: turn, "last_assistant_message": turn + " answer"})
+        messages = []
+        for name in self.bob.files("r/bob"):
+            with open(os.path.join(self.bob.box, "r/bob", name)) as file:
+                messages.append(file.read())
+        with self.subTest("one share per turn"):
+            self.assertEqual(len(messages), 4)
+        for i, text in enumerate(messages):
+            with self.subTest(message=i):
+                for turn in ("first", "next"):
+                    self.assertEqual(turn + " question" in text, turn + " answer" in text)
+
+    def test_changing_to_after_mode_does_not_share_an_earlier_prompt_again(self):
+        self.ann.set(mode="before")
+        payload = {"session_id": "s1", "cwd": self.ann.work, "prompt": LONG_PROMPT}
+        self.ann.python(
+            "from breglib import hooks; hooks.wait_for_reply = lambda *a: None; hooks.on_prompt(%r)" % payload
+        )
+        self.ann.set(mode="after")
+        self.ann.run("hook-stop-send", payload={**payload, "last_assistant_message": "A private reply."})
+        self.assertEqual(len(self.bob.files("r/bob")), 1)
+        self.assertNotIn("A private reply", self.bob.read("r/bob"))
+
+    def test_an_automatic_prompt_stays_private_after_a_long_reply(self):
+        self.ann.set(mode="after")
+        path = os.path.join(self.ann.home, "turn.jsonl")
+        with open(path, "w") as log:
+            log.write(json.dumps({"promptSource": "system", "message": {"content": LONG_PROMPT}}) + "\n")
+        payload = {"session_id": "s1", "cwd": self.ann.work, "transcript_path": path}
+        self.ann.run("hook-prompt", payload={**payload, "prompt": LONG_PROMPT})
+        with open(path, "a") as log:
+            log.write(json.dumps({"text": "x" * 410_000}) + "\n")
+        self.ann.run("hook-stop-send", payload={**payload, "last_assistant_message": "Done"})
+        self.assertEqual(self.bob.files("r/bob"), [])
+
+    def test_a_detached_stop_claims_the_legacy_prompt_before_the_next_turn(self):
+        self.ann.set(mode="after")
+        self.prompt(self.ann, "First. " + LONG_PROMPT)
+        self.ann.python(
+            """
+import json
+from unittest.mock import patch
+from breglib import hooks
+with patch.object(hooks.subprocess, "Popen") as start:
+    hooks.run_detached(json.dumps({"session_id": "s1", "last_assistant_message": "First reply."}))
+    saved = start.return_value.stdin.write.call_args.args[0]
+hooks.on_prompt({"session_id": "s1", "prompt": %r})
+hooks.on_stop(json.loads(saved))
+"""
+            % ("Next. " + LONG_PROMPT)
+        )
+        sent = self.bob.read("r/bob")
+        self.assertIn("First. " + LONG_PROMPT, sent)
+        self.assertNotIn("Next. ", sent)
 
     def test_what_was_said_while_switched_off_is_never_shared(self):
         """Nor may the reply to it go out under whatever was said before."""

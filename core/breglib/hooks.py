@@ -4,6 +4,7 @@ Hooks fire in every conversation, but content only leaves this machine if the ac
 For the rest we just note locally which folder it's in and what it's called, so the app can list it as a choice.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -13,10 +14,10 @@ import subprocess
 import sys
 import time
 
-from breglib.access import find_item, is_conversation_shared
+from breglib.access import find_item, is_conversation_shared, permission
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
-from breglib.mailbox import is_quiet, read_text, send, shorten, wait_for_reply
+from breglib.mailbox import SENT, is_quiet, read_text, send, shorten, wait_for_reply
 from breglib.record import conversation_title, describe_turn, split_record, was_automatic
 from breglib.redact import redact
 
@@ -44,50 +45,64 @@ def on_prompt(payload):
     prompt = REMINDER.sub("", payload.get("prompt") or "").strip()
     if os.environ.get(AGENT_MARK) or not session:
         return ""
-    _forget_prompt(session)  # whatever comes next, the coming reply doesn't belong to the last one
+    _take_prompt(payload)  # a disabled turn must never inherit an older prompt
     if not config["connected"]:
         return ""
     title = conversation_title(payload, config["harness"])
     _remember_session(session, title, prompt, payload.get("cwd") or "")
-    if not _is_shared(config, session, payload.get("cwd")):
+    allowed = _share_permission(config, session, payload.get("cwd"))
+    if not allowed:
         return ""
-    if not prompt.startswith(AUTOMATIC):
-        with open(_prompt_path(session), "w", encoding="utf-8") as file:
-            file.write(prompt)  # saved for "after" mode
-
-    if config["mode"] == "before" and _worth_sending(prompt) and not was_automatic(payload, prompt):
+    # By the time Stop fires the source line can be far outside the transcript tail. Check at both ends.
+    share = _worth_sending(prompt) and not was_automatic(payload, prompt)
+    if config["mode"] == "after" and share:
+        _save_prompt(payload, prompt)
+    if config["mode"] == "before" and share:
         # Shortening first can separate a credential from the label that identifies it.
         body = "## What I said to my agent\n\n" + shorten(redact(prompt, config), MAX_PROMPT_CHARS)[0]
-        name, _ = send("r", prompt, body, "before", describe_turn(payload, config["harness"]), keep=False)
+        about = describe_turn(payload, config["harness"])
+        name, outcome = send("r", prompt, body, "before", about, keep=False, allowed=allowed)
+        if outcome.state != SENT:
+            return ""
         _remember_sent(name, session)
         wait_for_reply("c", name, WAIT_SECONDS)
-    return _collect_comments(config, session) if config["inject"] else ""
+    # The owner can change either switch while we wait. Leave undisclosed comments for a later turn.
+    current = load_config()
+    return _collect_comments(current, session) if current["inject"] and allowed() else ""
 
 
-def on_stop(payload):
-    """When our agent finishes, share the whole turn."""
+def on_stop(event):
+    """A detached sender gets the prompt claimed by Stop. Older senders pass just the event."""
+    payload, prompt = (event, _take_prompt(event)) if isinstance(event, dict) else event
     config, session = load_config(), str(payload.get("session_id") or "")
     if os.environ.get(AGENT_MARK) or not config["connected"] or not session:
         return
-    if (
-        config["mode"] != "after"
-        or payload.get("stop_hook_active")
-        or not _is_shared(config, session, payload.get("cwd"))
-    ):
+    if config["mode"] != "after" or payload.get("stop_hook_active"):
         return
-    prompt = read_text(_prompt_path(session)) or ""
+    allowed = _share_permission(config, session, payload.get("cwd"))
+    if not allowed:
+        return
     answer = (payload.get("last_assistant_message") or "").strip()
     if answer and _worth_sending(prompt) and not was_automatic(payload, prompt):
         said, answered = (shorten(redact(text, config), MAX_PROMPT_CHARS // 2)[0] for text in (prompt, answer))
         body = "## What I said to my agent\n\n%s\n\n## What my agent said in the end\n\n%s" % (said, answered)
         # Not kept if it can't go out now: nobody wants to find out later that what they said offline was sent after all
-        name, _ = send("r", prompt, body, "after", describe_turn(payload, config["harness"]), keep=False)
-        _remember_sent(name, session)
+        about = describe_turn(payload, config["harness"])
+        name, outcome = send("r", prompt, body, "after", about, keep=False, allowed=allowed)
+        if outcome.state == SENT:
+            _remember_sent(name, session)
 
 
 def run_detached(raw_payload):
     """The session may exit right after the agent finishes and take the hook down with it, so hand off to a
     detached process and return at once."""
+    payload = json.loads(raw_payload)
+    if os.environ.get(AGENT_MARK) or payload.get("stop_hook_active"):
+        return
+    # An older client has no turn ID. Claim its single slot before a new prompt can beat the child to it.
+    prompt = _take_prompt(payload)
+    if not prompt:
+        return
     child = subprocess.Popen(
         [sys.executable, ENTRY, "hook-stop-send"],
         stdin=subprocess.PIPE,
@@ -95,7 +110,7 @@ def run_detached(raw_payload):
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    child.stdin.write(raw_payload.encode("utf-8"))
+    child.stdin.write(json.dumps([payload, prompt], ensure_ascii=False).encode("utf-8"))
     child.stdin.close()
 
 
@@ -122,23 +137,49 @@ def recent_sessions(config, limit=40):
     return rows
 
 
-def _is_shared(config, session, folder):
+def _share_permission(config, session, folder):
     """Hooks don't always pass a folder; fall back to the last one seen for this conversation."""
     folder = folder or read_json(run_path("sessions.json"), {}).get(session, {}).get("cwd")
-    return config["mode"] != "ask" and is_conversation_shared(config, session, folder)
+    if config["mode"] != "ask" and is_conversation_shared(config, session, folder):
+        # Keep the original folder and mode locally, including while Git is working on the delivery.
+        return permission(config, "connected", sharing=(config["mode"], session, folder))
+    return None
 
 
 def _worth_sending(prompt):
     return len(prompt.encode()) >= MIN_PROMPT_BYTES and not prompt.startswith(("/", *AUTOMATIC))
 
 
-def _prompt_path(session):
-    return run_path("prompt_%s.txt" % re.sub(r"[^A-Za-z0-9]", "", session)[:40])
+def _prompt_path(payload):
+    session = str(payload.get("session_id") or "")
+    turn = payload.get("turn_id") or payload.get("prompt_id")
+    if not turn:  # clients without a turn ID use the original file
+        return run_path("prompt_%s.txt" % re.sub(r"[^A-Za-z0-9]", "", session)[:40])
+    key = hashlib.sha256(json.dumps([session, turn]).encode()).hexdigest()
+    return run_path("prompt_%s.txt" % key)
 
 
-def _forget_prompt(session):
-    if os.path.exists(_prompt_path(session)):
-        os.remove(_prompt_path(session))
+def _save_prompt(payload, prompt):
+    with FileLock("prompts"):
+        # A cancelled turn may never send Stop. Retire its private copy with the session list.
+        oldest = time.time() - KEEP_SESSIONS_DAYS * 86400
+        for name in os.listdir(run_path("")):
+            if re.fullmatch(r"prompt_[0-9a-f]{64}\.txt", name) and os.path.getmtime(run_path(name)) < oldest:
+                os.remove(run_path(name))
+        with open(_prompt_path(payload), "w", encoding="utf-8") as file:
+            file.write(prompt)
+
+
+def _take_prompt(payload):
+    """Claim once, including when two Stop handlers race."""
+    if not payload.get("session_id") or os.environ.get(AGENT_MARK):
+        return ""
+    path = _prompt_path(payload)
+    with FileLock("prompts"):
+        prompt = read_text(path)
+        if prompt is not None:
+            os.remove(path)
+        return prompt or ""
 
 
 def _remember_session(session, title, prompt, folder):
