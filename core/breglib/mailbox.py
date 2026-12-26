@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import time
+import unicodedata
 from collections import namedtuple
 from datetime import datetime
 
@@ -363,13 +364,21 @@ def new_name(title):
 
 def _free_name(title, folder):
     """Two messages in the same second that start alike must not end up as one."""
-    name, taken = new_name(title), outbox.paths()
-    for i in range(2, 100):
+
+    # Two entries can still be waiting when neither exists on disk. The usual Mac volume treats
+    # case and composed accents as the same name, so reserve those spellings together.
+    def key(path):
+        return unicodedata.normalize("NFC", path).casefold()
+
+    taken = {key(path) for path in outbox.paths()}
+    box, name = load_config()["box"], new_name(title)
+    stem, i = name[:-3], 2
+    while True:
         path = "%s/%s" % (folder, name)
-        if path not in taken and not os.path.exists(os.path.join(load_config()["box"], path)):
-            break
-        name = "%s-%d.md" % (re.sub(r"-\d+$", "", name[:-3]) if i > 2 else name[:-3], i)
-    return name
+        if key(path) not in taken and not os.path.exists(os.path.join(box, path)):
+            return name
+        name = "%s-%d.md" % (stem, i)
+        i += 1
 
 
 def title_of(name):
