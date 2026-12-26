@@ -107,13 +107,17 @@ is_up() {
 
 app="$HOME/Applications/BREG.app/Contents/MacOS/BREG"
 previous="$home_dir/previous"
+# The update checkout can be ahead of what actually ran. Carry the revision with the core, even on rollback.
+revision=$(git -C "$source_dir" rev-parse --verify HEAD 2>/dev/null || true)
 stop_all
 rm -rf "$previous"
 mkdir -p "$previous"
 [[ ! -d "$home_dir/core" ]] || mv "$home_dir/core" "$previous/"
 [[ ! -d "$HOME/Applications/BREG.app" ]] || mv "$HOME/Applications/BREG.app" "$previous/"
 put_in_place() {
-  cp -R "$source_dir/core" "$home_dir/core" && ditto -x -k "$source_dir/dist/BREG.zip" "$HOME/Applications"
+  cp -R "$source_dir/core" "$home_dir/core" &&
+    print -r -- "\"$revision\"" > "$home_dir/core/revision.json" &&
+    ditto -x -k "$source_dir/dist/BREG.zip" "$HOME/Applications"
 }
 
 if [[ -n "$update" && -d "$previous/core" && -d "$previous/BREG.app" ]]; then

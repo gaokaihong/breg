@@ -98,7 +98,7 @@ class Daemon:
         if config["update"] == "off":
             return
         self._do_chore("check", check_updates)
-        if config["update"] == "auto" and update_status().get("news") and not self._is_busy():
+        if config["update"] == "auto" and update_status().get("news") and not self._is_busy() and not is_installing():
             self._do_chore("install", apply_updates)  # restarts us, so never in the middle of a reply
 
     # ---------- Access scope ----------

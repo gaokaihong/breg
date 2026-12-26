@@ -124,8 +124,12 @@ class FileLock:
 
     def __enter__(self):
         self._file = open(run_path(self._name + ".lock"), "w")
-        fcntl.flock(self._file, self._flags)  # a non-blocking lock raises OSError when it's taken
-        return self
+        try:
+            fcntl.flock(self._file, self._flags)
+        except OSError:
+            self._file.close()  # __exit__ won't run when a non-blocking lock is taken
+            raise
+        return self._file.fileno()  # an installer can inherit this lock across a service restart
 
     def __exit__(self, *_):
         self._file.close()

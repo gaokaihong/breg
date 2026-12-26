@@ -2191,6 +2191,74 @@ print(m.earlier_exchanges(m.load_config(), "20260101-020000_b.md",
         finally:
             subprocess.run(["launchctl", "bootout", "x/app.breg.serve"], env=env)
 
+    def test_a_nonblocking_lock_can_only_be_held_once(self):
+        self.ann.python("""
+from breglib.config import FileLock
+with FileLock("same"):
+    try:
+        with FileLock("same", wait=False):
+            raise AssertionError("two holders")
+    except BlockingIOError:
+        pass
+with FileLock("same", wait=False):
+    pass
+""")
+
+    def test_a_busy_installer_does_not_use_up_the_next_automatic_attempt(self):
+        self.ann.python("""
+from breglib import daemon as d
+service, started = d.Daemon(), []
+d.is_installing = lambda: True
+d.update_status = lambda: {"news": ["available"]}
+service._do_chore = lambda kind, *args: started.append(kind)
+service._keep_up_to_date({"update": "auto"})
+assert "install" not in started, started
+""")
+
+    def test_an_update_is_busy_until_the_installer_finishes(self):
+        self.ann.python("""
+from types import SimpleNamespace as Obj
+from breglib import updates as u
+assert not u.is_installing()
+u.check_updates = lambda: ["next"] if u.is_installing() else []
+u.git = lambda *a, **k: Obj(returncode=0, stdout="")
+u.subprocess = Obj(Popen=lambda *a, **k: Obj(poll=lambda: None), STDOUT=None, DEVNULL=None)
+assert u.apply_updates() == "Installing"
+assert u.is_installing()
+""")
+
+    def test_manual_and_automatic_updates_cannot_run_two_installers(self):
+        # The child does nothing except hold the supplied descriptors until its input closes.
+        result = self.ann.python("""
+from types import SimpleNamespace as Obj
+from breglib import updates as u
+import subprocess, sys
+def hold(*args, **kwargs):
+    return subprocess.Popen(["/bin/zsh", "-fc", "echo ready; read -r -t 10 line"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=kwargs.get("pass_fds", ()))
+u.check_updates = lambda: ["next"]
+u.git = lambda *a, **k: Obj(returncode=0, stdout="")
+u.subprocess = Obj(Popen=hold, STDOUT=None, DEVNULL=None)
+assert u.apply_updates() == "Installing"
+with u._installer as child:
+    try:
+        assert child.stdout.readline().strip() == b"ready"
+        other = \"\"\"
+from types import SimpleNamespace as Obj
+from breglib import updates as u
+print(u.is_installing())
+u.check_updates = lambda: ["next"]
+u.git = lambda *a, **k: Obj(returncode=0, stdout="")
+u.subprocess = Obj(Popen=lambda *a, **k: print("duplicate"), STDOUT=None, DEVNULL=None)
+u.apply_updates()
+\"\"\"
+        print(subprocess.check_output([sys.executable, "-c", other], text=True).strip())
+    finally:
+        child.communicate(b"done\\n")
+print(u.is_installing())
+""")
+        self.assertEqual(result.splitlines(), ["True", "False"])
+
     def test_trouble_with_the_server_is_put_in_plain_words(self):
         """Over SSH and over https, a server of your own and GitHub: each says the same thing in its own way."""
         no_repository = "fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists."

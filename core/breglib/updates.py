@@ -5,15 +5,15 @@ The installer keeps the previous version and goes back to it if the new one does
 """
 
 import os
+import re
 import subprocess
 import time
 
-from breglib.config import HOME, read_json, run_path, write_json
+from breglib.config import HOME, FileLock, read_json, run_path, write_json
 from breglib.mailbox import git
 
 SOURCE_DIR = os.path.join(HOME, "src")
 _installer = None
-_is_applying = False
 
 
 def update_status():
@@ -26,17 +26,31 @@ def check_updates():
     if not os.path.isdir(os.path.join(SOURCE_DIR, ".git")):
         return []
     git("fetch", "-q", "origin", cwd=SOURCE_DIR)
-    news = git("log", "--format=%s", "HEAD..origin/main", cwd=SOURCE_DIR).stdout.splitlines()
+    # A clone or fast-forward can finish even when the installer never starts. Count from the running
+    # copy. Legacy installs lack this record. After an explicit rollback, wait for a newer source commit.
+    failed = update_status().get("failed")
+    revision = read_json(os.path.join(HOME, "core", "revision.json"), "")
+    commits = "HEAD..origin/main"
+    if not failed and isinstance(revision, str) and re.fullmatch("[0-9a-f]{40,64}", revision):
+        known = git("cat-file", "-e", revision, cwd=SOURCE_DIR, check=False).returncode == 0
+        commits = revision + "..origin/main" if known else "origin/main"
+    news = git("log", "--format=%s", commits, cwd=SOURCE_DIR).stdout.splitlines()
     status = {"news": news, "at": int(time.time())}
-    if not news and update_status().get("failed"):
-        status["failed"] = update_status()["failed"]  # keep saying so until something newer comes out
+    if not news and failed:
+        status["failed"] = failed
     write_json(run_path("update.json"), status)
     return news
 
 
 def is_installing():
     """No new agent runs meanwhile: the installer is about to restart us, and the run would be cut short."""
-    return _is_applying or (_installer is not None and _installer.poll() is None)
+    if _installer is not None and _installer.poll() is None:
+        return True
+    try:
+        with FileLock("install", wait=False):
+            return False
+    except BlockingIOError:
+        return True
 
 
 def _advance():
@@ -58,15 +72,16 @@ def _advance():
 
 
 def apply_updates():
-    global _is_applying
-    _is_applying = True
+    # The menu and daemon can both request an update. Pass the same lock to the installer so it outlives
+    # either caller, including a service restart. Never wait and then install the same version twice.
     try:
-        return _apply_updates()
-    finally:
-        _is_applying = False
+        with FileLock("install", wait=False) as lock:
+            return _apply_updates(lock)
+    except BlockingIOError:
+        return "Installing"
 
 
-def _apply_updates():
+def _apply_updates(lock):
     global _installer
     if not check_updates():
         return "Up to date"
@@ -86,5 +101,6 @@ def _apply_updates():
             stdout=output,
             stderr=subprocess.STDOUT,
             start_new_session=True,
+            pass_fds=(lock,),
         )
     return "Installing"
