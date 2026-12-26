@@ -1015,6 +1015,56 @@ class BregTest(unittest.TestCase):
         finally:
             subprocess.run(["launchctl", "bootout", "x/app.breg.serve"], env=env)
 
+    def test_updates_follow_a_repository_that_started_over(self):
+        """Same address, new history: that must not cut off everybody who has BREG installed."""
+        root = os.path.realpath(self.temp.name)
+        origin, source = os.path.join(root, "origin"), os.path.join(self.ann.home, "src")
+
+        def commit(folder, name, text):
+            with open(os.path.join(folder, name), "w") as file:
+                file.write(text)
+            subprocess.run(["git", "-C", folder, "add", "-A"], check=True)
+            identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run(["git", "-C", folder, *identity, "commit", "-q", "-m", text], check=True)
+
+        def start_over(text):
+            if os.path.exists(origin):
+                os.rename(origin, origin + "_" + text)
+            os.makedirs(origin)
+            subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
+            commit(origin, "version.txt", text)
+
+        def update():
+            """Everything but running the installer."""
+            code = (
+                "from types import SimpleNamespace\nfrom breglib import updates\n"
+                "updates.subprocess = SimpleNamespace(Popen=lambda *a, **k: None, DEVNULL=None, STDOUT=None)\n"
+                "print(updates.apply_updates())"
+            )
+            with open(os.path.join(source, "version.txt")) as file:
+                return self.ann.python(code), file.read()
+
+        start_over("one")
+        subprocess.run(["git", "clone", "-q", origin, source], check=True)
+        start_over("two")
+        self.assertEqual((update()[0], update()), ("Installing", ("Up to date", "two")))
+        kept = ["git", "-C", source, "show", "before-the-new-history:version.txt"]
+        self.assertEqual(subprocess.run(kept, capture_output=True, text=True).stdout, "one")
+
+        commit(origin, "version.txt", "three")
+        self.assertEqual((update()[0], update()[1]), ("Installing", "three"), "and goes on as usual from there")
+
+        start_over("four")
+        with open(os.path.join(source, "mine.txt"), "w") as file:
+            file.write("an edit")
+        said, version = update()
+        self.assertIn("has been changed", said)
+        self.assertEqual(version, "three", "never at the cost of somebody's own edits")
+        os.remove(os.path.join(source, "mine.txt"))
+        commit(source, "version.txt", "mine")
+        self.assertEqual(update()[0], "Installing")
+        self.assertEqual(subprocess.run(kept, capture_output=True, text=True).stdout, "mine", "nothing gets lost")
+
     def test_stale_turns_are_closed_without_calling_the_agent(self):
         old = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 30 * 3600))
         fresh = time.strftime("%Y-%m-%dT%H:%M:%S+13:00", time.gmtime(time.time() - 60 + 13 * 3600))

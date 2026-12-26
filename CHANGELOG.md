@@ -23,6 +23,7 @@ Messages don't get lost:
 - A power cut or a damaged mailbox folder no longer stops everything. BREG repairs it.
 - Two questions in the same second no longer overwrite each other.
 - A network that hangs no longer freezes the app.
+- If this repository is ever replaced by a new one at the same address, updates carry on by themselves.
 
 And:
 

@@ -38,11 +38,26 @@ def is_installing():
     return _installer is not None and _installer.poll() is None
 
 
+def _start_over():
+    """The repository may be replaced by a new one at the same address, or have its history rewritten. The two then have
+    no commit in common, Git won't merge them, and nobody would ever get an update again. That isn't a change made on
+    this computer, so follow it. What we had stays in a branch; edits that aren't committed are never overwritten."""
+
+    def ask(*command):
+        return git(*command, cwd=SOURCE_DIR, check=False).stdout.strip()
+
+    if ask("merge-base", "HEAD", "origin/main") or ask("status", "--porcelain"):
+        return False
+    git("branch", "-f", "before-the-new-history", "HEAD", cwd=SOURCE_DIR)
+    return git("reset", "-q", "--hard", "origin/main", cwd=SOURCE_DIR, check=False).returncode == 0
+
+
 def apply_updates():
     global _installer
     if not check_updates():
         return "Up to date"
-    if git("merge", "--ff-only", "origin/main", cwd=SOURCE_DIR, check=False).returncode != 0:
+    merged = git("merge", "--ff-only", "origin/main", cwd=SOURCE_DIR, check=False).returncode == 0
+    if not merged and not _start_over():
         return "The source on this computer has been changed, so the update wasn't merged"
     write_json(run_path("update.json"), {"news": [], "at": int(time.time())})
     with open(run_path("update.log"), "w") as output:
