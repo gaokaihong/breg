@@ -17,6 +17,7 @@ import time
 from breglib import process
 from breglib.access import allows, claude_slug, find_item
 from breglib.config import HOME, read_json, run_path, write_json
+from breglib.lock import agent_path
 
 HISTORY_DIR = os.path.join(os.path.realpath(HOME), "history")
 MAX_THREADS = 200
@@ -27,10 +28,11 @@ MAX_MESSAGE_CHARS = 6000
 class AppServer:
     """Minimal codex app-server client: one JSON object per line, responses matched by id."""
 
-    def __init__(self, binary, seconds):
+    def __init__(self, binary, seconds, options=()):
         self._count = 0
         pipe, quiet = subprocess.PIPE, subprocess.DEVNULL
-        self._process = process.start([binary, "app-server"], stdin=pipe, stdout=pipe, stderr=quiet, text=True)
+        command, env = [binary, "app-server", *options], {**os.environ, "PATH": agent_path(binary)}
+        self._process = process.start(command, stdin=pipe, stdout=pipe, stderr=quiet, text=True, env=env)
         self._timer = threading.Timer(seconds, process.stop, [self._process])  # so a hang can't block us forever
         self._timer.daemon = True
 
@@ -60,11 +62,11 @@ class AppServer:
         raise RuntimeError("Codex didn't respond")
 
 
-def installed_skills(binary, folder):
-    """Where the skills are that Codex would offer in this folder. The user's own ones are always among them."""
-    with AppServer(binary, SYNC_SECONDS) as server:
+def installed_skills(binary, folder, options=()):
+    """The skills Codex knows of in this folder: {path: is it on}. The user's own ones are always among them."""
+    with AppServer(binary, SYNC_SECONDS, options) as server:
         found = server.call("skills/list", cwds=[folder])["data"]
-    return [skill["path"] for place in found for skill in place["skills"]]
+    return {skill["path"]: skill["enabled"] for place in found for skill in place["skills"]}
 
 
 def recent_threads(server):

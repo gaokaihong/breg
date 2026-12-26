@@ -46,21 +46,29 @@ home, args = os.environ["BREG_HOME"], sys.argv[1:]
 if args[0] == "app-server":
     with open(home + "/threads.json") as file:
         threads = json.load(file)
-    results = {"thread/list": {"data": threads}, "skills/list": {"data": [{"skills": [{"path": "/skills/mine/SKILL.md"}]}]}}
+    skill = {"path": "/skills/mine/SKILL.md", "enabled": "enabled=false" not in str(args) or os.path.exists(home + "/stuck")}
+    results = {"thread/list": {"data": threads}, "skills/list": {"data": [{"skills": [skill]}]}}
     for call in map(json.loads, sys.stdin):
         if call["method"] == "thread/read":
             said = [{"type": "agentMessage", "text": "said in " + call["params"]["threadId"]}]
             results["thread/read"] = {"thread": {"cwd": "/", "turns": [{"items": said}]}}
         if "id" in call:
             print(json.dumps({"id": call["id"], "result": results.get(call["method"], {})}), flush=True)
+elif args[0] == "--version":
+    print("codex-cli " + open(home + "/version").read())
 elif args[0] == "sandbox":
     print("open" if "/bin/cat" in args else "")
+    print("closed" if os.path.exists(home + "/version") else "")
 else:
     with open(home + "/calls.jsonl", "a") as file:
         file.write(json.dumps({"args": args}) + "\\n")
     with open(args[args.index("-o") + 1], "w") as file:
         file.write("[decided] We settled this.")
 """
+
+ASK_AND_SAY_WHY = """from breglib import lock; from breglib.agent import ask_agent; from breglib.config import load_config
+try: print(ask_agent("answer", "x", 30, load_config(), lambda: True))
+except RuntimeError as error: print(error)"""
 
 # Stands in for launchd: really runs the daemon, only pretends to run the app
 FAKE_LAUNCHCTL = """#!/usr/bin/env python3
@@ -529,6 +537,43 @@ class BregTest(unittest.TestCase):
         self.assertIn('skills.config=[{path="/skills/mine/SKILL.md",enabled=false}]', args)
         self.assertIn("project_root_markers=[]", args)
         self.assertIn("Never repeat what they say", args[-1])
+
+    def test_codex_installed_through_npm_starts_under_launchd(self):
+        """Then it's a script for node, which sits next to it and isn't on the bare PATH that launchd gives the daemon."""
+        self.use_codex([("one", self.bob.work)])
+        folder = os.path.dirname(self.bob.config["bin"])
+        for path, text in (
+            (folder + "/node", '#!/bin/sh\nexec /usr/bin/python3 "$@"\n'),
+            (self.bob.config["bin"], FAKE_CODEX.replace("env python3", "env node", 1)),
+        ):
+            with open(path, "w") as file:
+                file.write(text)
+            os.chmod(path, 0o755)
+        self.bob.env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        self.ann.run("ask", "Anyone there?")
+        self.bob.respond()
+        self.assertIn("[decided]", self.ann.read("a/bob"))
+        self.assertIn("past conversations", self.bob.calls()[0]["args"][-1])
+
+    def test_no_answer_while_codex_keeps_a_skill_on(self):
+        self.use_codex()
+        open(self.bob.home + "/stuck", "w").close()
+        self.assertIn("Codex skills", self.bob.python(ASK_AND_SAY_WHY))
+        self.assertEqual(self.bob.calls(), [])
+
+    def test_an_old_codex_is_told_from_a_broken_lock(self):
+        self.use_codex()
+        too_old, broken = "too old", "could read what isn't open"
+        for version, said in (
+            ("0.148.2", too_old),
+            ("0.149.0", broken),
+            ("0.180.0-alpha.5", broken),
+            ("1.0.0", broken),
+        ):
+            with open(self.bob.home + "/version", "w") as file:
+                file.write(version)
+            self.assertIn(said, self.bob.python(ASK_AND_SAY_WHY), version)
+        self.assertEqual(self.bob.calls(), [])
 
     def test_codex_exports_hold_only_what_is_open_now(self):
         """The lock works per folder, so an export that stays behind would still be readable."""

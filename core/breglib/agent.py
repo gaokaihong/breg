@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import threading
 
@@ -13,6 +14,7 @@ from breglib.keyfiles import clear_copies, copy_out, unlocked_files
 from breglib.lock import (
     CODEX_KEEPS_OUT,
     CODEX_OFF,
+    CODEX_OLDEST,
     PROFILE,
     agent_path,
     agent_temp,
@@ -100,7 +102,12 @@ def ask_agent(kind, text, timeout, config, allowed):
     run = _run_claude if config["harness"] == "claude" else _run_codex
     choice = config["reflect" if kind == "reflect" else "answer"]
     task = _fill(TASKS[kind], config) + "\n\n" + text
-    return run(config, binary, choice, _background(config), scope, task, timeout, env, allowed)
+    try:
+        return run(config, binary, choice, _background(config), scope, task, timeout, env, allowed)
+    except process.Failed as error:
+        if error.reason == "lock" and run is _run_codex and _is_outdated(binary, env):
+            raise process.Failed("lock", "This Codex is too old to be locked in. Update it to 0.149 or later")
+        raise
 
 
 def available_models(config):
@@ -248,13 +255,29 @@ def _claude_settings(scope, hidden):
     return json.dumps(settings, ensure_ascii=False)  # pass inline; as a file, the sandbox would block it too
 
 
+def _is_outdated(binary, env):
+    """The version never decides whether Codex is used, the lock's own test does: a build from source calls itself 0.0.0."""
+    found = re.search(r"(\d+)\.(\d+)", process.run([binary, "--version"], 30, env=env).stdout)
+    return bool(found) and tuple(map(int, found.groups())) < CODEX_OLDEST
+
+
+def _without_skills(binary, folder):
+    """Switch off every skill Codex has here and then ask it again: like a rule of the lock, a setting can look right and
+    do nothing. Skills the user switched off are on the list too, because a run ignores the user's settings."""
+    try:
+        options = codex_without_skills(installed_skills(binary, folder))
+        if not any(installed_skills(binary, folder, options).values()):
+            return options
+        problem = "some stay on"
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        problem = error
+    log("Couldn't switch off Codex's skills: %s" % problem)
+    raise process.Failed("lock", "Couldn't keep this computer's Codex skills out of the answer, so it wasn't used")
+
+
 def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env, allowed):
     """Ignores the user's own config; permissions come from the access scope alone."""
-    try:
-        skills = installed_skills(binary, scope["read"][0])
-    except (OSError, RuntimeError, ValueError, KeyError) as error:
-        log("Couldn't ask Codex which skills it has: %s" % error)
-        raise process.Failed("lock", "Couldn't keep this computer's Codex skills out of the answer, so it wasn't used")
+    no_skills = _without_skills(binary, scope["read"][0])
     try:
         history = sync_history(config, scope, binary)
     except (OSError, RuntimeError, ValueError) as error:  # missing history only means a less informed answer
@@ -264,8 +287,8 @@ def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env,
     try:
         copies = copy_out(unlocked_files(config, scope))
         permissions = codex_permissions(scope, history, copies)
-        check_lock([binary, "sandbox", *permissions, "-P", PROFILE])
-        command = _codex_command(binary, choice, permissions + codex_without_skills(skills), scope, output)
+        check_lock([binary, "sandbox", *permissions, "-P", PROFILE], env)
+        command = _codex_command(binary, choice, permissions + no_skills, scope, output)
         prompt = system_prompt + _scope_note(scope, history, copies) + CODEX_OWN_NOTES + "\n\n" + text
         result = process.run_agent(command + [prompt], timeout, allowed, env=env)
         answer = ""

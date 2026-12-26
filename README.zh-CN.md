@@ -45,7 +45,7 @@ Bob 不用在场。是他的代理在他自己的电脑上，翻了他开放给 
 
 ## 安装
 
-要先有三样：装好并登录了的 Claude Code 或 Codex；苹果的命令行工具（`xcode-select --install`）；一个两边都能推送的私有空 Git 仓库，用来当信箱。
+要先有三样：装好并登录了的 Claude Code 或 Codex（0.149 以上）；苹果的命令行工具（`xcode-select --install`）；一个两边都能推送的私有空 Git 仓库，用来当信箱。
 
 ```sh
 git clone https://github.com/gaokaihong/breg.git && cd breg

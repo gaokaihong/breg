@@ -69,7 +69,7 @@ No error means that you can read it; an empty repository prints nothing. Whether
 
 ## 3. Install
 
-You need macOS 13 or later, and Claude Code or Codex, installed and signed in. Git and Python come with Apple's command line tools:
+You need macOS 13 or later, and Claude Code or Codex (0.149 or later), installed and signed in. Git and Python come with Apple's command line tools:
 
 ```sh
 xcode-select --install

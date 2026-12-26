@@ -18,6 +18,7 @@ The lock is stricter:
 - The system itself keeps Claude Code from writing, as it did for Codex. Before, that rested on Claude Code alone.
 - Everything Git keeps in open folders is closed, so that a closed folder or a deleted `.env` can't be dug out of it. The agent is told which branch each folder is on.
 - A question that names one of your Codex skills no longer gets the agent the whole of it to read.
+- Codex has to be version 0.149 or later. That has been so since 1.6.0; now BREG tells you when yours is older.
 - Past conversations go by the folder they were started in. Before, folders with similar paths could be taken for one another, and so could any two with Chinese names of the same length.
 - More kinds of keys are recognised, in filenames too.
 
@@ -25,6 +26,7 @@ Messages don't get lost:
 
 - What can't be sent is kept and goes out by itself once the connection is back, once. Shared turns are the exception: what you said while offline isn't sent later.
 - A power cut or a damaged mailbox folder no longer stops everything. BREG repairs it.
+- Codex installed through npm answers again. Since 1.4.0 it couldn't, because the background service didn't find Node.
 - Two questions in the same second no longer overwrite each other.
 - A network that hangs no longer freezes the app.
 - When many comments arrive at once, those that don't fit reach your agent with your next message. They used to be cut off.

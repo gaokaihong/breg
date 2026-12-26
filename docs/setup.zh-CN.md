@@ -71,7 +71,7 @@ git ls-remote <address>
 
 ## 3. 安装
 
-需要 macOS 13 以上，装好并登录了的 Claude Code 或 Codex。Git 和 Python 来自苹果的命令行工具：
+需要 macOS 13 以上，装好并登录了的 Claude Code 或 Codex（0.149 以上）。Git 和 Python 来自苹果的命令行工具：
 
 ```sh
 xcode-select --install

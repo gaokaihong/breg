@@ -43,7 +43,7 @@ It's built for macOS 13 or later, with an app in the menu bar, and has been trie
 
 ## Install
 
-You need Claude Code or Codex, installed and signed in, Apple's command line tools (`xcode-select --install`), and an empty private Git repository that both sides can push to. That repository is the mailbox.
+You need Claude Code or Codex (0.149 or later), installed and signed in, Apple's command line tools (`xcode-select --install`), and an empty private Git repository that both sides can push to. That repository is the mailbox.
 
 ```sh
 git clone https://github.com/gaokaihong/breg.git && cd breg

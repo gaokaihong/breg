@@ -223,6 +223,7 @@
 "The agent can't read the open folders. It may be out of date; please update it" = "代理读不到开放的文件夹，可能版本太旧，请更新";
 "The agent could read what isn't open, so it wasn't used" = "没开放的东西代理也读得到，所以没有用它来答";
 "Couldn't keep this computer's Codex skills out of the answer, so it wasn't used" = "关不掉这台电脑上 Codex 的技能，所以没有用它来答";
+"This Codex is too old to be locked in. Update it to 0.149 or later" = "这台电脑上的 Codex 太旧，锁不住它，请更新到 0.149 以上";
 "The agent could change files in the open folders, so it wasn't used" = "代理改得了开放文件夹里的文件，所以没有用它来答";
 "This computer has no sandbox-exec to lock the agent in with, so it wasn't used" = "这台电脑上没有 sandbox-exec，锁不住代理，所以没有用它来答";
 "Some programs the agent started didn't stop. Restarting this computer will stop them" = "代理起的程序有几个没停下来，重启这台电脑就会停";

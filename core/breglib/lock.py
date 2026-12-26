@@ -57,6 +57,9 @@ VERSIONS = ["*.git", ".bare", ".hg", ".svn", ".jj", "objects/pack", "objects/[0-
 CODEX_OFF = ["apps", "plugins", "memories", "computer_use", "browser_use", "browser_use_external", "in_app_browser"]
 CODEX_OFF += ["view_image", "image_generation", "multi_agent", "hooks", "shell_snapshot"]
 PROFILE = "breg"
+# Before this version Codex took the {a,b} in our patterns for plain text, and the rules that rest on them did nothing.
+# check_lock finds that out by itself; this is only for telling the user what to do about it
+CODEX_OLDEST = (0, 149)
 # Codex also puts things in front of the agent by itself, before it reads a single file, and that never passes through
 # the lock: AGENTS.md from the folders above an open one, and the names of the user's own skills. These two leave them
 # out. Without the first, Codex also refuses to start at all when such a file sits in a folder above that isn't open.
@@ -104,7 +107,7 @@ def agent_temp():
     return folder
 
 
-def check_lock(prefix):
+def check_lock(prefix, env=None):
     """Preflight before every reply: what's open must be readable, what's closed must not. If the lock doesn't hold,
     don't answer. No model call, no quota.
 
@@ -121,13 +124,13 @@ def check_lock(prefix):
             file.flush()
             closed.append(file.name)
         # All at once: cat prints what it can get at and carries on past what it can't
-        seen = process.run([*prefix, "/bin/cat", os.path.join(practice, "note.txt"), *closed], 30).stdout
+        seen = process.run([*prefix, "/bin/cat", os.path.join(practice, "note.txt"), *closed], 30, env=env).stdout
     if "open" not in seen:
         raise process.Failed("lock", "The agent can't read the open folders. It may be out of date; please update it")
     if "closed" in seen:
         raise process.Failed("lock", "The agent could read what isn't open, so it wasn't used")
     written = os.path.join(practice, "written")
-    process.run([*prefix, "/usr/bin/touch", written], 30)
+    process.run([*prefix, "/usr/bin/touch", written], 30, env=env)
     if os.path.exists(written):
         os.remove(written)
         raise process.Failed("lock", "The agent could change files in the open folders, so it wasn't used")
@@ -186,7 +189,8 @@ def _sign_in_rules(renewing=False):
 
 
 def agent_path(binary):
-    """PATH for the agent. The daemon's own is launchd's bare minimum, which wouldn't find node or the agent's helpers."""
+    """PATH for the agent. The daemon's own is launchd's bare minimum, which wouldn't find node or the agent's helpers.
+    Every call to the agent's program needs it, however small: installed through npm, it doesn't even start without."""
     return os.path.dirname(binary) + ":" + SYSTEM_PATH
 
 
