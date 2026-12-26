@@ -1410,6 +1410,60 @@ class BregTest(unittest.TestCase):
         self.put("r/bob/20200101-000003_old.md", old)
         self.assertEqual(self.bob.python(code), "[]", "the limit can be turned off")
 
+    def test_recent_shares_get_a_reply_header(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import responder as r
+from breglib.mailbox import CHANNELS
+path = Path.home() / "turn.md"
+path.write_text('---\\nbreg: "1.6.0"\\n---\\n\\nCheck the dates')
+r.ask_agent = lambda *args: ("All correct.", "fixture")
+r.respond(path.name, path, CHANNELS[1])
+assert 'model: "fixture"' in Path(r.load_config()["box"], "c/ann/turn.md").read_text()
+""")
+
+    def test_quoted_comments_from_before_version_1_2(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import hooks
+from breglib.mailbox import OLD_NOTHING_TO_ADD, conversations
+c = hooks.load_config()
+for index, (model, body) in enumerate([("m", "Useful"), ("-", "Failed"), ("m", OLD_NOTHING_TO_ADD)]):
+    name = "20260101-00000%d_x.md" % index
+    header = "> bob\\uff5c2026-01-01 00:00 +0000\\uff5c%s\\uff5c2 \\u79d2" % model
+    for folder, text in (("c", header + "\\n\\n" + body), ("r", header + "\\n\\nA quote")):
+        path = Path(c["box"], folder, "bob", name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    hooks._remember_sent(name, "s")
+assert hooks._collect_comments(c, "s") == "Useful"
+items, unread = conversations(c)
+assert unread == 2 and items[0]["quiet"]
+assert items[0]["ask"].startswith("> bob")
+assert items[-1]["reply"] == "Useful"
+""")
+
+    def test_a_peer_without_headers_can_tell_when_a_reply_is_quiet(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import responder as r
+from breglib.mailbox import CHANNELS, NOTHING_TO_ADD, OLD_NOTHING_TO_ADD
+r.ask_agent = lambda *args: (NOTHING_TO_ADD, "fixture")
+for name in ["normal.md", "stale.md"]:
+    path = Path.home() / name
+    path.write_text("A shared turn.")
+    job = name, path, CHANNELS[1]
+    if name == "normal.md":
+        r.respond(*job)
+    else:
+        r.skip_stale([job])
+    reply = Path(r.load_config()["box"], "c/ann", name).read_text()
+    # 1.0 and 1.1 strip only one quoted line before checking for the phrase.
+    if reply.startswith(">"):
+        reply = reply.partition("\\n")[2].strip()
+    assert reply.startswith(OLD_NOTHING_TO_ADD), reply
+""")
+
     def test_comments_stay_out_of_other_conversations_and_respect_switch(self):
         self.ann.set(mode="after", inject=False)
         self.prompt(self.ann, LONG_PROMPT)

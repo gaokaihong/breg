@@ -24,7 +24,7 @@ from datetime import datetime
 from breglib import outbox
 from breglib.access import permission
 from breglib.config import FileLock, load_config, log, read_json, recall_window, run_path
-from breglib.record import now, split_record, with_record
+from breglib.record import now, split_record, split_reply, with_record
 from breglib.redact import redact
 
 GIT_ENV = {
@@ -419,7 +419,7 @@ def earlier_exchanges(config, name, asked, channel, scan=60):
             break
         if channel.kind == "reflect" and (not record.get("session") or record["session"] != asked.get("session")):
             continue
-        reply_record, reply = split_record(
+        reply_record, reply = split_reply(
             read_text(os.path.join(config["box"], source.outbox, config["side"], old_name))
         )
         if reply_record.get("model") and reply and not is_quiet(reply_record, reply):
@@ -494,7 +494,7 @@ def conversations(config, limit=30, scan=200):
     for at, name, direction, owner, channel, ask_record, ask in dated:
         key = "%s/%s/%s" % (channel.outbox, owner, name)
         reply_text = read_text(os.path.join(config["box"], key))
-        reply_record, reply = split_record(reply_text) if reply_text else ({}, None)
+        reply_record, reply = split_reply(reply_text) if reply_text else ({}, None)
         quiet = is_quiet(reply_record, reply)
         reply = NOTHING_TO_ADD if _in_old_words(reply) else reply and shorten(reply, MAX_SHOWN_CHARS)[0]
         is_new = direction == "out" and bool(reply) and not quiet and key not in seen

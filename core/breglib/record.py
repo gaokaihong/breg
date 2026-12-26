@@ -16,6 +16,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime
 
 from breglib import __version__
 from breglib.redact import redact
@@ -30,8 +31,17 @@ def now():
     return stamp[:-2] + ":" + stamp[-2:]
 
 
-def with_record(fields, body, config):
+def with_record(fields, body, config, *, legacy=False):
     """Prepend the header. Empty fields are dropped."""
+    if legacy:
+        # A headerless turn came from 1.0 or 1.1. Those peers strip only this line before testing for silence.
+        header = "> %s\uff5c%s\uff5c%s\uff5c%d \u79d2" % (
+            fields["from"],
+            time.strftime("%Y-%m-%d %H:%M %z"),
+            fields.get("model", "-"),
+            fields.get("seconds", 0),
+        )
+        return redact(header + "\n\n" + body.strip(), config)
     fields = {**fields, "breg": __version__}
     lines = ["%s: %s" % (key, json.dumps(value, ensure_ascii=False)) for key, value in fields.items() if value]
     return redact("---\n%s\n---\n\n%s" % ("\n".join(lines), body.strip()), config)
@@ -50,6 +60,24 @@ def split_record(text):
         except ValueError:
             fields[key] = value  # accept unquoted values from manual edits
     return fields, match.group(2).strip()
+
+
+def split_reply(text):
+    """Only old replies have a quoted header. A question can quote the very same line as ordinary text."""
+    if text and text.startswith("> "):
+        line, _, body = text[2:].partition("\n\n")
+        match = re.fullmatch(r"([^\uff5c\n]*)\uff5c([^\uff5c\n]+)\uff5c([^\uff5c\n]+)\uff5c(\d{1,12}) \u79d2", line)
+        if match and body:
+            name, date, model, seconds = match.groups()
+            try:
+                when = datetime.strptime(date, "%Y-%m-%d %H:%M %z")
+            except ValueError:
+                return {}, text.strip()
+            fields = {"from": name, "answered_at": when.isoformat(), "seconds": int(seconds)}
+            if model != "-":  # a limit, an empty turn or a failed run
+                fields["model"] = model
+            return fields, body.strip()
+    return split_record(text)
 
 
 def describe_turn(payload, harness):
