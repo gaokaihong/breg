@@ -94,6 +94,9 @@ def sync_history(config, scope, binary):
     """
     index_path = run_path("codex_history.json")
     index, deadline = read_json(index_path, {}), time.time() + SYNC_SECONDS - 5
+    # A matching updatedAt from an older export can still include intermediate commentary.
+    if not index.get("_answers_only"):
+        index = {}
     exports = {}
     with AppServer(binary, SYNC_SECONDS) as server:
         for thread in recent_threads(server):
@@ -103,7 +106,6 @@ def sync_history(config, scope, binary):
             if name in config["muted"] or not is_open:
                 continue
             path = os.path.join(HISTORY_DIR, _folder_name(place), name + ".md")
-            exports[path] = name
             is_current = index.get(name) == thread["updatedAt"] and os.path.exists(path)
             if not is_current and time.time() < deadline:
                 full = server.call("thread/read", threadId=name, includeTurns=True)["thread"]
@@ -111,10 +113,12 @@ def sync_history(config, scope, binary):
                 with open(path, "w", encoding="utf-8") as file:
                     file.write(_as_text(full))
                 index[name] = thread["updatedAt"]
+            if name in index:  # timed out before converting this one? Keep it out of the readable folder
+                exports[path] = name
     for path in glob.glob(glob.escape(HISTORY_DIR) + "/*/*.md"):
         if path not in exports:
             os.remove(path)
-    write_json(index_path, {name: index[name] for name in exports.values() if name in index})
+    write_json(index_path, {"_answers_only": True, **{name: index[name] for name in exports.values()}})
     return sorted({os.path.dirname(path) for path in exports if os.path.exists(path)})
 
 
@@ -133,6 +137,7 @@ def _as_text(thread):
                 parts = item.get("content") or []
                 text = "\n".join(part.get("text", "") for part in parts if isinstance(part, dict))
                 lines += ["", "## User", "", text[:MAX_MESSAGE_CHARS]]
-            elif item["type"] == "agentMessage" and item.get("text"):
+            # Partial and final answers are both reply text. Older clients did not set a phase.
+            elif item["type"] == "agentMessage" and item.get("text") and item.get("phase") != "commentary":
                 lines += ["", "## Agent", "", item["text"][:MAX_MESSAGE_CHARS]]
     return "\n".join(lines) + "\n"

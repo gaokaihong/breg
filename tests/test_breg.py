@@ -865,6 +865,50 @@ c.process.stop.assert_called_once_with(child)
         self.bob.set(access=[ours, {**other, "on": True}], muted=[])
         self.assertEqual(self.bob.python(code), "['one', 'three', 'two'] 3", "and back once it's open again")
 
+    def test_codex_history_keeps_user_text_and_answer_text(self):
+        self.bob.python("""
+from breglib.codex_threads import _as_text
+turn = [{"type": "userMessage", "content": [{"text": "Question"}]}, {"type": "commandExecution", "text": "details"}]
+for phase in [None, "partial_answer", "final_answer"]:
+    turn.append({"type": "agentMessage", "text": str(phase), "phase": phase})
+text = _as_text({"cwd": "/", "turns": [{"items": turn}]})
+assert "Question" in text and "details" not in text
+assert all(value in text for value in ("None", "partial_answer", "final_answer"))
+""")
+
+    def test_exported_codex_history_omits_progress_even_from_an_old_cache(self):
+        self.bob.python("""
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import Mock
+from breglib import codex_threads as c
+from breglib.config import load_config, run_path, write_json
+from breglib.access import reach
+config = load_config()
+place = config["access"][0]["path"]
+server = Mock()
+c.AppServer = lambda *args: nullcontext(server)
+c.recent_threads = lambda _: [{"id": "sample", "cwd": place, "updatedAt": 1}]
+turn = [{"type": "agentMessage", "phase": phase, "text": text}
+        for phase, text in [("commentary", "Still looking"), ("final_answer", "Done")]]
+server.call.return_value = {"thread": {"cwd": place, "turns": [{"items": turn}]}}
+path = Path(c.HISTORY_DIR, c._folder_name(place), "sample.md")
+path.parent.mkdir(parents=True)
+path.write_text("Still looking")
+write_json(run_path("codex_history.json"), {"sample": 1})
+for _ in range(2):
+    c.sync_history(config, reach(config), "/unused")
+    assert "Done" in path.read_text() and "Still looking" not in path.read_text()
+assert server.call.call_count == 1
+""")
+
+    def test_codex_progress_is_not_exported_as_an_answer(self):
+        self.bob.python("""
+from breglib.codex_threads import _as_text
+step = {"type": "agentMessage", "text": "Looking at notes", "phase": "commentary"}
+assert step["text"] not in _as_text({"cwd": "/", "turns": [{"items": [step]}]})
+""")
+
     def test_the_agents_program_never_opens_the_whole_disk(self):
         code = (
             "import os\nfrom breglib.lock import _program_folders\n"
