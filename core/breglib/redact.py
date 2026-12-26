@@ -51,9 +51,16 @@ def _secrets_in(paths, patterns):
             yield from pattern.findall(content)
 
 
-def redact(text, config):
+def known_secrets(config):
+    """Values visible now. Keep them in memory for one run in case a file changes before the answer."""
     secrets = set(_secrets_in(config["secret_files"], [re.compile(r"Bearer\s+([0-9A-Za-z._\-]{16,})")]))
     secrets.update(_secrets_in(config["unlocked"], IN_KEY_FILES))
+    return secrets
+
+
+def redact(text, config, before=()):
+    secrets = known_secrets(config)
+    secrets.update(before)
     for secret in sorted(secrets, key=len, reverse=True):  # longest first, in case one contains another
         text = text.replace(secret, HIDDEN)
     for pattern in PATTERNS:

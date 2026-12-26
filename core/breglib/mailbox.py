@@ -444,14 +444,18 @@ def read_text(path):
     """File content, or None if the file is missing. HTML comments are taken out, since they don't show in rendered
     Markdown and could tell the agent things its owner never sees. Say so, or the sender wonders where they went."""
 
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as file:
+            return visible_text(file.read())
+    except OSError:
+        return None
+
+
+def visible_text(text):
     def note(comment):
         return "[a hidden comment, %d characters, not shown to the agent]" % len(comment.group(1).strip())
 
-    try:
-        with open(path, encoding="utf-8", errors="ignore") as file:
-            return re.sub(r"<!--(.*?)-->", note, file.read(), flags=re.S).strip()
-    except OSError:
-        return None
+    return re.sub(r"<!--(.*?)-->", note, text, flags=re.S).strip()
 
 
 def is_quiet(record, reply):
