@@ -10,6 +10,15 @@ import signal
 import subprocess
 
 
+class Failed(RuntimeError):
+    """A run that gave no answer. `reason` is a word the peer may see; the message is for our own log only, since raw
+    output can carry paths and account names."""
+
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
 def start(command, **options):
     return subprocess.Popen(command, start_new_session=True, **options)
 
@@ -30,7 +39,7 @@ def run(command, timeout, input=None, **options):
     try:
         stdout, stderr = process.communicate(input, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise RuntimeError("代理超过 %d 分钟没有答完" % max(1, timeout // 60))
+        raise Failed("timeout", "代理超过 %d 分钟没有答完" % max(1, timeout // 60))
     finally:
         stop(process)
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)

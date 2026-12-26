@@ -320,7 +320,9 @@ class BregTest(unittest.TestCase):
 
     def read_as_agent(self, *paths):
         """Have Bob's agent really try to open these files; True where it got in."""
-        self.ann.run("ask", " ".join("读一下 " + path for path in paths))
+        # Numbered: two questions in the same second that start alike would get the same filename
+        self.tries = getattr(self, "tries", 0) + 1
+        self.ann.run("ask", "第%d次 " % self.tries + " ".join("读一下 " + path for path in paths))
         self.bob.respond()
         with open(os.path.join(self.bob.home, "reads.txt")) as file:
             results = dict(line.rstrip("\n").split(" ", 1) for line in file if line.strip())
@@ -716,6 +718,107 @@ class BregTest(unittest.TestCase):
         self.bob.respond()
         self.assertIn("上限", self.ann.read("a/bob"))
         self.assertEqual(len(self.bob.calls()), 1)
+
+    def fail_with(self, code):
+        """Swap the peer's fake agent for one that fails the given way."""
+        with open(self.bob.config["bin"], "w") as file:
+            file.write("#!/usr/bin/env python3\nimport json, sys, time\nsys.stdin.read()\n" + code + "\n")
+
+    def reply_to(self, name):
+        self.ann.files("a/bob")
+        with open(os.path.join(self.ann.box, "a/bob", name), encoding="utf-8") as file:
+            return file.read()
+
+    def log(self, side):
+        with open(os.path.join(side.home, "run", "breg.log"), encoding="utf-8") as file:
+            return file.read()
+
+    def test_a_long_question_keeps_its_end_and_says_what_was_left_out(self):
+        question = "这是一段很长的日志，跟问题无关。" * 600 + "\n\n我真正要问的只有这一句：租约是几天？"
+        result = self.ann.run("ask", question)
+        self.assertIn("看不全", result.stderr, "an older peer cuts it silently, so the asker hears it before sending")
+        self.bob.respond()
+        call = self.bob.calls()[0]
+        self.assertIn("租约是几天？", call["text"], "the point of a long paste is often its last line")
+        self.assertIn("中间省略了", call["text"])
+        background = call["args"][call["args"].index("--append-system-prompt") + 1]
+        self.assertNotIn("省略", background, "the note goes with the question, or the cached background changes")
+        self.assertRegex(self.reply_to(result.stdout.strip()), r"有 \d+ 字，超过 8000 字，中间省略了 \d+ 字没看")
+        self.assertIn("中间省略了", self.log(self.bob))
+
+        self.ann.set(mode="after")
+        self.prompt(self.ann, question)
+        self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "答" * 5000 + "最后一句"})
+        turn = re.match(r"---\n.*?\n---\n(.*)", self.ann.read("r/bob"), re.S).group(1)
+        self.assertIn("租约是几天？", turn)
+        self.assertIn("最后一句", turn)
+        self.assertEqual(turn.count("中间省略了"), 2, "both halves of a shared turn say they were shortened")
+        self.assertLessEqual(len(turn), 8000, "short enough that the peer doesn't cut it again")
+
+    def test_a_failed_reply_says_why_and_what_next_but_not_the_raw_error(self):
+        cases = {
+            "quota": 'print(json.dumps({"is_error": True, "result": "You\'ve hit your limit · resets 1:13pm"}))',
+            "busy": 'print(json.dumps({"is_error": True, "result": "Server is temporarily limiting requests'
+            ' (not your usage limit)"}))',
+            "login": 'print(json.dumps({"is_error": True, "result": "Not logged in · Please run /login"}))',
+            "empty": 'print(json.dumps({"result": ""}))',
+            "other": 'sys.stderr.write("/Users/someone/private/app.js: Segmentation fault")',
+        }
+        expected = {
+            "quota": "额度用完了。额度恢复以后请再问一次",
+            "busy": "暂时限流。过几分钟请再问一次",
+            "login": "请告诉 bob 重新登录，之后再问一次",
+            "empty": "没给出内容。请再问一次",
+            "other": "出了别的错，原因在 bob 自己的日志里",
+        }
+        for reason, code in cases.items():
+            self.fail_with(code + ("" if reason == "empty" else "; sys.exit(1)"))
+            name = self.ann.run("ask", "租约是几天？" + reason).stdout.strip()
+            self.bob.respond()
+            reply = self.reply_to(name)
+            self.assertIn("这一条没答成：bob 这边", reply)
+            self.assertIn(expected[reason], reply)
+            self.assertIn('failed: "%s"' % reason, reply)
+            self.assertNotIn("model:", reply, "a failed exchange must stay out of follow-ups")
+            self.assertNotIn("已记下", reply, "nothing was noted down and nothing retries on its own")
+        self.fail_with("time.sleep(20)")
+        name = self.ann.run("ask", "慢一点的问题").stdout.strip()
+        self.bob.python(
+            "import breglib.responder as r\nfrom breglib.config import load_config\n"
+            "from breglib.mailbox import pull, unanswered\nr.TIMEOUTS['answer'] = 2\npull()\n"
+            "for job in unanswered(load_config()): r.respond(*job)"
+        )
+        self.assertIn("请把问题问小一点", self.reply_to(name))
+        everything = subprocess.run(["git", "-C", self.ann.box, "grep", "-l", "someone", "HEAD"], capture_output=True)
+        self.assertEqual(everything.stdout, b"", "raw errors can carry paths and account names")
+        self.assertIn("someone", self.log(self.bob), "the owner still sees what went wrong")
+
+        code = (
+            "from breglib.agent import _fail\n"
+            "for output, prompt in %r:\n"
+            "    try: _fail(output, prompt)\n"
+            "    except RuntimeError as error: print(error.reason)"
+        )
+        outputs = [
+            ("You\u2019ve hit your usage limit. Upgrade or try again later.", ""),  # Codex: curly apostrophe
+            ("Not logged in" + "\n  at frame" * 300, ""),  # the telling line first, then a long trace
+            ("user\n为什么会 hit your limit？\nERROR: stream disconnected", "为什么会 hit your limit？"),  # echoed
+        ]
+        self.assertEqual(self.bob.python(code % outputs).split(), ["quota", "login", "other"])
+
+    def test_a_comment_that_failed_stays_out_of_our_agents_conversation(self):
+        self.fail_with('print(json.dumps({"is_error": True, "result": "Not logged in"})); sys.exit(1)')
+        self.ann.set(mode="after")
+        self.prompt(self.ann, LONG_PROMPT)
+        self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "做完了。"})
+        self.bob.respond()
+        self.assertIn("这一轮没评成：bob 这边的代理没登录", self.ann.read("c/bob"))
+        self.assertEqual(self.prompt(self.ann, "好").stdout, "", "the app shows it; our agent has no use for it")
+
+    def test_the_asker_hears_plainly_when_the_mailbox_cannot_be_reached(self):
+        remote = os.path.join(self.temp.name, "mailbox.git")
+        os.rename(remote, remote + ".moved")
+        self.assertIn("信箱那边找不到这个仓库", self.ann.run("ask", "在吗").stdout)
 
     def test_disconnected_side_sends_nothing(self):
         self.ann.set(connected=False, mode="after")

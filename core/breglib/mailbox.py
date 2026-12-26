@@ -24,7 +24,19 @@ GIT_ENV = {
 }
 PUSH_ATTEMPTS = 4
 MAX_SHOWN_CHARS = 6000
+MAX_ASK_CHARS = 8000  # how much of a question the answering agent reads; past that, the middle is left out
 NOTHING_TO_ADD = "没有补充"
+# git's last line is often half a sentence ("and the repository exists."), so say what it means
+NO_CONNECTION = (
+    ("Could not resolve hostname", "找不到信箱所在的机器：网络不通，或者地址不对"),
+    ("timed out", "连不上信箱所在的机器：网络不通，或者那台机器没开"),
+    ("Connection refused", "连不上信箱所在的机器：那台机器没开，或者没开远程登录"),
+    ("No route to host", "连不上信箱所在的机器：网络不通"),
+    ("Permission denied", "信箱那边没让这台电脑进：钥匙不对，或者还没登记"),
+    ("Host key verification failed", "信箱所在的机器认不出来：第一次连要先确认它的指纹"),
+    ("does not appear to be a git repository", "信箱那边找不到这个仓库：地址不对，或者仓库被挪走了"),
+    ("Could not read from remote repository", "连不上信箱：网络不通、那台机器没开，或者没让这台电脑进"),
+)
 
 Channel = namedtuple("Channel", "inbox outbox kind")
 CHANNELS = (Channel("q", "a", "answer"), Channel("r", "c", "reflect"))
@@ -40,9 +52,16 @@ def git(*args, check=True, cwd=None, timeout=60):
     except subprocess.TimeoutExpired:
         raise RuntimeError("连接超时")
     if check and result.returncode != 0:
-        lines = (result.stderr or result.stdout).strip().split("\n")
-        raise RuntimeError(lines[-1][:160] or "git %s 失败" % args[0])
+        raise RuntimeError(_git_failure(result.stderr or result.stdout) or "git %s 失败" % args[0])
     return result
+
+
+def _git_failure(output):
+    if "remote repository" in output or "ssh:" in output:  # only then is it about reaching the mailbox
+        for sign, meaning in NO_CONNECTION:
+            if sign in output:
+                return meaning
+    return output.strip().split("\n")[-1][:160]
 
 
 def _pull_unlocked():
@@ -207,6 +226,19 @@ def earlier_exchanges(config, name, asked, channel, scan=60):
         if reply_record.get("model") and reply and not is_quiet(reply):
             found.append((max(0, age), source.kind, ask, reply))
     return found[::-1]
+
+
+def shorten(text, limit):
+    """Keep the start and the end, and say how much was left out in between. Returns (text, chars left out).
+
+    A long paste often ends with the actual question ("...so why does this fail?"), so cutting off the tail loses
+    the point.
+    """
+    if len(text) <= limit:
+        return text, 0
+    head, tail = limit // 2, limit - limit // 2
+    left_out = len(text) - head - tail
+    return "%s\n\n……（中间省略了 %d 字）……\n\n%s" % (text[:head], left_out, text[-tail:]), left_out
 
 
 def read_text(path, limit=None):

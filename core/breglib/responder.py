@@ -6,15 +6,35 @@ import time
 from breglib.access import reach
 from breglib.agent import ask_agent
 from breglib.config import FileLock, load_config, log, read_json, run_path, stale_after, write_json
-from breglib.mailbox import NOTHING_TO_ADD, earlier_exchanges, publish, read_text, sent_time, title_of
+from breglib.mailbox import (
+    MAX_ASK_CHARS,
+    NOTHING_TO_ADD,
+    earlier_exchanges,
+    publish,
+    read_text,
+    sent_time,
+    shorten,
+    title_of,
+)
 from breglib.record import now, split_record, with_record
 from breglib.redact import redact
 
-MAX_INPUT_CHARS = 8000
 MAX_EARLIER_CHARS = 600  # per side of an earlier exchange; enough to know what was meant
 TIMEOUTS = {"answer": 900, "reflect": 300, "daily": 900}
 LABELS = {"answer": "答", "reflect": "评"}
 NO_PROGRESS = "没有新的推进"
+
+# What the asker sees when we couldn't reply: why, and what to do next, since nothing retries on its own. Fixed
+# sentences only. The raw error stays in our log: it can carry paths and account names.
+FAILED = {
+    "quota": ("{me} 这边代理的额度用完了", "额度恢复以后请再问一次；急的话直接找 {me}"),
+    "busy": ("{me} 这边的模型服务暂时限流", "过几分钟请再问一次"),
+    "login": ("{me} 这边的代理没登录，或者登录过期了", "请告诉 {me} 重新登录，之后再问一次"),
+    "timeout": ("{me} 这边的代理 {minutes} 分钟内没答完", "请把问题问小一点、具体一点，再问一次"),
+    "empty": ("{me} 这边的代理没给出内容", "请再问一次；还不行就找 {me}"),
+    "lock": ("{me} 这边的安全检查没过，代理没有去读文件", "请找 {me} 看一下"),
+    "other": ("{me} 这边出了别的错，原因在 {me} 自己的日志里", "请过一会儿再问一次，或者直接找 {me}"),
+}
 
 # noisy directories the summary doesn't need to walk
 SKIP_DIRS = (".", "node_modules", "venv", "__pycache__", "build", "dist")
@@ -44,7 +64,7 @@ def respond(name, path, channel):
     kind, label, started = channel.kind, LABELS[channel.kind], time.time()
     asked, text = split_record(read_text(path))
     earlier = earlier_exchanges(load_config(), name, asked, channel)
-    body, model = _compose(name, _with_context(asked, text), kind, earlier)
+    body, model, failed = _compose(name, _with_context(asked, text), kind, earlier)
     config = load_config()
     if not config["connected"]:
         log("中途断开，没有发出：%s" % name)
@@ -56,6 +76,7 @@ def respond(name, path, channel):
         "to": config["peer_name"],
         "answered_at": now(),
         "seconds": int(time.time() - started),
+        "failed": failed,
     }
     if model:  # absent when the cap was hit or the run failed, since no agent answered
         choice = config["reflect" if kind == "reflect" else "answer"]
@@ -114,32 +135,47 @@ def _clip(text):
 
 
 def _compose(name, text, kind, earlier):
-    """Returns (body, model actually used)."""
+    """Returns (body, model actually used, why it failed)."""
     config, label = load_config(), LABELS[kind]
     used = today_usage()[kind]
     if used >= config["caps"][kind]:
-        return "今天替你%s了 %d 条，到了 %s 这边设的上限。" % (label, used, config["me_name"]), ""
+        return "今天替你%s了 %d 条，到了 %s 这边设的上限。" % (label, used, config["me_name"]), "", ""
     if not any(item.get("on") for item in config["access"]):
-        return "%s 这边还没有开放任何文件夹，所以答不了。" % config["me_name"], ""
+        return "%s 这边还没有开放任何文件夹，所以答不了。" % config["me_name"], "", ""
     if not text.strip():
-        return NOTHING_TO_ADD + "。", ""
+        return NOTHING_TO_ADD + "。", "", ""
 
     progress["current"] = {"kind": kind, "title": title_of(name), "since": int(time.time())}
     tag = "turn" if kind == "reflect" else "question"
+    shown, left_out = shorten(text, MAX_ASK_CHARS)
+    if left_out:
+        log("%s 有 %d 字，中间省略了 %d 字" % (name, len(text), left_out))
     try:
-        message = "%s<%s>\n%s\n</%s>" % (_earlier_note(earlier), tag, text[:MAX_INPUT_CHARS], tag)
+        message = "%s<%s>\n%s\n</%s>" % (_earlier_note(earlier), tag, shown, tag)
         answer, model = ask_agent(kind, message, TIMEOUTS[kind])
-    except Exception as error:  # timeout, not signed in, out of quota: the log has the reason
-        log("没%s成 %s：%s" % (label, name, str(error)[:200]))
+    except Exception as error:  # out of quota, not signed in, timed out, crashed
+        reason = getattr(error, "reason", "other")
+        log("没%s成 %s（%s）：%s" % (label, name, reason, str(error)[:200]))
         progress["problem"] = str(error)[:200]
-        return "这一条没%s成，已记下转 %s。" % (label, config["me_name"]), ""
+        return _failure_note(reason, kind, config), "", reason
     finally:
         progress["current"] = None
     today_usage(add=kind)
     progress["problem"] = ""
     progress["models"][kind] = model
     log("已%s %s（%s）" % (label, name, model))
-    return redact(answer, config), model
+    answer = redact(answer, config)
+    if left_out:
+        answer += "\n\n（这一条有 %d 字，超过 %d 字，中间省略了 %d 字没看。）" % (len(text), MAX_ASK_CHARS, left_out)
+    return answer, model, ""
+
+
+def _failure_note(reason, kind, config):
+    why, then = FAILED.get(reason, FAILED["other"])
+    words = {"me": config["me_name"], "minutes": max(1, TIMEOUTS[kind] // 60)}
+    if kind == "reflect":  # a shared turn isn't a question; nobody needs to ask again
+        return "这一轮没评成：%s。" % why.format(**words)
+    return "这一条没答成：%s。%s。" % (why.format(**words), then.format(**words))
 
 
 def send_daily_summary():

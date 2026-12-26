@@ -22,9 +22,11 @@ ASK_WAIT_SECONDS = 600
 
 
 def ask(question, wait, from_menu):
-    from breglib.mailbox import send, wait_for_reply
+    from breglib.mailbox import MAX_ASK_CHARS, send, wait_for_reply
     from breglib.record import split_record
 
+    if len(question) > MAX_ASK_CHARS:  # an older peer cuts off the rest without saying so, so say it here
+        print("问题有 %d 字，超过 %d 字，对方的代理看不全。" % (len(question), MAX_ASK_CHARS), file=sys.stderr)
     via = {"via": "menu bar"} if from_menu else {"via": "command"}
     name = send("q", question, question, "question", via)
     if not wait:

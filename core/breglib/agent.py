@@ -52,6 +52,18 @@ TASKS = {
 写法（简体中文，平常话，不超过 400 字）：今天定了什么；做出了什么；卡在哪、在等谁；想请对方知道或做的。没有内容的一项不写。""",
 }
 
+# Why a run gave no answer, from what the two CLIs print. Matched on the whole output before it's cut down for the
+# log: the telling line often comes first, followed by a long trace. Codex writes a curly apostrophe, Claude a
+# straight one. Order matters: the rate-limit notice says "usage limit" too.
+FAILURES = (
+    ("busy", ("not your usage limit", "temporarily limiting requests")),
+    ("quota", ("hit your limit", "hit your usage limit", "hit your monthly spend limit")),
+    (
+        "login",
+        ("not logged in", "oauth token revoked", "failed to authenticate", "access token could not be refreshed"),
+    ),
+)
+
 # How much of the memory index to hand over, per folder and in total. Claude Code loads about the same by itself
 MEMORY_LINES, MEMORY_CHARS, MEMORY_TOTAL_CHARS = 200, 12_000, 30_000
 
@@ -196,8 +208,9 @@ def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env
     except ValueError:
         reply = {}
     answer = (reply.get("result") or "").strip()
-    if result.returncode != 0 or reply.get("is_error") or not answer:
-        raise RuntimeError((answer or result.stderr or result.stdout).strip()[-200:] or "代理没有给出内容")
+    failed = result.returncode != 0 or reply.get("is_error")
+    if failed or not answer:
+        _fail((answer or result.stderr or result.stdout) if failed else "", text)
     usage = reply.get("modelUsage") or {}
     model = max(usage, key=lambda m: usage[m].get("outputTokens", 0)) if usage else choice["model"]
     return answer, model
@@ -223,8 +236,8 @@ def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env)
         permissions = codex_permissions(scope, history, copies)
         check_lock([binary, "sandbox", *permissions, "-P", PROFILE], "Codex")
         command = _codex_command(binary, choice, permissions, scope, output)
-        command.append(system_prompt + _scope_note(scope, history, copies) + "\n\n" + text)
-        result = process.run(command, timeout, env=env)
+        prompt = system_prompt + _scope_note(scope, history, copies) + "\n\n" + text
+        result = process.run(command + [prompt], timeout, env=env)
         answer = ""
         if os.path.exists(output):
             with open(output, encoding="utf-8", errors="ignore") as file:
@@ -234,8 +247,18 @@ def _run_codex(config, binary, choice, system_prompt, scope, text, timeout, env)
         if os.path.exists(output):
             os.remove(output)
     if result.returncode != 0 or not answer:
-        raise RuntimeError((result.stderr or result.stdout).strip()[-200:] or "代理没有给出内容")
+        # Codex echoes the prompt, so leave it out when matching
+        _fail((result.stderr or result.stdout) if result.returncode else "", prompt)
     return answer, choice["model"] or "Codex 默认"
+
+
+def _fail(output, prompt):
+    output = output.strip()
+    if not output:
+        raise process.Failed("empty", "代理没有给出内容")
+    text = output.replace(prompt, "").lower().replace("\u2019", "'")
+    reason = next((reason for reason, signs in FAILURES if any(sign in text for sign in signs)), "other")
+    raise process.Failed(reason, output[-200:])
 
 
 def _codex_command(binary, choice, permissions, scope, output):

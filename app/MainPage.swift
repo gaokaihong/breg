@@ -126,7 +126,25 @@ struct MainPage: View {
             return (store.peerStatusText, false)
         }
     }
+    /// Matches MAX_ASK_CHARS in core/breglib/mailbox.py. Counted in Unicode scalars, as Python counts them.
+    static let maxAsk = 8000
+    var askLength: Int { q.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count }
     var ask: some View {
+        VStack(alignment: .leading, spacing: ui(4)) {
+            askField
+            // Said before sending: a peer on an older version cuts off the rest and doesn't say so
+            if askLength > Self.maxAsk {
+                Text(
+                    store.t(
+                        "有 \(askLength) 字，超过 \(Self.maxAsk) 字，\(store.peer) 那边的代理看不全。最好删短再发。",
+                        "\(askLength) characters, over \(Self.maxAsk): \(store.peer)'s agent won't see all of it. Shorten it if you can."
+                    )
+                ).font(.system(size: pt(11))).foregroundStyle(Palette.signalText)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, ui(4))
+            }
+        }
+    }
+    var askField: some View {
         HStack(spacing: ui(6)) {
             TextField(store.t("问 \(store.peer) 那一侧一句", "Ask \(store.peer)'s side"), text: $q, axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: pt(13))).lineLimit(1...5).onSubmit(send)

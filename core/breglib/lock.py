@@ -54,9 +54,9 @@ def check_lock(prefix, agent):
         return process.run([*prefix, *command], 30).returncode == 0
 
     if not can("/bin/cat", practice + "/note.txt"):
-        raise RuntimeError("%s 读不到开放的文件夹，可能版本太旧，请更新 %s" % (agent, agent))
+        raise process.Failed("lock", "%s 读不到开放的文件夹，可能版本太旧，请更新 %s" % (agent, agent))
     if can("/bin/cat", outside) or can("/bin/cat", practice + "/.env"):
-        raise RuntimeError("%s 没有锁在开放范围里，这一条不答" % agent)
+        raise process.Failed("lock", "%s 没有锁在开放范围里，这一条不答" % agent)
 
 
 # ---------- Claude Code ----------
@@ -66,7 +66,7 @@ def claude_sandbox(scope, history, hidden, unlocked, binary):
     """Command prefix that puts Claude Code in the macOS sandbox. The last matching rule wins. Only file contents are
     gated, not metadata, or path lookups would fail."""
     if not os.path.exists(SANDBOX):
-        raise RuntimeError("这台 Mac 上没有 sandbox-exec，锁不住开放范围，这一条不答")
+        raise process.Failed("lock", "这台 Mac 上没有 sandbox-exec，锁不住开放范围，这一条不答")
     home = os.path.realpath(os.path.expanduser("~"))
     rules = ["(version 1)", "(allow default)"]
     rules.append('(deny file-read-data (subpath %s) (subpath "/Volumes") (subpath "/Users"))' % _quote(home))

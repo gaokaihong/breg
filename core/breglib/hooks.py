@@ -16,12 +16,13 @@ import time
 from breglib.access import find_item, is_conversation_shared
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
-from breglib.mailbox import is_quiet, read_text, send, wait_for_reply
+from breglib.mailbox import is_quiet, read_text, send, shorten, wait_for_reply
 from breglib.record import conversation_title, describe_turn, split_record, was_automatic
 
 EVENTS = {"UserPromptSubmit": "hook-prompt", "Stop": "hook-stop"}
 MIN_PROMPT_CHARS = 10  # anything shorter is mostly "ok" or "go on", not worth the peer's quota
-MAX_PROMPT_CHARS = 8000
+# Leaves room for the headings and the conversation's name, so the answering side doesn't have to cut it again
+MAX_PROMPT_CHARS = 7600
 # The harness feeds its own messages through the same hook as the user's. These aren't the user talking
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>\s*", re.S)
 AUTOMATIC = ("<task-notification>", "Another Claude session sent a message:")
@@ -49,7 +50,7 @@ def on_prompt(payload):
         file.write(prompt)  # saved for "after" mode
 
     if config["mode"] == "before" and _worth_sending(prompt):
-        body = "## 本人对自己的代理说的\n\n" + prompt[:MAX_PROMPT_CHARS]
+        body = "## 本人对自己的代理说的\n\n" + shorten(prompt, MAX_PROMPT_CHARS)[0]
         name = send("r", prompt[:16], body, "before", describe_turn(payload, config["harness"]))
         _remember_sent(name, session)
         wait_for_reply("c", name, WAIT_SECONDS)
@@ -70,8 +71,8 @@ def on_stop(payload):
     prompt = read_text(_prompt_path(session)) or ""
     answer = (payload.get("last_assistant_message") or "").strip()
     if answer and _worth_sending(prompt) and not was_automatic(payload, prompt):
-        half = MAX_PROMPT_CHARS // 2
-        body = "## 本人对自己的代理说的\n\n%s\n\n## 代理最后的回答\n\n%s" % (prompt[:half], answer[:half])
+        said, answered = (shorten(text, MAX_PROMPT_CHARS // 2)[0] for text in (prompt, answer))
+        body = "## 本人对自己的代理说的\n\n%s\n\n## 代理最后的回答\n\n%s" % (said, answered)
         _remember_sent(send("r", prompt[:16], body, "after", describe_turn(payload, config["harness"])), session)
 
 
@@ -155,9 +156,10 @@ def _collect_comments(config, session):
         text = read_text(os.path.join(config["box"], "c", config["peer"], name))
         if text is None:
             continue
-        _, reply = split_record(text)
+        record, reply = split_record(text)
         given.add(name)
-        if not is_quiet(reply):
+        # Only what an agent actually said. "Couldn't comment" or "hit the daily cap" is for the app, not our agent
+        if record.get("model") and not is_quiet(reply):
             comments.append(reply)
     write_json(path, sorted(given)[-KEEP_RECORDS:])
     return "\n\n---\n\n".join(comments)
