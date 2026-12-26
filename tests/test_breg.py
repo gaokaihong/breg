@@ -1710,6 +1710,31 @@ print(m.earlier_exchanges(m.load_config(), "20260101-020000_b.md",
         )
         self.assertIn("[decided]", self.prompt(self.ann, "OK").stdout)
 
+    def test_simultaneous_prompts_claim_a_comment_only_once(self):
+        self.ann.set(mode="after")
+        result = self.ann.python("""
+from concurrent.futures import ThreadPoolExecutor
+import threading
+from breglib import config, mailbox, hooks
+c = config.load_config()
+mailbox._write(c["box"] + "/c/bob/one.md", '---\\nmodel: "m"\\n---\\nComment')
+hooks._remember_sent("one.md", "session")
+barrier, read = threading.Barrier(2), hooks.read_json
+def together(path, default):
+    value = read(path, default)
+    if path.endswith("given.json"):
+        # Without the lock both readers can reach this point with an empty list.
+        try:
+            barrier.wait(timeout=0.5)
+        except threading.BrokenBarrierError:
+            pass
+    return value
+hooks.read_json = together
+with ThreadPoolExecutor(max_workers=2) as pool:
+    print(list(pool.map(lambda _: hooks._collect_comments(c, "session"), range(2))).count("Comment"))
+""")
+        self.assertEqual(result, "1")
+
     def test_comments_that_do_not_fit_come_with_the_next_turn(self):
         names = ["20260101-01000%d_x.md" % i for i in range(3)]
         os.makedirs(os.path.join(self.ann.box, "c/bob"))

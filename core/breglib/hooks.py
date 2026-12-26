@@ -208,23 +208,25 @@ def _remember_sent(name, session):
 
 def _collect_comments(config, session):
     """Comments on this conversation that have arrived but our agent hasn't seen yet."""
-    path = run_path("given.json")
-    given, comments = set(read_json(path, [])), []
-    for name, owner in read_json(run_path("sent.json"), {}).items():
-        if owner != session or name in given:
-            continue
-        text = read_text(os.path.join(config["box"], "c", config["peer"], name))
-        if text is None:
-            continue
-        record, reply = split_record(text)
-        # Only what an agent actually said. "Couldn't comment" or "hit the daily cap" is for the app, not our agent
-        if record.get("model") and not is_quiet(record, reply):
-            if comments and len(BETWEEN.join([*comments, reply])) > MAX_COMMENTS_CHARS:
-                break  # the rest comes with the next turn
-            comments.append(reply)
-        given.add(name)
-    write_json(path, sorted(given)[-KEEP_RECORDS:])
-    return shorten(BETWEEN.join(comments), MAX_COMMENTS_CHARS)[0]
+    # Two sessions can read at once. An atomic rename alone would lose the other reader's receipt.
+    with FileLock("given"):
+        path = run_path("given.json")
+        given, comments = set(read_json(path, [])), []
+        for name, owner in read_json(run_path("sent.json"), {}).items():
+            if owner != session or name in given:
+                continue
+            text = read_text(os.path.join(config["box"], "c", config["peer"], name))
+            if text is None:
+                continue
+            record, reply = split_record(text)
+            # Only what an agent actually said. "Couldn't comment" or "hit the daily cap" is for the app, not our agent
+            if record.get("model") and not is_quiet(record, reply):
+                if comments and len(BETWEEN.join([*comments, reply])) > MAX_COMMENTS_CHARS:
+                    break  # the rest comes with the next turn
+                comments.append(reply)
+            given.add(name)
+        write_json(path, sorted(given)[-KEEP_RECORDS:])
+        return shorten(BETWEEN.join(comments), MAX_COMMENTS_CHARS)[0]
 
 
 # ---------- Installing and removing hooks ----------
