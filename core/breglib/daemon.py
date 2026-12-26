@@ -196,7 +196,12 @@ class Daemon:
     def _respond_all(self, jobs):
         for job in jobs:
             try:
-                respond(*job)
+                # Earlier replies in this batch can take minutes. Let the next poll collect newly stale turns.
+                config = load_config()
+                if not config["connected"] or not config["accept"]:
+                    return
+                if not is_stale(config, *job):
+                    respond(*job)
             except Exception as error:
                 self.retry_at[job[0]] = time.time() + RETRY_AFTER
                 log("Couldn't send %s: %s" % (job[0], error))

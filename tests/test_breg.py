@@ -1388,6 +1388,52 @@ class BregTest(unittest.TestCase):
         self.assertEqual(update()[0], "Installing")
         self.assertEqual(subprocess.run(kept, capture_output=True, text=True).stdout, "mine", "nothing gets lost")
 
+    def test_fresh_batch_members_reach_the_responder(self):
+        self.bob.python("""
+from breglib import daemon as d, mailbox as m
+from unittest.mock import Mock
+d.respond = Mock()
+d.Daemon()._respond_all([("One", "a", m.CHANNELS[0]), ("Two", "b", m.CHANNELS[0])])
+assert d.respond.call_count == 2
+""")
+
+    def test_check_age_when_a_queued_turn_is_about_to_start(self):
+        self.bob.python("""
+from pathlib import Path
+from breglib import daemon as d, mailbox as m
+from breglib.config import CONFIG_PATH
+c = d.load_config()
+path = Path.home() / "turn.md"
+path.write_text('---\\nsent_at: "2020-01-01T00:00:00+00:00"\\n---\\n\\nTurn')
+jobs = [("One", "a", m.CHANNELS[0]), (path.name, path, m.CHANNELS[1])]
+d.write_json(CONFIG_PATH, dict(c, expire={"on": False}))
+calls = []
+def reply(name, *args):
+    calls.append(name)
+    d.write_json(CONFIG_PATH, c)  # turn the age limit back on during the first answer
+d.respond = reply
+d.Daemon()._respond_all(jobs)
+assert calls == ["One"], calls
+""")
+
+    def test_reconsider_a_stale_batch_if_the_owner_changes_the_limit_or_stops(self):
+        self.bob.python("""
+from pathlib import Path
+from breglib import responder as r, mailbox as m
+from breglib.config import CONFIG_PATH
+from unittest.mock import Mock
+c = r.load_config()
+path = Path.home() / "turn.md"
+path.write_text('---\\nsent_at: "2020-01-01T00:00:00+00:00"\\n---\\n\\nTurn')
+job = (path.name, path, m.CHANNELS[1])
+assert r.is_stale(c, *job)
+r.publish = Mock()
+for change in [{"accept": False}, {"expire": {"on": False}}]:
+    r.write_json(CONFIG_PATH, dict(c, **change))
+    r.skip_stale([job])
+r.publish.assert_not_called()
+""")
+
     def test_stale_turns_are_closed_without_calling_the_agent(self):
         old = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 30 * 3600))
         fresh = time.strftime("%Y-%m-%dT%H:%M:%S+13:00", time.gmtime(time.time() - 60 + 13 * 3600))
