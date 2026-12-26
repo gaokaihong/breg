@@ -7,7 +7,7 @@ import shutil
 import threading
 
 from breglib import process
-from breglib.access import branch, claude_history, claude_slug, reach
+from breglib.access import branch, claude_history, claude_slug
 from breglib.codex_threads import installed_skills, sync_history
 from breglib.config import HOME, log, read_json, run_path
 from breglib.keyfiles import clear_copies, copy_out, unlocked_files
@@ -93,9 +93,9 @@ CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 def ask_agent(kind, text, timeout, config, allowed):
     """One agent run. Returns (answer, model actually used); raises RuntimeError if there's no answer, and Stopped if
-    `allowed()` turns false on the way. `config` is the one `allowed` was made from, so both mean the same scope."""
+    `allowed()` turns false on the way. Use the original permission for both the lock and any later checks."""
     binary = find_binary(config)
-    scope = reach(config)
+    scope = allowed.scope
     if not scope["read"]:
         raise RuntimeError("No folder is open")
     env = {**os.environ, AGENT_MARK: "1", "PATH": agent_path(binary)}
