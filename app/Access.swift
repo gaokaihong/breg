@@ -23,7 +23,8 @@ struct Place {
 /// subfolder is just another entry with `on: false`.
 extension Store {
     private var items: [JSON] { value("access") as? [JSON] ?? [] }
-    private func save(_ items: [JSON]) { set("access", items) }
+    @discardableResult
+    private func save(_ items: [JSON]) -> Bool { set("access", items) }
     private func path(_ item: JSON) -> String { item["path"] as? String ?? "" }
     private func flag(_ item: JSON, _ key: String) -> Bool { (item[key] as? NSNumber)?.boolValue ?? false }
 
@@ -105,17 +106,20 @@ extension Store {
         save(items.filter { self.path($0) != path && !(self.path($0).hasPrefix(path + "/") && !flag($0, "on")) })
     }
     func addRepository(_ text: String) -> Bool {
+        func invalid() -> Bool {
+            say(t("That doesn't look like a repository address"))
+            return false
+        }
         var url = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let isFull = url.contains("://") || url.range(of: #"^[\w.-]+@?[\w.-]*:"#, options: .regularExpression) != nil
         if !isFull { url = "https://" + url }
         let parts = url.split(whereSeparator: { "/:".contains($0) }).map(String.init)
-        guard parts.count >= 3, !url.contains(" "), !url.hasPrefix("-"), let last = parts.last else { return false }
+        guard parts.count >= 3, !url.contains(" "), !url.hasPrefix("-"), let last = parts.last else { return invalid() }
         let name = last.hasSuffix(".git") ? String(last.dropLast(4)) : last
-        guard !name.isEmpty, !name.hasPrefix(".") else { return false }
+        guard !name.isEmpty, !name.hasPrefix(".") else { return invalid() }
         let copy = home + "/repos/" + parts[parts.count - 2] + "_" + name
         let rest = items.filter { path($0) != copy }
-        save(rest + [["path": copy, "url": url, "on": true, "listen": false, "history": false]])
-        return true
+        return save(rest + [["path": copy, "url": url, "on": true, "listen": false, "history": false]])
     }
 
     // Closed entries nested inside an open place

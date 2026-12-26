@@ -182,6 +182,7 @@
 "wk" = "周";
 
 /* app/Store.swift */
+"Couldn't save settings. Check config.json and try again" = "没能保存设置，请检查 config.json 后再试";
 "%@ didn't start, so the previous version was restored" = "%@ 没装成，已退回原来的版本";
 "Not checked yet" = "还没检查过";
 "Up to date, checked %@" = "已经是最新，%@查过";

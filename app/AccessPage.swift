@@ -70,9 +70,7 @@ struct AccessPage: View {
         }
     }
     private func addRepository() {
-        guard store.addRepository(address) else {
-            return store.say(store.t("That doesn't look like a repository address"))
-        }
+        guard store.addRepository(address) else { return }
         address = ""
         isAddingRepository = false
     }

@@ -66,22 +66,40 @@ final class Store: ObservableObject {
         for k in path.split(separator: ".") { cur = (cur as? JSON)?[String(k)] }
         return cur
     }
-    func set(_ path: String, _ v: Any) {
+    @discardableResult
+    func set(_ path: String, _ v: Any) -> Bool {
         func put(_ d: JSON, _ ks: ArraySlice<String>) -> JSON {
             var d = d
             let k = ks.first!
             d[k] = ks.count == 1 ? v : put(d[k] as? JSON ?? [:], ks.dropFirst())
             return d
         }
-        conf = put(conf, path.split(separator: ".").map(String.init)[...])
-        applySize()
-        if frozen { return }
-        if let data = try? JSONSerialization.data(
-            withJSONObject: conf, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        {
-            try? data.write(to: URL(fileURLWithPath: home + "/config.json"), options: .atomic)
+        let next = put(conf, path.split(separator: ".").map(String.init)[...])
+        // The daemon trusts the file. Never show a switch as off or install hooks for a change it won't see.
+        guard frozen || writeSettings(next) else {
+            confStamp = .distantPast
+            reload()
+            say(t("Couldn't save settings. Check config.json and try again"))
+            return false
         }
-        onChange?()
+        conf = next
+        applySize()
+        if !frozen { onChange?() }
+        return true
+    }
+    private func writeSettings(_ next: JSON) -> Bool {
+        let url = URL(fileURLWithPath: home + "/config.json")
+        do {
+            // Another writer may have disconnected since the last reload. Don't replace their newer settings.
+            let current = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+            guard current as? NSDictionary == conf as NSDictionary else { return false }
+            let data = try JSONSerialization.data(
+                withJSONObject: next, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
     private func applySize() { Metrics.size = Metrics.Size(rawValue: str("size", "medium")) ?? .medium }
     func str(_ p: String, _ d: String = "") -> String { value(p) as? String ?? d }
@@ -235,7 +253,7 @@ final class Store: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if self.toast == s { self.toast = nil } }
     }
     func setMode(_ m: String) {
-        set("mode", m)
+        guard set("mode", m) else { return }
         if m != "ask" && !hooksOn {
             run(["hooks", "install"]) { ok, s in
                 self.say(
