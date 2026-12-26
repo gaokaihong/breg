@@ -91,11 +91,18 @@ start_all() {
   register serve true /usr/bin/python3 "$home_dir/core/breg.py" serve
   register app false "$app"
 }
-# The daemon reported in and the app is still running
+# A first report alone can come from a daemon that died on its first turn. Wait for another replacement
+# of state.json within the same startup window, with both jobs still registered and the menu running.
 is_up() {
+  local last= current
   for _ in {1..20}; do
     sleep 1
-    [[ -f "$home_dir/state.json" ]] && launchctl print "$domain/app.breg.app" | grep -q "state = running" && return 0
+    current=$(stat -f '%i-%m' "$home_dir/state.json" 2>/dev/null) || continue
+    if [[ -n "$last" && "$current" != "$last" ]] && launchctl print "$domain/app.breg.serve" >/dev/null 2>&1 &&
+       launchctl print "$domain/app.breg.app" | grep -q "state = running"; then
+      return 0
+    fi
+    last=$current
   done
   return 1
 }
