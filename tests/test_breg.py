@@ -361,6 +361,27 @@ class BregTest(unittest.TestCase):
         self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "All done."})
         self.assertIn(CHINESE[:10], self.ann.read("r/bob"))
 
+    def test_a_shared_turn_hides_a_key_seen_in_the_prompt_even_after_rotation(self):
+        path = os.path.join(self.ann.work, ".env")
+        self.ann.set(mode="after", unlocked=[path])
+        with open(path, "w") as file:
+            file.write("PASSWORD=fixtureBefore")
+        self.prompt(self.ann, "Use fixtureBefore only on the development server for this task.")
+        with open(path, "w") as file:
+            file.write("PASSWORD=fixtureAfter")
+        self.ann.run(
+            "hook-stop-send",
+            payload={"session_id": "s1", "last_assistant_message": "Replaced fixtureBefore with fixtureAfter."},
+        )
+        body = self.bob.read("r/bob")
+        self.assertIn("development server", body)
+        self.assertIn("Replaced", body)
+        subject = subprocess.check_output(["git", "-C", self.bob.box, "log", "-1", "--format=%s"], text=True)
+        for part in [body, self.bob.files("r/bob")[0], subject]:
+            with self.subTest(part=part):
+                self.assertNotIn("fixtureAfter", part)
+                self.assertNotIn("fixtureBefore", part)
+
     def test_a_short_turn_that_got_through_gets_a_comment(self):
         body = "## What I said to my agent\\n\\nUse text codes"
         self.ann.python('from breglib.mailbox import send; send("r", "short", "%s", "before")' % body)

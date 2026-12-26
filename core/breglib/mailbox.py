@@ -502,7 +502,7 @@ def earlier_exchanges(config, name, asked, channel, scan=60):
         sent_reply = git("show", "origin/main:" + key, check=False)
         if sent_reply.returncode:
             continue
-        reply_record, reply = split_reply(_visible_text(sent_reply.stdout))
+        reply_record, reply = split_reply(visible_text(sent_reply.stdout))
         if reply_record.get("model") and reply and not is_quiet(reply_record, reply):
             found.append((max(0, age), source.kind, ask, reply))
     return found[::-1]
@@ -527,12 +527,12 @@ def read_text(path):
 
     try:
         with open(path, encoding="utf-8", errors="ignore") as file:
-            return _visible_text(file.read())
+            return visible_text(file.read())
     except OSError:
         return None
 
 
-def _visible_text(text):
+def visible_text(text):
     def note(comment):
         return "[a hidden comment, %d characters, not shown to the agent]" % len(comment.group(1).strip())
 

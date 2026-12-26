@@ -17,9 +17,9 @@ import time
 from breglib.access import find_item, is_conversation_shared, permission
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
-from breglib.mailbox import SENT, is_quiet, read_text, send, shorten, wait_for_reply
+from breglib.mailbox import SENT, is_quiet, read_text, send, shorten, visible_text, wait_for_reply
 from breglib.record import conversation_title, describe_turn, split_reply, was_automatic
-from breglib.redact import redact
+from breglib.redact import known_secrets, redact
 
 EVENTS = {"UserPromptSubmit": "hook-prompt", "Stop": "hook-stop"}
 # Anything shorter is mostly "ok" or "go on", not worth the peer's quota. Bytes rather than characters, because ten
@@ -56,7 +56,7 @@ def on_prompt(payload):
     # By the time Stop fires the source line can be far outside the transcript tail. Check at both ends.
     share = _worth_sending(prompt) and not was_automatic(payload, prompt)
     if config["mode"] == "after" and share:
-        _save_prompt(payload, prompt)
+        _save_prompt(payload, prompt, config)
     if config["mode"] == "before" and share:
         # Shortening first can separate a credential from the label that identifies it.
         body = "## What I said to my agent\n\n" + shorten(redact(prompt, config), MAX_PROMPT_CHARS)[0]
@@ -82,12 +82,19 @@ def on_stop(event):
     allowed = _share_permission(config, session, payload.get("cwd"))
     if not allowed:
         return
+    before = []
+    if isinstance(prompt, list):
+        prompt, spans = prompt
+        before = [prompt[start:end] for start, end in spans]
     answer = (payload.get("last_assistant_message") or "").strip()
     if answer and _worth_sending(prompt) and not was_automatic(payload, prompt):
-        said, answered = (shorten(redact(text, config), MAX_PROMPT_CHARS // 2)[0] for text in (prompt, answer))
+        prompt = redact(prompt, config, before)
+        said, answered = (shorten(text, MAX_PROMPT_CHARS // 2)[0] for text in (prompt, redact(answer, config, before)))
         body = "## What I said to my agent\n\n%s\n\n## What my agent said in the end\n\n%s" % (said, answered)
         # Not kept if it can't go out now: nobody wants to find out later that what they said offline was sent after all
         about = describe_turn(payload, config["harness"])
+        if before:
+            about = {key: redact(value, config, before) for key, value in about.items()}
         name, outcome = send("r", prompt, body, "after", about, keep=False, allowed=allowed)
         if outcome.state == SENT:
             _remember_sent(name, session)
@@ -159,15 +166,27 @@ def _prompt_path(payload):
     return run_path("prompt_%s.txt" % key)
 
 
-def _save_prompt(payload, prompt):
+def _save_prompt(payload, prompt, config):
+    # A value in the prompt can be replaced in its file before Stop. Save only its position in the
+    # original text, never any other keys. Keep the original for the transcript's source check.
+    prompt = visible_text(prompt)
+    spans = []
+    for secret in known_secrets(config):
+        at = prompt.find(secret)
+        if at >= 0:
+            spans.append((at, at + len(secret)))
     with FileLock("prompts"):
         # A cancelled turn may never send Stop. Retire its private copy with the session list.
         oldest = time.time() - KEEP_SESSIONS_DAYS * 86400
         for name in os.listdir(run_path("")):
-            if re.fullmatch(r"prompt_[0-9a-f]{64}\.txt", name) and os.path.getmtime(run_path(name)) < oldest:
+            if re.fullmatch(r"prompt_[0-9a-f]{64}\.txt(?:\.json)?", name) and os.path.getmtime(run_path(name)) < oldest:
                 os.remove(run_path(name))
-        with open(_prompt_path(payload), "w", encoding="utf-8") as file:
-            file.write(prompt)
+        path = _prompt_path(payload)
+        if spans:
+            write_json(path + ".json", [prompt, spans])
+        else:
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(prompt)
 
 
 def _take_prompt(payload):
@@ -176,6 +195,10 @@ def _take_prompt(payload):
         return ""
     path = _prompt_path(payload)
     with FileLock("prompts"):
+        if os.path.exists(path + ".json"):
+            saved = read_json(path + ".json", "")
+            os.remove(path + ".json")
+            return saved
         prompt = read_text(path)
         if prompt is not None:
             os.remove(path)
