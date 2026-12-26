@@ -1060,6 +1060,16 @@ assert step["text"] not in _as_text({"cwd": "/", "turns": [{"items": [step]}]})
         self.bob.python(self.DELIVER)
         self.assertEqual(len(self.ann.files("a/bob")), 1)
 
+    def test_a_withdrawn_answer_has_no_receipt(self):
+        self.bob.set(accept=False)
+        state = self.bob.python("""
+from breglib import access, mailbox
+allowed = access.permission(dict(mailbox.load_config(), accept=True), "connected", "accept")
+print(mailbox.publish({"a/bob/closed.md": "withdrawn"}, "answer", allowed).state)
+""")
+        self.assertEqual(state, "refused")
+        self.assertEqual(self.ann.files("a/bob"), [])
+
     def test_a_waiting_answer_is_dropped_once_its_folder_is_closed(self):
         self.ann.run("ask", "How long is the lease?")
         self.refuse_pushes(True)
@@ -1469,7 +1479,7 @@ assert m._free_name("same", "q/bob") == "stamp_same-7-3.md"
     def test_waiting_questions_cannot_collide_on_a_mac_volume(self):
         names = self.ann.python("""
 from breglib import mailbox as m
-m.deliver = lambda: None  # all still in the queue when choosing the next name
+m._hand_over = lambda *args: None  # all still in the queue when choosing the next name
 m.new_name = lambda title: "20260101-000000_" + title + ".md"
 for text in ("Plan", "plan", "caf\\u00e9", "cafe\\u0301"):
     print(m.send("q", text, text, "question")[0])

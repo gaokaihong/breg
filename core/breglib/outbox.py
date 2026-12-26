@@ -14,8 +14,6 @@ import time
 from breglib.access import Permission
 from breglib.config import log, read_json, run_path, write_json
 
-_dropped = set()
-
 
 def put(files, message, allowed=None, until=None):
     """files is {path in the mailbox: content}. Returns the item's id. `until` is for what must go out now or not at all:
@@ -54,15 +52,19 @@ def drop_what_is_no_longer_allowed(batch):
         if is_late or (item["under"] and not Permission.load(item["under"])()):
             why = "This couldn't go out in time" if is_late else "Permission was taken back before this went out"
             log("%s, so it won't: %s" % (why, name))
-            _dropped.add(name)
             remove(name)
             del batch[name]
             changed = True
     return changed
 
 
-def was_dropped(item):
-    return item in _dropped
+def pending(item):
+    # An unreadable queue file hasn't been acknowledged. Do not confuse it with a missing file.
+    try:
+        os.stat(_path(item))
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def _folder():
