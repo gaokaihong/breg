@@ -112,6 +112,7 @@ def _git_failure(output):
 
 def pull():
     with FileLock("box"):
+        _connected()  # the switch can change while another writer holds the lock
         _sync()
 
 
@@ -409,13 +410,16 @@ def send(inbox, title, body, kind, about=None, keep=True, allowed=None):
 
 def wait_for_reply(outbox, name, seconds):
     """Wait for the peer's reply. Returns None on timeout; a late reply still shows up in the app."""
-    config = load_config()
+    config = _connected()
     path = os.path.join(config["box"], outbox, config["peer"], name)
-    deadline = time.time() + seconds
-    while time.time() < deadline:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
         if os.path.exists(path):
+            _connected()
             return read_text(path)
         time.sleep(3)
+        # CLI and hook waits run in their own processes. Stopping the daemon's poll cannot stop these.
+        _connected()
         try:
             pull()
         except RuntimeError:

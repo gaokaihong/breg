@@ -1921,6 +1921,41 @@ print(m.earlier_exchanges(m.load_config(), "20260101-020000_b.md",
         self.assertIn("No comment on this turn: bob's agent isn't signed in", self.ann.read("c/bob"))
         self.assertEqual(self.prompt(self.ann, "OK").stdout, "", "the app shows it; our agent has no use for it")
 
+    def test_waiting_finds_an_answer_already_here(self):
+        answer = self.ann.python("""
+from breglib import mailbox as m
+m._write(m.load_config()["box"] + "/a/bob/ready.md", "ready")
+print(m.wait_for_reply("a", "ready.md", 5))
+""")
+        self.assertEqual(answer, "ready")
+
+    def test_a_wait_in_progress_stops_fetching_on_disconnect(self):
+        output = self.ann.python("""
+from breglib import config as c, mailbox as m
+def disconnect(seconds):
+    c.write_json(c.CONFIG_PATH, dict(c.load_config(), connected=False))
+def pull():
+    print("fetched after disconnect")
+    m._write(c.load_config()["box"] + "/a/bob/late.md", "late")
+m.time.sleep, m.pull = disconnect, pull
+try:
+    print(m.wait_for_reply("a", "late.md", 5))
+except RuntimeError as error:
+    print(error)
+""")
+        self.assertNotIn("fetched", output)
+        self.assertIn("switched off", output)
+
+    def test_a_clock_jump_does_not_expire_a_reply_wait(self):
+        result = self.ann.python("""
+from breglib import mailbox as m
+m._write(m.load_config()["box"] + "/a/bob/ready.md", "ready")
+ticks = iter((100, 7200))
+m.time.time = lambda: next(ticks)
+print(m.wait_for_reply("a", "ready.md", 5))
+""")
+        self.assertEqual(result, "ready")
+
     def test_the_asker_hears_plainly_when_the_mailbox_cannot_be_reached(self):
         remote = os.path.join(self.temp.name, "mailbox.git")
         os.rename(remote, remote + ".moved")
