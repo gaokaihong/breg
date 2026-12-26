@@ -1466,11 +1466,37 @@ outbox.put({"a/bob/history.md": "from the subfolder"}, "answer", permission(load
         )
         self.assertEqual(self.bob.python(code).split(), ["[]", "[]", "[]"], "the parent isn't launchd here")
 
+    def test_recheck_a_stray_identity_before_signalling(self):
+        self.bob.python("""
+from breglib import process as p
+signals = []
+p.os.kill = lambda pid, sig: signals.append(pid)
+p.time.sleep = lambda _: None
+p._strays = lambda: [(10, 2), (11, 0), (12, 3)] if not signals else []
+p._look = lambda pid: (1, {10: 9, 11: 0, 12: 3}[pid])
+p.sweep(set())
+assert signals == [12], signals
+""")
+
+    def test_the_sweep_limit_covers_all_rounds(self):
+        self.bob.python("""
+from breglib import process as p
+signals = []
+p.os.kill = lambda pid, sig: signals.append(pid)
+p.time.sleep = lambda _: None
+p.MAX_STRAYS = 2
+p._strays = lambda: [(10, 1), (11, 1)] if not signals else [(12, 1)]
+p._look = lambda _: (1, 1)
+p.sweep(set())
+assert sorted(signals) == [10, 11] and (12, 1) in p._survivors, signals
+""")
+
     def test_only_what_the_run_left_behind_is_swept(self):
         """Fakes the system's answer, and records what would be killed instead of killing it."""
         code = (
             "from breglib import process\nthere, killed = %s, []\n"
             "process._strays = lambda: [item for item in there if item[0] not in killed]\n"
+            "process._look = lambda pid: (1, dict(there)[pid])\n"
             "process.os.kill = lambda pid, sign: killed.append(pid)\n"
             "process.sweep({(10, 1), (11, 1)})\nprint(sorted(killed), len(process._survivors))"
         )

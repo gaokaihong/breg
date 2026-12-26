@@ -154,24 +154,33 @@ def sweep_leftovers():
 def sweep(before):
     """Kill what the run left behind, until two looks in a row find nothing: one that keeps forking can slip past a
     single look."""
-    quiet, killed = 0, 0
+    quiet, killed = 0, set()
     for _ in range(SWEEP_ROUNDS):
         strays = set(_strays()) - before
-        if len(strays) > MAX_STRAYS:
-            log("%d programs look like leftovers. That can't be right, so none were touched" % len(strays))
+        # Count the whole sweep. A series of small batches could otherwise exceed the safety limit.
+        count = len(killed | strays)
+        if count > MAX_STRAYS:
+            if killed:
+                log("%d programs look like leftovers in total. Stopped checking at the safety limit" % count)
+            else:
+                log("%d programs look like leftovers. That can't be right, so none were touched" % count)
             break
         quiet = 0 if strays else quiet + 1
         if quiet == 2:
             break
-        for pid, _ in strays:
+        for pid, started in strays - killed:
+            # The system can reuse a PID between listing it and sending the signal. Require the same
+            # nonzero start time immediately before acting. An uncertain match stays on the warning list.
+            if not started or _look(pid)[1] != started:
+                continue
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.kill(pid, signal.SIGKILL)
-                killed += 1
+                killed.add((pid, started))
         time.sleep(0.1)
     left = set(_strays()) - before
     _survivors.update(left)
     if killed or left:
-        log("Stopped %d programs the agent left behind, %d still running" % (killed, len(left)))
+        log("Stopped %d programs the agent left behind, %d still running" % (len(killed), len(left)))
 
 
 def still_running():
