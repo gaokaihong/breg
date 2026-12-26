@@ -30,16 +30,15 @@ def ask(question, wait, from_menu):
             % (len(question), MAX_ASK_CHARS),
             file=sys.stderr,
         )
-    via = {"via": "menu bar"} if from_menu else {"via": "command"}
+    via = {"via": "menu bar" if from_menu else "command"}
     name, outcome = send("q", question, question, "question", via)
     if outcome.state == WAITING:
         print("Not sent yet. %s.\n%s" % (outcome.why, KEPT))  # the app shows the last line
     elif not wait:
         print(name)
-    if not wait:
-        return 0
-    _, answer = split_record(wait_for_reply("a", name, ASK_WAIT_SECONDS))
-    print(answer or "No answer within ten minutes. It will show up in the app when it arrives.")
+    if wait:
+        _, answer = split_record(wait_for_reply("a", name, ASK_WAIT_SECONDS))
+        print(answer or "No answer within ten minutes. It will show up in the app when it arrives.")
     return 0
 
 
