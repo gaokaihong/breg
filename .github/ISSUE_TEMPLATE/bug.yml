@@ -1,0 +1,36 @@
+name: Something doesn't work
+description: Tell us what you did and what happened.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Please take out keys, server addresses, names and anything private before you paste something.
+        If it could be used against people, [report it privately](https://github.com/gaokaihong/breg/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you do, and what happened?
+      description: And what did you expect? The troubleshooting table in the setup guide may already have it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: BREG version
+      description: Settings → General → Version
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and agent
+      placeholder: macOS 26.2, Claude Code 2.1.354
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The last lines of `~/.breg/run/breg.log`, if they say something about it. Look through them first.
+      render: text

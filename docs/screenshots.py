@@ -37,7 +37,7 @@ THREADS = [
         2,
         "reflect",
         "Switch sign-in to text-message codes only",
-        "[decided] Last week we agreed to keep passwords and use text messages for recovery only.\nMy view: check first whether users abroad get those messages at all.",
+        "**Decided:** last week we agreed to keep passwords and use text messages for recovery only.\nMy view: check first whether users abroad get those messages at all.",
         True,
     ),
     conversation(
@@ -45,7 +45,7 @@ THREADS = [
         26,
         "answer",
         "What timeout do you use for the API?",
-        "**10 seconds, with two retries.**\n- [decided] Anything over 10 seconds counts as a failure.\n- [not on record] Whether large uploads are an exception. Ask Bob.",
+        "**10 seconds, with two retries.**\n- **Decided:** anything over 10 seconds counts as a failure.\n- **Not on record:** whether large uploads are an exception. Ask Bob.",
     ),
     conversation(
         "3", 95, "answer", "When does the new version ship?", "Thursday. Two tests still have to run.", direction="in"

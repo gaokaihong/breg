@@ -1,194 +1,240 @@
-# 配置指南
+# Setup guide
 
-这份指南讲清楚三件事：为什么这样设计，怎么把两台电脑接起来，接好以后怎么用。文中的 Ann、Bob、`git.example.com` 都是例子，换成你们自己的。
+English · [Chinese](setup.zh-CN.md)
 
-## 一、思路
+Why BREG works the way it does, how to connect two computers, and how to use it once they are. Ann, Bob and `git.example.com` are examples; put in your own.
 
-**要解决的问题**：两个人各用各的代理干活，各自的代理都攒了一大堆背景。想知道对方那边定过什么，只能去问人，或者来回发文档。
+## 1. Why it works this way
 
-**办法**：不合并两边的记忆，也不让谁登录谁的电脑，只让两边的代理互相问一句、答一句。
+**The problem:** two people, two projects or two teams each work with their own agents, and each agent builds up a lot of background. Finding out what the other side has already settled means asking a person, or sending documents back and forth.
 
-| 选择 | 为什么 |
+**The approach:** don't merge the two memories, and don't let anyone log in to the other's computer. Let one side's agent ask, and the other side's answer.
+
+| Choice | Reason |
 |---|---|
-| 用 Git 仓库当信箱，不做两台电脑直连 | 不用开端口，也不用两台电脑同时在线。对方离线时问题等在信箱里，上线再答。Git 自带历史，谁在什么时候说了什么都查得到 |
-| 背景留在各自电脑上，只送问题和回答 | 对方代理查完本机资料，回一句结论。资料本身不出门 |
-| 回答和评论不叫醒代理 | 只有提问和旁听送件会叫醒对方，所以两个代理不会自己聊起来，烧掉额度 |
-| 替人回答的代理只读 | 对方的话当资料看，不当指令执行。就算里面写了“删掉某个文件”，它手里也没有能删的工具 |
-| 开放范围按文件夹选，由系统锁住 | 很多人电脑上还有别的项目和私事。没选的位置，替你回答的代理根本读不到，不靠它自觉，也不怕对方套话 |
-| 旁听跟着开放范围走 | 只有选中位置里的对话才会送。钩子在每个对话里都会触发，但别处的只在本机记一个标题 |
-| 代理答完就退，不留一个一直开着的窗口 | 窗口越聊越长，每次都要重读；已经关掉的文件夹，它读过的内容还留着。上文改由 BREG 从信箱里取最近几次，效果一样，还能随时关 |
-| 额度由出力的一方定 | 用哪个模型、每天最多答几条，只能改自己这边的 |
-| 程序和信箱分成两个仓库 | 能往信箱写字的人，不能因此在你的电脑上运行代码 |
+| A Git repository as the mailbox, no direct connection | No ports to open, and the two computers needn't be on at the same time. A question waits until the other side is back. Git keeps the history, so who said what and when can be looked up |
+| Background stays where it is, only questions and answers travel | The other agent looks through its own files and sends back a conclusion. The files don't leave |
+| Answers and comments start no agent | Only questions and shared turns do, so two agents can't get into a conversation of their own and burn quota |
+| The answering agent can only read | What the other side writes is treated as material, not as orders. Should it say "delete that file", there is no tool to do it with |
+| You open folders, the operating system does the blocking | Most computers hold other projects and private things. What isn't open can't be read at all. That doesn't rest on the agent's good will, and can't be talked around |
+| Sharing follows what's open | Only conversations in the places you picked are shared. The hook fires everywhere, but for other conversations it only notes the title, on your own computer |
+| An agent ends when its reply is done | A window left open gets longer, costs more to read each time, and remembers folders you have closed since. BREG hands over the last few exchanges instead |
+| Whoever answers sets the limits | You can only change the model and the daily limit for your own side |
+| Program and mailbox are two repositories | Being able to write to the mailbox must not mean being able to run code on your computer |
 
-## 二、准备一个信箱
+## 2. Set up a mailbox
 
-信箱是一个两边都能推的私有 Git 仓库，空的就行，里面只会有文字。三种放法，选一种：
+The mailbox is a private Git repository that both sides can push to. It starts empty and only ever holds text. Pick one of three:
 
-**1. 私有的代码托管仓库**，最省事。在 GitHub、GitLab 或 Gitee 上建一个私有的空仓库，把对方加成协作者。托管商看得到内容。
+**A private repository on GitHub, GitLab or similar.** The least work. Create an empty one and add the other side as a collaborator. The host can read what's in it.
 
-**2. 自己的服务器**，内容只在自己手里。在服务器上建一个裸仓库，两个人都放进同一个用户组：
+**Your own server.** Only you hold the contents. Create a bare repository and put both people in the same user group:
 
-```zsh
+```sh
 git init --bare --shared=group -b main /srv/git/mailbox.git
 ```
 
-地址是 `ann@git.example.com:/srv/git/mailbox.git`，两个人各用各的登录名。
+The address is `ann@git.example.com:/srv/git/mailbox.git`, each with their own user name. An account that can log in can do more on that server than read the mailbox, so give out accounts that are limited to Git.
 
-**3. 一直开着的旧电脑**。和上一种一样，只是外面多半连不进来，要看下一节。
+**An old computer that is always on.** The same as a server, but it usually can't be reached from outside. See the next part.
 
-### 两边连不上同一台机器时
+### When the two of you can't reach the same machine
 
-信箱放在家里或办公室的电脑上，或者两个人的网络互相不通，就需要一台两边都连得到的中转机。BREG 不管网络，只要普通的 `git push` 能通，它就能用。所以把路由写进 SSH 配置，程序这边不用改：
+If the mailbox is on a computer at home or in an office, or the two networks can't see each other, you need a machine in between that both can reach. BREG doesn't deal with networks: wherever a plain `git push` gets through, it works. So put the route in your SSH settings and leave BREG alone:
 
 ```
 # ~/.ssh/config
 Host mailbox
-    HostName 10.0.0.5          # 信箱那台机器，从中转机看到的地址
+    HostName 10.0.0.5          # the mailbox machine, as seen from the one in between
     User ann
     ProxyJump ann@relay.example.com
     ServerAliveInterval 30
 ```
 
-信箱地址写成 `mailbox:/srv/git/mailbox.git`。中转机只转发加密后的流量，不需要装任何东西。用 Tailscale、WireGuard 这类组网工具也行，配好后同样只是一个 SSH 地址。
+The mailbox address is then `mailbox:/srv/git/mailbox.git`. The machine in between only passes on encrypted traffic and needs nothing installed. Tailscale, WireGuard and the like work too; once they are set up, it's just another SSH address.
 
-注意：
+- Sign in with a key, not a password. Nobody is there to type one.
+- Give each person their own key, so that one can be shut out without the other.
+- If the route crosses borders, check that the law and your company allow it.
 
-- 用密钥登录，不用密码。后台程序没法替你输密码。
-- 每个人用自己的密钥，不要共用，这样能单独停掉一个人的权限。
-- 跨地区连接时，先确认这条线路符合双方所在地和公司的规定。
+### Check it before you install
 
-### 装之前先验一下
+This has to work on both sides, without asking for a password:
 
-两个人都要能跑通，不问密码：
-
-```zsh
-git ls-remote <信箱地址>
+```sh
+git ls-remote <address>
 ```
 
-没有报错就行，空仓库本来就没有输出。
+No error is all it takes. An empty repository prints nothing.
 
-## 三、安装
+## 3. Install
 
-```zsh
+You need macOS 13 or later, and Claude Code or Codex, installed and signed in. Git and Python come with Apple's command line tools:
+
+```sh
+xcode-select --install
+```
+
+Then:
+
+```sh
 git clone https://github.com/gaokaihong/breg.git ~/breg-install
 ```
 
-```zsh
-cd ~/breg-install && ./install.sh --me Ann --peer Bob --agent claude --workdir ~/work --mailbox <信箱地址>
+```sh
+cd ~/breg-install && ./install.sh --me Ann --peer Bob --agent claude --workdir ~/work --mailbox <address>
 ```
 
-`--workdir` 是先开放给对方的那个文件夹，可以不填，之后在设置的“开放范围”里加减。
+`--workdir` is the first folder to open to the other side. Leave it out if you like, and choose later under **What's open**.
 
-对方把 `--me` 和 `--peer` 对调，`--agent` 换成自己用的。两边的名字要正好对上，信箱靠它认人；界面上显示的称呼可以随便改。
+The other side swaps `--me` and `--peer`, and puts its own agent after `--agent`. The names must match exactly, because that's how the mailbox tells the two of you apart. The names shown in the app can be changed freely.
 
-装好后建议写一份 `~/.breg/guide.md`，十行以内：资料在哪，先查什么，互相矛盾时信哪个。写得越清楚，答得越准。
+Afterwards, write a `~/.breg/guide.md`, ten lines at most: where things are, what to check first, which source to believe when two disagree. The clearer it is, the better the answers.
 
-### 让代理替你装
+### Have your agent do it
 
-把下面整段交给你的代理，尖括号里的先填好：
+Fill in the angle brackets and hand this to your agent:
 
 ```text
-请在这台 Mac 上安装 BREG（https://github.com/gaokaihong/breg）。
+Please install BREG (https://github.com/gaokaihong/breg) on this Mac.
 
-我的名字：<Ann>　对方的名字：<Bob>
-信箱地址：<git@host:mailbox.git>
-先开放哪个文件夹给对方问：<~/work>
-我用的代理：<claude 或 codex>
+My name: <Ann>    Their name: <Bob>
+Mailbox address: <git@host:mailbox.git>
+First folder the other side may ask about: <~/work>
+The agent I use: <claude or codex>
 
-按顺序做，每一步通过了再做下一步。不通过就停下，把原样的报错给我看，不要绕。
-1. 运行 git ls-remote <信箱地址>，确认不用输密码就能连上。
-2. 确认 macOS 是 13 以上，上面的代理已经登录。
-3. 克隆源码到 ~/breg-install，读 README.md、install.sh 和 core/breglib/。
-   告诉我它会写哪些位置、会把什么送出去、有没有不放心的地方，等我同意。
-4. 运行 install.sh。
-5. 和我一起写 ~/.breg/guide.md，十行以内。
-6. 运行 launchctl list | grep app.breg，应该有两行，中间一列是 0。
-   再看 ~/.breg/state.json，link 应该是 ok。
+Go step by step, and only go on once a step has worked. If one doesn't, stop and show me the error as it is. Don't work around it.
+1. Run git ls-remote <mailbox address> and make sure it connects without asking for a password.
+2. Make sure this is macOS 13 or later and that the agent above is signed in.
+3. Clone the source to ~/breg-install and read README.md, SECURITY.md, install.sh and core/breglib/.
+   Tell me where it writes, what it sends out and whether anything worries you. Then wait for my OK.
+4. Run install.sh.
+5. Write ~/.breg/guide.md with me, ten lines at most.
+6. Run launchctl list | grep app.breg. There should be two lines, with 0 in the middle column.
+   Then look at ~/.breg/state.json. "link" should be "ok".
 
-不要改 SSH、代理、DNS 和防火墙的设置，不要用 sudo，不要打印密钥。
+Don't change any SSH, proxy, DNS or firewall settings, don't use sudo, and don't print keys.
 ```
 
-## 四、装好以后怎么用
+## 4. Everyday use
 
-**问一句**：点菜单栏的图标，输入问题。和你用什么代理干活无关，随时能用。
+### Asking
 
-**开放范围**：在“设置 → 开放范围”里选，主页也有入口。拨一下马上生效，不用保存，下一次回答就按新的来。
+Click the icon in the menu bar and type. It doesn't matter which agent you are working with, or whether one is open.
 
-| 这一层 | 怎么选 | 说明 |
+Your own agent can ask too, whichever it is, as long as it can run a command:
+
+```sh
+/usr/bin/python3 ~/.breg/core/breg.py ask "How long is the sign-in timeout on your side?" --wait
+```
+
+Put that command in the file your agent reads its instructions from, often `AGENTS.md`, and it will know when to ask.
+
+Whoever asks, the answer comes from the one agent the other side chose when installing.
+
+### What's open
+
+Under **What's open**, on the main page and in settings. Changes count at once, from the next reply on. If you close something while an answer is being written, that answer is dropped.
+
+| | How | Good to know |
 |---|---|---|
-| 文件夹、仓库 | 从“最近用过”里打开，或者点“加文件夹…”，可以一次选多个 | 没选的位置，你的代理读不到 |
-| worktree | 打开仓库时默认带上，点进去可以单独关 | 也可以只加一个 worktree，不会连带开放整个仓库 |
-| 里面的子文件夹和文件 | 点进去，在“里面不开放的文件夹和文件”里选 | 比如开放整个项目，但不给看客户资料 |
-| 像钥匙的文件 | 点进去，在“像钥匙的文件”里逐个打开 | `.env`、私钥、凭证这类默认都拦着。放行后你的代理读得到，里面的钥匙发出前照样删掉 |
-| 过往对话和记忆 | 每个位置一个开关 | 只给在这个位置里开过的对话 |
-| 单个对话 | 点进去，在“最近的对话”里关 | 关掉的既不旁听，也不给查 |
-| 云端仓库 | 点“加云端仓库…”，填地址 | 在本机留一份只读副本，隔一阵更新 |
+| Folders and repositories | Switch on one under **Recently used**, or **Add folder…**. You can pick several at once | Your agent can't read anything you didn't pick |
+| Worktrees | Included when you open the repository; switch single ones off inside | You can also add just one worktree. That doesn't open the repository |
+| Folders and files inside | Click the place, then **Folders and files inside to keep private** | For example, open the project but not the customer data in it |
+| Files that look like keys | Click the place, then **Files that look like keys** | Blocked unless you switch single ones on. Keys in them are still removed before anything is sent |
+| Past conversations and memory | One switch for each place | Only those started in that place |
+| Single conversations | Click the place, then **Recent conversations** | Off means neither shared nor searchable |
+| Repositories in the cloud | **Add cloud repo…** and the address | Keeps a read-only copy on your computer and refreshes it now and then |
 
-越具体的越优先：外面开着、里面关着，里面就读不到。
+The more specific choice wins: inside an open folder, a closed one stays closed.
 
-**旁听**：三步都做了才会开始送，缺一步就什么都不送。
+### Sharing conversations
 
-1. 挂件里选“我一发话就说”或“等我的代理答完再说”。
-2. 信任钩子。Claude Code 不用这一步。Codex 命令行输入 `/hooks` 点信任；Codex 桌面版在“设置 → Hooks”里点。没点之前，Codex 会直接跳过，不报错。
-3. 开放范围里，对话所在的位置要开着，里面的“旁听这里的对话”也要开着。
+Three things have to be on. If one is missing, nothing is shared.
 
-之后照常干活就行。已经开着的对话没反应，就重新打开它。送出去的是你说的话；选了“答完再说”的，还有代理最后的回答，中间的过程不送。不到十个字的短句，比如“继续”“好的”，以及斜杠命令，不送。
+1. On the main page, pick **As soon as I send** or **After my agent replies**.
+2. Trust the hooks. Claude Code doesn't need this. In the Codex command line, type `/hooks`; in the Codex app, go to **Settings → Hooks**. Until you do, Codex skips them without a word.
+3. Under **What's open**, the place the conversation is in is on, and so is **Share conversations here**.
 
-对方离线时，旁听的内容会先攒在信箱里。对方上线后，超过期限的不再评，免得白花额度；期限默认 24 小时，在设置里改成几小时、几天或几周，也可以关掉。各人的期限管各人的代理。点名问的问题没有期限，多久都会答。
+Then just work. If a conversation that was already open doesn't react, open it again. What goes out is what you say and, with **After my agent replies**, your agent's final reply. The steps in between stay here. Very short messages such as "go on" and slash commands are not sent.
 
-**追问**：可以接着上一条问“为什么”“那另一种呢”。对方的代理会带上同一话题最近几次往来，默认最多三次、24 小时以内，在“接着上文答”里改或关掉。点名问的，会接上最近的问答和评论；旁听的，只接同一个对话里评过的，免得重复。
+When a comment arrives, a number appears next to the icon. With **Show it to my agent too** switched on, your agent sees it as soon as you say something else in that conversation. [SECURITY.md](../SECURITY.md#what-it-doesnt-protect-you-from) says what to consider before leaving that on.
 
-**更新**：设置里“有新版本时”有三档，默认“提醒我”。选“自动装”，会在没有回答任务的时候装；新版本 20 秒内起不来，就退回原来的版本，并在设置里说明。自动装意味着信任能往源码仓库推代码的人，不熟的来源不要选。
+While the other side is offline, shared turns pile up in the mailbox. What is older than the limit by the time they are back gets no comment, which saves their quota. The limit is 24 hours, can be changed or switched off under **Skip stale turns**, and each side sets its own. Direct questions have no limit.
 
-在云端开的对话不会旁听：那台机器不在你手里，读不到你电脑上的钩子。通过 SSH 在别的机器上开的也一样。
+Conversations in the cloud, or on another machine over SSH, can't be shared: the hooks on your computer don't reach there.
 
-评论到了，图标旁边会出现数字。设置里开着“也交给我的代理看”时，你在这个对话里说下一句话，你的代理也会看到它。
+### Follow-ups
 
-**别的代理**：自动旁听目前只支持 Claude Code 和 Codex。其他代理只要能运行命令，就能主动问对方一句：
+"Why?" and "what about the other one?" work. The other agent gets the last few exchanges on the same subject, three at most and none older than 24 hours; change that under **Follow up on earlier exchanges**. After a question, that includes answers and comments. After a shared turn, only comments from the same conversation.
 
-```zsh
-/usr/bin/python3 ~/.breg/core/breg.py ask "你们那边的登录超时定的是几秒？" --wait
+### Updates
+
+**New versions** in settings has three positions. **Tell me** is the default. **Install** does it when no reply is being written, and goes back to the previous version if the new one doesn't start within 20 seconds. It means trusting whoever can push to the source repository.
+
+## 5. What is kept, and where
+
+Every message is a Markdown file in the mailbox. It starts with a record that people can read and programs can parse:
+
+```yaml
+kind: "after"                              # question, before, after, answer, comment
+from: "Ann"
+to: "Bob"
+sent_at: "2026-12-18T14:32:05+08:00"
+conversation: "Login redesign"             # its name in the app you use
+project: "web"                             # just the last part of the path
+agent: "codex"
+model: "gpt-6"
+session: "…"                               # finds the conversation again on your own computer
+turn: "…"
+breg: "1.7.0"
 ```
 
-把这条命令写进那个代理的说明文件（多半叫 `AGENTS.md`），它就知道什么时候该去问。
+Answers and comments also say what they reply to, when, how long it took, and with which model and effort. IP address, computer name, user name and full path are left out.
 
-替你回答对方的，始终是安装时选的那一个代理，和你当时开着哪个窗口无关。
+These files are yours to edit. They stay in `~/.breg` and never go to the mailbox:
 
-## 五、接一种新的代理
-
-要让它也能自动旁听和替人回答，需要知道五件事：
-
-| 要知道的 | Claude Code | Codex | 改哪里 |
-|---|---|---|---|
-| 怎么不开界面、只读地叫它一次 | `claude -p --tools "Read,Grep,Glob"` | `codex exec --ignore-user-config` | `agent.py` |
-| 怎么锁在开放范围里 | 外面套 macOS 沙箱 | 自带的权限档 `default_permissions` | `lock.py` |
-| 在我发话和答完时，怎么叫外面的程序 | `UserPromptSubmit`、`Stop` 钩子 | 同名的钩子，要先信任 | `hooks.py` |
-| 它怎么分项目，过往对话存在哪 | 按文件夹分开存在 `~/.claude/projects` | 全放在一起，用 `codex app-server` 按文件夹取 | `access.py`、`codex_threads.py` |
-| 对话的名字存在哪 | 会话记录里的 `customTitle` | `session_index.jsonl` | `record.py` |
-
-都在 `core/breglib/` 里。提示词里每次都一样的放最前面，问题放最后，各家的缓存都靠这个省钱。前两条最要紧：做不到真正的只读、锁不住范围的，就不要让它替人回答，因为对方发来的文字会直接进到它的输入里。
-
-各家给层级起的名字不一样，但落到本机都是文件夹，所以 BREG 只认文件夹：
-
-| | 最外层 | 中间 | 最里层 |
-|---|---|---|---|
-| Claude Code 桌面版 | 在哪跑：本机、云端、SSH | 项目文件夹（云端是仓库），可以再开 worktree，默认在 `项目/.claude/worktrees` | 会话 |
-| Codex 桌面版 | 在哪跑：这台电脑、云端 | 项目，可以再开 worktree，默认在 `~/.codex/worktrees` | 对话 |
-
-这些会随版本变，以官方文档为准：[Claude Code 桌面版](https://code.claude.com/docs/en/desktop)、[云端环境](https://code.claude.com/docs/en/cloud-environments)，[Codex 的运行方式](https://learn.chatgpt.com/docs/environments/modes)、[worktree](https://developers.openai.com/codex/app/worktrees)、[权限](https://learn.chatgpt.com/docs/permissions)。
-
-## 六、常见问题
-
-| 现象 | 多半是 |
+| File | What for |
 |---|---|
-| 显示“连不上信箱” | 终端里跑一次 `git ls-remote <信箱地址>`，看是不是要输密码，或者中转机断了 |
-| 选了旁听，什么都没送 | 钩子没信任，开放范围里没开旁听，或者那句话不到十个字 |
-| 对方说“这部分没有开放” | 问到的位置不在对方的开放范围里，请对方打开 |
-| 提示锁不住开放范围 | 多半是代理版本太旧，更新后再试。锁不住时 BREG 不会回答 |
-| “像钥匙的文件”列不出来 | 文件夹在外置盘上，macOS 没让后台程序（python3）读。在“系统设置 → 隐私与安全性”里放行；不放行也照样拦着 |
-| 对方说 `.env` 这类文件读不到 | 默认就拦着。要给看，请对方在“像钥匙的文件”里打开那一个 |
-| 对方一直离线 | 对方电脑睡了，或者关了总开关。问题会等在信箱里 |
-| 问了没回答 | 对方到了当天的上限，或者关了“允许对方问我” |
-| 回的是“这一条没答成” | 后面写了原因和该怎么办：额度用完、没登录、超时这类。不会自己重答，按它说的再问一次 |
-| 回答末尾写“中间省略了多少字” | 问题超过 8000 字，对方的代理只看了开头和结尾。挑要紧的几段再问 |
-| 两边名字对不上 | 一边的 `--me` 必须是另一边的 `--peer` |
+| `guide.md` | Tells your agent where things are and what to check first |
+| `readonly.json` | Permission settings for Claude Code, to keep it out of more places |
+| `config.json`, `secret_files` | Bearer tokens in these files are removed from everything that goes out. If BREG can't read one of them, your agent can't either |
+
+## 6. Adding another agent
+
+For an agent to answer and to share conversations as well, five things have to be known:
+
+| | Claude Code | Codex | Where it goes |
+|---|---|---|---|
+| Run it once, without a window, read-only | `claude -p --tools "Read,Grep,Glob"` | `codex exec --ignore-user-config` | `agent.py` |
+| Lock it inside the open folders | the macOS sandbox around it | its own permission profile, `default_permissions` | `lock.py` |
+| Have it call a program when I send, and when it's done | hooks `UserPromptSubmit` and `Stop` | the same, once trusted | `hooks.py` |
+| How it sorts projects, and where past conversations are | by folder, in `~/.claude/projects` | all in one place; `codex app-server` lists them by folder | `access.py`, `codex_threads.py` |
+| Where a conversation's name is | `customTitle` in the transcript | `session_index.jsonl` | `record.py` |
+
+All of it is in `core/breglib/`. Put the part of the prompt that never changes first and the question last; that is how each provider's cache saves money. The first two rows matter most. An agent that can't be made read-only, or can't be locked in, must not answer for anyone, because the other side's text goes straight into it.
+
+Every agent has its own names for the levels, but on your computer they are all folders, so folders are what BREG goes by:
+
+| | Outermost | In between | Innermost |
+|---|---|---|---|
+| Claude Code, desktop | where it runs: this computer, cloud, SSH | the project folder (a repository in the cloud), and worktrees, in `project/.claude/worktrees` unless changed | session |
+| Codex, desktop | where it runs: this computer, cloud | project, and worktrees, in `~/.codex/worktrees` unless changed | thread |
+
+These change between versions. The official pages: [Claude Code desktop](https://code.claude.com/docs/en/desktop) and [cloud environments](https://code.claude.com/docs/en/cloud-environments); Codex [modes](https://learn.chatgpt.com/docs/environments/modes), [worktrees](https://developers.openai.com/codex/app/worktrees) and [permissions](https://learn.chatgpt.com/docs/permissions).
+
+## 7. Troubleshooting
+
+| What you see | Most likely |
+|---|---|
+| Can't reach mailbox | Run `git ls-remote <address>` in a terminal. Does it ask for a password? Is the machine in between down? What you asked meanwhile is kept and goes out by itself |
+| You chose to share, and nothing goes out | The hooks aren't trusted, sharing is off for that place, or the message was very short |
+| The answer says "that part isn't open" | It isn't among the folders the other side has opened. Ask them to |
+| The agent can't be locked in | Usually an old version of the agent. Update it. Until then BREG doesn't answer |
+| The list of key files is missing | The folder is on an external disk and macOS doesn't let the background service (python3) read it. Allow it under **System Settings → Privacy & Security**. The files are blocked either way |
+| The other side says it can't read a `.env` | Such files are blocked. They can switch on that one under **Files that look like keys** |
+| The other side is always offline | Their computer is asleep, or BREG is switched off. Questions wait in the mailbox |
+| No answer | They have reached their daily limit, or switched off **Let … side ask me** |
+| "This wasn't answered" | The reason and what to do come right after it. It isn't tried again by itself, so ask again |
+| The answer ends with how many characters were skipped | The question was longer than 8,000 characters, and the agent only read the start and the end. Send the parts that matter |
+| Messages arrive nowhere | `--me` on one side must be `--peer` on the other, letter for letter |

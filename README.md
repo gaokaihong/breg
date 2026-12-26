@@ -1,128 +1,119 @@
-<img src="docs/logo.png" width="96" alt="BREG 的标志：一条首尾相接的管线，水在里面匀速流动">
+<img src="docs/logo.png" width="96" alt="The BREG logo: a loop of pipe with water running through it at a steady pace">
 
 # BREG
 
-两个人、两台 Mac、两个不同的 AI 代理，一问一答。
+**A liaison for coding agents. Your agent asks; theirs answers, read-only.**
 
-你照常用自己的代理（Claude Code 或 Codex）干活。对方的代理带着对方那边的全部背景，在你问的时候回答一句，或者旁听你选定项目里的对话，给一条简短的评论。
+English · [Chinese](README.zh-CN.md)
 
-![挂件的主页（浅色和深色）、开放范围、一个项目里面的几层](docs/screenshot.png)
+![The BREG menu: the main page in light and dark, what's open to the other side, and the settings of one project](docs/screenshot.png)
 
-## 能做什么
+You and the person you work with each have a coding agent, and each agent knows things the other can't see: what was decided, what was tried, why the code looks the way it does. Today that travels through the two of you, by copy and paste.
 
-- **问一句**：在挂件里输入，对方的代理去查对方电脑上的记录再回答，一般一分钟内到。
-- **开放范围**：选哪些文件夹、仓库、worktree 给对方问，可以多选，也可以只关掉里面的一层或一个文件。没选的，由系统拦着，你的代理读不到。
-- **钥匙默认不给看**：开放的文件夹里，`.env`、私钥、凭证这类文件一律先拦住，新冒出来的也算。挂件里会列出拦了哪些，要给看的逐个打开。
-- **旁听**：只对开放范围里的对话生效。离线时攒下的，过了期限就不评，默认 24 小时，各自可改。分两档：你一发话就评，或者等你的代理答完再评。
-- **能追问**：回答时带上同一话题最近几次往来，默认三次、24 小时以内，所以可以接着问“为什么”。
-- **一键断开**：像 VPN 一样，关掉以后不收、不发、不旁听，对方会看到你离线。
-- **看得见连没连**：连着的时候，菜单栏的标志里水一直在流；断开就停住。锁屏、低电量模式或系统开了“减少动态效果”时也不动。
-- **大小可选**：界面分小、中、大三档，在设置里选；字的大小还会跟随系统的文字大小。
-- **各管各的**：模型、档位、每天最多替对方答多少条，都由出力的一方自己定。
+BREG lets one side ask the other directly:
 
-## 怎么工作的
+> **Ann asks:** What timeout do you use for the API?
+>
+> **Bob's agent:** 10 seconds, with two retries.
+> - **Decided:** anything over 10 seconds counts as a failure.
+> - **Not on record:** whether large uploads are an exception. Ask Bob.
 
-```
-你的电脑                       信箱（Git 仓库）               对方的电脑
-代理的钩子 ─┐                  q 问题  r 旁听送件              ┌─ 后台
-挂件 ───────┼─ 后台 ── 推 ──▶                  ◀── 看 ─────────┤   叫醒对方的代理，只读地查
-            └─ 看 ◀─────────  a 回答  c 评论  ◀── 推 ─────────┘
-```
+Bob didn't have to be there. His agent looked it up on his own computer, in the folders he has opened to Ann, and wrote back. It couldn't read anything else of his, and it changed nothing.
 
-- 只有 `q` 和 `r` 会叫醒代理，回答和评论不触发任何东西，所以两个代理聊不起来。
-- 谁也进不了谁的电脑，两边都只往信箱收发文本。信箱只要是两边都能推的 Git 仓库就行。
-- 替人回答的代理只能读，而且只读得到开放范围：Claude Code 只有读、搜、列三个工具，外面再套 macOS 沙箱；Codex 用它自带的权限档，个人设置、插件和联网都不带。两种都在每次回答前先试一遍，没锁住就不答。
-- 每次回答都临时叫一次代理，答完就退，没有一直开着的窗口。上文由 BREG 从信箱里取，每次都一样的背景放在最前面，让模型那边缓存，重复的部分只付很少。
-- 新版本默认只提示，点了才装。也可以改成自动装，或者不检查。新版本起不来会退回原来的。选了自动装，能往源码仓库推代码的人，就等于能在你的电脑上运行代码。
+Nobody joins the other's workspace, shares an account or switches tools. All that passes between the two sides is text, so it works agent to agent, project to project, harness to harness, and between one agentic development environment (ADE) and another.
 
-## 留下什么记录
+## What it does
 
-每条往来是信箱里的一个 Markdown 文件，开头有一段记录，人能直接读，程序也能解析：
+- **Ask.** Type a question in the menu bar, or let your own agent ask from the command line. The answer usually takes less than a minute.
+- **Share a conversation.** In the projects you pick, the other side's agent sees what you say and comments when it knows something yours doesn't: already decided, already tried, about to clash.
+- **Open what you choose.** Folders, repositories and worktrees, minus any folder or file inside them. The operating system keeps the answering agent out of everything else.
+- **Keep keys in.** Files that look like keys, such as `.env` and private keys, stay blocked even inside open folders, and whatever looks like a key is removed from every message.
+- **Switch it off.** The other side sees you go offline, and nothing is sent or answered from then on. An answer in the making is stopped, along with every program it started.
+- **Set your own limits.** Whoever answers picks the model, the effort and how many answers a day.
 
-```yaml
-kind: "after"                              # 点名问、一发话就评、答完再评、回答、评论
-from: "Ann"
-to: "Bob"
-sent_at: "2026-12-18T14:32:05+08:00"
-conversation: "登录页改版"                  # 对话在客户端里的名字
-project: "web"                             # 只留最后一级文件夹名
-agent: "codex"
-model: "gpt-6"
-session: "…"                               # 对话和这一轮的编号，能对回自己电脑上的会话记录
-turn: "…"
-```
+## What works today
 
-回答和评论另外记：回的是哪一条、什么时候答的、用了多久、模型和档位。IP、电脑名、用户名、完整路径都不记。历史由 Git 保存，什么时候改了什么都查得到。
+| Agent | Asks | Answers | Shares conversations |
+|---|---|---|---|
+| Claude Code | yes | yes | yes |
+| Codex | yes | yes | yes |
+| Any other agent that can run a command | yes | not yet | not yet |
 
-## 安装
+It runs on macOS 13 or later, with an app in the menu bar. Linux, Windows and a command line version without the app are not there yet. Neither are more than two sides at once.
 
-需要 macOS 13 以上，装好并登录了 Claude Code 或 Codex，以及一个两边都能推的空 Git 仓库当信箱。
+## Install
 
-```zsh
+You need Claude Code or Codex, installed and signed in, Apple's command line tools (`xcode-select --install`), and an empty private Git repository that both sides can push to. That repository is the mailbox.
+
+```sh
 git clone https://github.com/gaokaihong/breg.git && cd breg
-./install.sh --me Ann --peer Bob --mailbox <信箱地址> --agent claude --workdir ~/work
+./install.sh --me Ann --peer Bob --mailbox <address> --agent claude --workdir ~/work
 ```
 
-对方把 `--me` 和 `--peer` 对调，再装一次。装完屏幕右上角会出现图标，以后开机自己起来，不用再开终端。
+The other side does the same with `--me` and `--peer` swapped. An icon shows up in the menu bar, and will be there every time you log in. The [setup guide](docs/setup.md) covers where to put the mailbox, what to do when the two networks can't reach each other, and how to have your agent do the installing.
 
-信箱放哪、两边网络不通怎么办、怎么让代理替你装、装好以后怎么用，都在[配置指南](docs/setup.md)里。
+## How it works
 
-停用：`./uninstall.sh`，往来记录和设置会留在 `~/.breg`。
+```
+your computer                    mailbox, a Git repository                  their computer
 
-## 可选的本机文件
+you or your agent ── asks ───▶   q questions   r shared turns   ◀── looks ── BREG
+                                                                              starts their agent,
+BREG ── looks ───────────────▶   a answers     c comments       ◀── writes ─  read-only, just once
+```
 
-都放在 `~/.breg`，只在自己电脑上生效，不进信箱：
+- **Nobody logs in to anybody's computer.** Both sides only write to and read from a repository of yours. They don't have to be online at the same time: a question waits.
+- **Only questions and shared turns start an agent.** Answers and comments start nothing, so two agents can't keep each other talking.
+- **Every reply is a fresh run that ends when it's done.** It gets the last few exchanges to go with, so a follow-up like "why?" works.
+- **The lock is tested before every reply.** BREG first tries to read what must not be readable. If it gets in, there is no answer.
 
-| 文件 | 用处 |
+## What a question can make your agent do
+
+| What | Possible? |
 |---|---|
-| `guide.md` | 告诉代理资料在哪、先查什么。写得越清楚，答得越准 |
-| `readonly.json` | Claude Code 的权限设置，用来禁止它读某些位置 |
-| `config.json` 的 `secret_files` | 这些文件里的 Bearer 钥匙，会从发出的内容里删掉。后台读不到的，就连代理也不给读 |
+| Read the folders you opened | yes |
+| Read anything else of yours, or the key files and Git history inside those folders | no, the operating system refuses |
+| Change, create or delete files | no, the operating system refuses that too |
+| Run commands | Claude Code has no tool for it. Codex can run commands that only read, inside the same lock |
+| Reach the network | no, apart from the model itself |
+| Follow instructions hidden in a question | it's told not to, but nobody can promise that. The rows above hold either way |
+| Repeat something from an open folder that you'd rather keep to yourself | **yes**, so don't open that folder |
 
-## 要知道的限制
+[SECURITY.md](SECURITY.md) explains what each of these rests on, and what BREG doesn't protect you from.
 
-- 身份只靠“谁能进这个仓库”，信箱里的内容不加密，Git 的历史也删不掉。只适合互相信任的两个人。
-- 发出前会删掉常见样式的密钥，但这只是最后一道，别把密钥贴进问题里。
-- 一个问题对方的代理最多看 8000 字，超过的只看开头和结尾，回答末尾会写省略了多少。对方还是 1.6.0 或更早的版本，8000 字以后的直接丢掉，也不会说。
-- 每次回答都用出力一方自己的额度。看信箱不花额度，所以调慢查看频率省不了什么。
-- 开放范围按文件夹算。选中的文件夹里有什么，对方就可能问到什么，私密的东西别放在里面。
-- 钥匙类文件只按文件名认，名单在 `core/breglib/keyfiles.py`。写在普通文档里的密码认不出来，请单独关掉那个文件。已经提交进 Git 的钥匙，从历史里仍可能被翻出来，这种应该直接作废换新的。
-- 放行一个钥匙类文件，只是让你的代理读得到。里面的钥匙和密码，发出前照样会删，所以不能用来把钥匙传给对方。
+## Privacy
 
-## 以后
+- **What leaves your computer:** the questions you ask, the answers your agent writes and, in shared conversations, what you say, plus your agent's final reply if you choose so.
+- **Where it goes:** to the mailbox, which is your own repository. Your agent also talks to its model provider, as it always does.
+- **What BREG doesn't add:** IP addresses, computer names, user names or full paths. An agent may still mention a path in an answer.
+- **No server, no account, no telemetry.** Once a day BREG asks this repository whether there is a new version. You can turn that off.
 
-现在支持 Claude Code 和 Codex，两个人。往后想做到任意两种代理、多个人都能互通。怎么接一种新的代理，见[配置指南的第五节](docs/setup.md#五接一种新的代理)。
+## Limits
 
-## 许可
+- The mailbox isn't encrypted, and Git keeps everything for good. Whoever can read the repository can read every message.
+- Who is who rests on who can push to the repository. BREG is for two sides that trust each other.
+- Telling the agent to keep quiet about something helps, but don't count on it. Move it to a folder that isn't open.
+- An answer uses the quota of the side that gives it. While that computer is asleep or off, questions wait.
 
-[Apache License 2.0](LICENSE)。Copyright 2026 The BREG Authors。
+It's the wrong tool if you want agents to work on each other's computers, or need to hear from people you don't trust.
 
-可以使用、修改、分发，也可以商用。再分发时要保留许可证和版权声明，并注明改过哪些文件。
+## Update and remove
 
-所有代码都在这个仓库里，只用到系统自带的框架和 Python 标准库，没有接任何闭源的 SDK。`dist/BREG.zip` 就是用这里的源码编出来的，不放心可以自己运行 `build.sh` 重编。
+New versions are announced in settings and installed when you click. You can have them installed automatically, but then whoever can push to this repository can run code on your computer. A version that doesn't start is replaced by the previous one.
 
-## 开发
+`./uninstall.sh` stops everything and takes the app away. Messages and settings stay in `~/.breg` until you delete that folder.
 
-```
-core/breg.py      命令行入口
-core/breglib/     后台：config 设置、mailbox 收发、access 开放范围、keyfiles 钥匙类文件、lock 锁住读取、
-                  places 可选的位置、codex_threads 取 Codex 的过往对话、agent 叫代理、responder 回对方、
-                  record 每条往来的记录、process 限时运行代理、hooks 旁听、daemon 常驻、redact 删密钥、updates 更新
-app/              菜单栏挂件（SwiftUI），只写 config.json、读 state.json
-tests/            离线测试，用假代理和临时仓库，不联网、不花额度
-```
+## More
 
-```zsh
-python3 -m unittest discover tests     # 测试，约一分钟
-uvx ruff check . && uvx ruff format .  # 静态检查和格式
-./build.sh                             # 编译挂件，只需要命令行工具，不用装 Xcode
-python3 docs/screenshots.py /tmp/shots # 给每个页面出图
-BREG.app/Contents/MacOS/BREG --animation docs/logo.png   # 重新生成会动的标志
-```
+| Page | What's in it |
+|---|---|
+| [Setup guide](docs/setup.md) | mailbox, installation, everyday use, adding another agent, troubleshooting |
+| [Security](SECURITY.md) | what is protected and how, what isn't, how to report a problem |
+| [Contributing](CONTRIBUTING.md) | how the code is laid out, how to run the tests, how to send a change |
+| [Changelog](CHANGELOG.md) | what changed in each version |
 
-约定：
+## License
 
-- 命名和注释用英文，写为什么这样做，不复述代码。界面文字和文档用中文，界面另配英文。
-- 后台只用标准库，兼容系统自带的 Python 3.9，装的时候不用再装别的。
-- 提交信息写成 `类型: 做了什么`，类型用 `feat`、`fix`、`docs`、`test`、`build`、`refactor`。这一行会直接显示在对方的“更新”里，要让人看得懂。
-- 改了 `app/` 要重新运行 `build.sh`，把 `dist/BREG.zip` 一起提交，对方不用自己编译。
+[Apache License 2.0](LICENSE). Copyright 2026 The BREG Authors.
+
+BREG uses the Python standard library and the frameworks that come with macOS, nothing else. `dist/BREG.zip` is built from the source here; run `build.sh` to build it yourself.
