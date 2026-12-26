@@ -254,6 +254,10 @@ def deliver():
     """Send everything in the outbox in a single push."""
     with FileLock("box"):
         for _ in range(PUSH_ATTEMPTS):
+            if not load_config()["connected"]:
+                # A finishing reply must still be refused locally, without fetching someone else's mail.
+                outbox.drop_what_is_no_longer_allowed()
+                _connected()
             _sync()  # first, since that's the slow part and the owner may change their mind during it
             for path in outbox.drop_what_is_no_longer_allowed():
                 _remove(os.path.join(load_config()["box"], path))
