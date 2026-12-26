@@ -234,20 +234,28 @@ def _settings_path(config):
     return os.path.expanduser("~/.claude/settings.json" if config["harness"] == "claude" else "~/.codex/hooks.json")
 
 
-def _is_ours(hook):
-    return ENTRY in hook.get("command", "")
+def _command(event):
+    return "/usr/bin/python3 %s %s" % (shlex.quote(ENTRY), EVENTS[event])
 
 
-def _without_ours(groups):
+def _is_ours(hook, event):
+    # Other hooks can refer to the same entry point, for example to run a separate BREG command.
+    return hook.get("type") == "command" and hook.get("command") == _command(event)
+
+
+def _without_ours(groups, event):
     """Hook by hook: someone may have added one of their own to our group."""
-    left = [{**group, "hooks": [hook for hook in group.get("hooks", []) if not _is_ours(hook)]} for group in groups]
+    left = [
+        {**group, "hooks": [hook for hook in group.get("hooks", []) if not _is_ours(hook, event)]} for group in groups
+    ]
     return [group for group in left if group["hooks"]]
 
 
 def hooks_installed():
     hooks = read_json(_settings_path(load_config()), {}).get("hooks", {})
     return all(
-        any(_is_ours(hook) for group in hooks.get(event, []) for hook in group.get("hooks", [])) for event in EVENTS
+        any(_is_ours(hook, event) for group in hooks.get(event, []) for hook in group.get("hooks", []))
+        for event in EVENTS
     )
 
 
@@ -260,11 +268,10 @@ def change_hooks(install):
         raise RuntimeError("Couldn't make sense of %s, so it was left alone" % path)
     settings = settings or {}
     hooks = settings.setdefault("hooks", {})
-    for event, command in EVENTS.items():
-        groups = _without_ours(hooks.get(event, []))
+    for event in EVENTS:
+        groups = _without_ours(hooks.get(event, []), event)
         if install:
-            line = "/usr/bin/python3 %s %s" % (shlex.quote(ENTRY), command)
-            hook = {"type": "command", "command": line, "timeout": 150}
+            hook = {"type": "command", "command": _command(event), "timeout": 150}
             # The prompt hook waits for a comment, so run it async to avoid slowing the agent. The stop hook
             # can't be async: the session may exit before it starts
             if event == "UserPromptSubmit":

@@ -1962,6 +1962,21 @@ except RuntimeError:
         self.ann.python(self.DELIVER)
         self.assertEqual(len(self.bob.files("q/bob")), 1)
 
+    def test_custom_hooks_that_mention_the_entry_point_are_left_alone(self):
+        path = os.path.join(self.ann.home, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(path))
+        mine = {"type": "command", "command": "echo " + ENTRY + " hook-stop"}
+        original = {"hooks": {event: [{"hooks": [mine]}] for event in ("Stop", "UserPromptSubmit")}}
+        with open(path, "w") as file:
+            json.dump(original, file)
+        check = "from breglib.hooks import hooks_installed; print(hooks_installed())"
+        detected = self.ann.python(check)
+        for action in ("install", "remove"):
+            self.assertEqual(self.ann.run("hooks", action).returncode, 0)
+        with open(path) as file:
+            self.assertEqual(json.load(file), original)
+        self.assertEqual(detected, "False")
+
     def test_hooks_keep_other_settings(self):
         path = os.path.join(self.ann.home, ".claude", "settings.json")
         os.makedirs(os.path.dirname(path))
