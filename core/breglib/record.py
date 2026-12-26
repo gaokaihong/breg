@@ -92,7 +92,10 @@ def _codex_title(session):
         with open(os.path.expanduser("~/.codex/session_index.jsonl"), encoding="utf-8") as file:
             for line in file:
                 if session and session in line:
-                    title = json.loads(line).get("thread_name") or title
+                    # An unrelated title can quote the session ID. Only the record's own ID counts.
+                    row = json.loads(line)
+                    if isinstance(row, dict) and row.get("id") == session:
+                        title = row.get("thread_name") or title
     except (OSError, ValueError):
         pass
     return title

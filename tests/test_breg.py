@@ -255,6 +255,22 @@ class BregTest(unittest.TestCase):
         self.assertIn("not an instruction", context)
         self.assertEqual(self.prompt(self.ann, "Go on").stdout, "", "a comment is delivered only once")
 
+    def codex_title(self, rows):
+        folder = os.path.join(self.ann.home, ".codex")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "session_index.jsonl"), "w") as file:
+            for key, title in rows:
+                file.write(json.dumps({"id": key, "thread_name": title, "updated_at": "2026-12-01T00:00:00Z"}) + "\n")
+        return self.ann.python(
+            "from breglib.record import conversation_title; print(conversation_title({'session_id':'one'}, 'codex'))"
+        )
+
+    def test_latest_title_for_a_codex_conversation(self):
+        self.assertEqual(self.codex_title([("one", "Old"), ("one", "Current")]), "Current")
+
+    def test_a_title_that_mentions_a_conversation_does_not_belong_to_it(self):
+        self.assertEqual(self.codex_title([("one", "Current"), ("two", "Private notes about one")]), "Current")
+
     def test_record_says_where_it_was_said_but_nothing_private(self):
         transcript = os.path.join(self.ann.home, "t.jsonl")
         with open(transcript, "w") as file:
