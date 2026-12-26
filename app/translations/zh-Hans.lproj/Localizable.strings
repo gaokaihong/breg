@@ -230,6 +230,7 @@
 "This computer has no sandbox-exec to lock the agent in with, so it wasn't used" = "这台电脑上没有 sandbox-exec，锁不住代理，所以没有用它来答";
 "Some programs the agent started didn't stop. Restarting this computer will stop them" = "代理起的程序有几个没停下来，重启这台电脑就会停";
 "Timed out" = "等太久了";
+"Can't verify the source. Remove this entry and add it again" = "无法核实来源。请把仓库从列表移除，再重新添加";
 
 /* Updates (core/breglib/updates.py) */
 "The source on this computer has been changed, so the update wasn't merged" = "本机改过源码，没有自动合并";

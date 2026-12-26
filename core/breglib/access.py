@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import time
+from functools import lru_cache
 
 from breglib.config import CONFIG_PATH, HOME, load_config, log, read_json, write_json
 
@@ -79,6 +80,8 @@ def _roots(config):
     roots = []
     for item in config["access"]:
         path = real(item["path"])
+        if item.get("url") and item.get("on") and os.path.isdir(path) and not _matches_origin(path, item["url"]):
+            item = dict(item, on=False)  # an older menu could reuse a different repository's checkout
         roots.append((path, True, item))
         if item.get("on"):
             roots += [(tree["path"], False, item) for tree in worktrees(path)]
@@ -286,6 +289,23 @@ def claude_history(config, scope):
 # ---------- Cloud repos: keep a local copy ----------
 
 
+@lru_cache(maxsize=128)
+def _origin(filename, inode, modified):
+    # Check a copy once per version of its Git config. A permission check can visit the same root many times.
+    return subprocess.check_output(
+        ["git", "config", "--file", filename, "--get-all", "remote.origin.url"], stderr=subprocess.DEVNULL, timeout=5
+    )
+
+
+def _matches_origin(path, url):
+    filename = os.path.join(path, ".git", "config")
+    try:
+        info = os.stat(filename)
+        return _origin(filename, info.st_ino, info.st_mtime_ns) == os.fsencode(url) + b"\n"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def refresh_repos(config):
     """A cloud repo lives on someone else's server, out of reach for a local agent. Clone it once, then refresh
     before a reply, every ten minutes at most."""
@@ -295,14 +315,16 @@ def refresh_repos(config):
         path = real(item["path"])
         if not is_inside(path, real(REPOS_DIR)):
             continue  # only ever touch copies we made, never the user's own folders
-        stamp = os.path.join(path, ".git", "FETCH_HEAD")
-        if os.path.exists(stamp) and time.time() - os.path.getmtime(stamp) < REPO_REFRESH_SECONDS:
-            continue
         # A manual summary can reach this path outside the daemon. A slow clone can outlive the switch.
         if not config["connected"] or not load_config()["connected"]:
             return
         try:
             if os.path.isdir(os.path.join(path, ".git")):
+                if not _matches_origin(path, item["url"]):
+                    raise RuntimeError("Can't verify the source. Remove this entry and add it again")
+                stamp = os.path.join(path, ".git", "FETCH_HEAD")
+                if os.path.exists(stamp) and time.time() - os.path.getmtime(stamp) < REPO_REFRESH_SECONDS:
+                    continue
                 _git("-C", path, "fetch", "-q", "--depth", "1", "origin", "HEAD")
                 _git("-C", path, "reset", "-q", "--hard", "FETCH_HEAD")
             else:
