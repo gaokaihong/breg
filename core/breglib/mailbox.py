@@ -493,13 +493,19 @@ def conversations(config, limit=30, scan=200):
     items, unread = [], 0
     for at, name, direction, owner, channel, ask_record, ask in dated:
         key = "%s/%s/%s" % (channel.outbox, owner, name)
+        # Beyond the visible rows only unread replies to us can still affect the badge.
+        if len(items) >= limit and (direction == "in" or key in seen):
+            continue
         reply_text = read_text(os.path.join(config["box"], key))
         reply_record, reply = split_record(reply_text) if reply_text else ({}, None)
         quiet = is_quiet(reply_record, reply)
-        reply = NOTHING_TO_ADD if _in_old_words(reply) else reply and shorten(reply, MAX_SHOWN_CHARS)[0]
         is_new = direction == "out" and bool(reply) and not quiet and key not in seen
         unread += is_new
         if len(items) < limit:
+            if quiet and _in_old_words(reply):
+                reply = NOTHING_TO_ADD
+            elif reply:
+                reply, _ = shorten(reply, MAX_SHOWN_CHARS)
             items.append(
                 {
                     "id": key,
