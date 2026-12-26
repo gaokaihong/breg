@@ -93,8 +93,12 @@ CHANNELS = (Channel("q", "a", "answer"), Channel("r", "c", "reflect"))
 
 def git(*args, check=True, cwd=None, timeout=60):
     command = ["git", *IN_FRONT, "-C", cwd or load_config()["box"], *args]
+    env = {**os.environ, **GIT_ENV}
+    # A calling agent's identity variables override the alias configured in the mailbox, even for presence.
+    for key in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        env.pop(key, None)
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env={**os.environ, **GIT_ENV})
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         raise RuntimeError("The mailbox server took too long to respond")
     if check and result.returncode != 0:

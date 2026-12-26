@@ -40,6 +40,8 @@ if [[ -z "$update" ]]; then
   # An empty repo has no main branch, so seed it with an empty commit. If the peer got there first, the daemon takes
   # theirs on its first check
   if [[ -z "$(git ls-remote "$mailbox" refs/heads/main)" ]]; then
+    # The first commit must use the mailbox alias too, even when an agent runs the installer.
+    unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
     git -C "$home_dir/box" commit -q --allow-empty -m "Set up the mailbox"
     git -C "$home_dir/box" push -q origin HEAD:main || true
   fi

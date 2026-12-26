@@ -304,6 +304,9 @@ class BregTest(unittest.TestCase):
         shutil.copy2(os.path.join(os.path.dirname(CORE), "install.sh"), source)
         env = {k: v for k, v in os.environ.items() if not k.startswith("BREG_")}
         env.update(HOME=home, PATH=stubs + ":" + env["PATH"])
+        for role in ("AUTHOR", "COMMITTER"):
+            env["GIT_" + role + "_NAME"] = "Other"
+            env["GIT_" + role + "_EMAIL"] = "other@example.invalid"
         command = [source + "/install.sh", "--me", "Ann", "--peer", "Bob", "--mailbox", empty]
         result = subprocess.run(command, capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -314,6 +317,10 @@ class BregTest(unittest.TestCase):
             ["git", "-C", empty, "ls-tree", "-r", "--name-only", "main"], capture_output=True, text=True
         )
         self.assertIn("q/bob/", sent.stdout)
+        authors = subprocess.check_output(
+            ["git", "-C", empty, "log", "--format=%an %ae %cn %ce", "main"], text=True
+        ).splitlines()
+        self.assertEqual(authors, ["Ann ann@breg.local Ann ann@breg.local"] * 2)
 
     def test_shared_text_is_redacted_before_it_is_shortened(self):
         token = "example" * 4
@@ -860,6 +867,24 @@ print(agent._memory_index(scope, *access.claude_history(config, scope)))
 
     DELIVER = "from breglib.mailbox import deliver; deliver()"
     PENDING = "from breglib import outbox; print(len(outbox.items()))"
+
+    def test_mail_uses_the_mailbox_identity(self):
+        self.assertEqual(self.ann.run("ask", "What changed?").returncode, 0)
+        self.assertEqual(self.mail_identity("main"), "ann ann@test ann ann@test")
+
+    def mail_identity(self, ref):
+        git = ["git", "-C", os.path.join(self.temp.name, "mailbox.git"), "log", "-1", "--format=%an %ae %cn %ce", ref]
+        return subprocess.check_output(git, text=True).strip()
+
+    def test_neither_mail_nor_presence_inherits_a_personal_identity(self):
+        for role in ("AUTHOR", "COMMITTER"):
+            self.ann.env["GIT_" + role + "_NAME"] = "Other"
+            self.ann.env["GIT_" + role + "_EMAIL"] = "other@example.invalid"
+        self.assertEqual(self.ann.run("ask", "What changed?").returncode, 0)
+        self.ann.python("from breglib.mailbox import push_presence, load_config; push_presence(load_config())")
+        for ref in ("main", "refs/presence/ann"):
+            with self.subTest(ref):
+                self.assertEqual(self.mail_identity(ref), "ann ann@test ann ann@test")
 
     def test_a_question_that_cannot_go_out_waits_and_goes_out_once(self):
         self.refuse_pushes(True)
