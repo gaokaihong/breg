@@ -88,7 +88,7 @@ class Daemon:
         places = keyfiles.places_to_scan(config, KEYS_MAX_AGE if is_page_open else None)
         if places:
             self._do_chore("keys", keyfiles.scan, config, places)
-        if any(
+        if config["connected"] and any(
             item.get("url") and item.get("on") and not os.path.isdir(real(item["path"])) for item in config["access"]
         ):
             self._do_chore("repos", refresh_repos, config)

@@ -298,6 +298,9 @@ def refresh_repos(config):
         stamp = os.path.join(path, ".git", "FETCH_HEAD")
         if os.path.exists(stamp) and time.time() - os.path.getmtime(stamp) < REPO_REFRESH_SECONDS:
             continue
+        # A manual summary can reach this path outside the daemon. A slow clone can outlive the switch.
+        if not config["connected"] or not load_config()["connected"]:
+            return
         try:
             if os.path.isdir(os.path.join(path, ".git")):
                 _git("-C", path, "fetch", "-q", "--depth", "1", "origin", "HEAD")
@@ -305,6 +308,8 @@ def refresh_repos(config):
             else:
                 os.makedirs(REPOS_DIR, exist_ok=True)
                 _git("clone", "-q", "--depth", "1", "--", item["url"], path)
+                if not load_config()["connected"]:
+                    return
                 _git("-C", path, "fetch", "-q", "--depth", "1", "origin", "HEAD")
             repo_status.pop(path, None)
         except RuntimeError as error:

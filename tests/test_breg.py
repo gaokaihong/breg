@@ -1879,6 +1879,50 @@ assert p.subprocess.Popen.call_count == 1
         copy = os.path.join(os.path.realpath(self.bob.home), "repos", "origin")
         return {"url": "file://" + origin, "path": copy, "on": True}
 
+    def test_a_connected_cloud_copy_can_be_prepared(self):
+        item = self.cloud_repository()
+        self.bob.set(access=[item])
+        self.bob.python("from breglib.access import refresh_repos, load_config; refresh_repos(load_config())")
+        self.assertTrue(os.path.isfile(os.path.join(item["path"], "note.txt")))
+
+    def test_disconnected_service_and_manual_summary_leave_cloud_copies_alone(self):
+        item = self.cloud_repository()
+        self.bob.set(access=[item], connected=False)
+        result = self.bob.python("""
+from pathlib import Path
+from breglib import daemon as d, responder as r
+c, service = d.load_config(), d.Daemon()
+path = Path(c["access"][0]["path"])
+service._stay_offline = service._write_state = lambda _: None
+service._do_chore = lambda name, fn, *args: fn(*args) if name == "repos" else None
+service.step(c)
+print(path.exists())
+from breglib.config import CONFIG_PATH
+other = path.with_name("manual")
+c["access"][0]["path"] = str(other)
+d.write_json(CONFIG_PATH, c)
+try:
+    r.send_daily_summary(by_hand=True)
+except RuntimeError:
+    pass
+print(other.exists())
+""")
+        self.assertEqual(result.splitlines(), ["False", "False"])
+
+    def test_a_cloud_refresh_stops_after_disconnect(self):
+        self.bob.set(access=[self.cloud_repository()])
+        self.bob.python("""
+from breglib import access as a
+from breglib.config import CONFIG_PATH, write_json
+c, calls = a.load_config(), []
+def clone(*args):
+    calls.append(args[0])
+    write_json(CONFIG_PATH, dict(c, connected=False))
+a._git = clone
+a.refresh_repos(c)
+assert calls == ["clone"], calls
+""")
+
     def test_cloud_repository_gets_a_local_copy(self):
         cloud = self.cloud_repository()
         self.bob.set(access=[cloud])
