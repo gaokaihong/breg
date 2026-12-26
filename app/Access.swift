@@ -8,14 +8,14 @@ struct Place {
         var name: String { (path as NSString).lastPathComponent }
         var shortPath: String { (path as NSString).abbreviatingWithTildeInPath }
     }
-    let path, url, note, tags: String
+    let path, url, tags: String
     let isOn, isRepository: Bool
     let worktrees: [Worktree]
     let warning: String?
 
     var isCloud: Bool { !url.isEmpty }
     var name: String { (path as NSString).lastPathComponent }
-    var shortPath: String { (path as NSString).abbreviatingWithTildeInPath }
+    var note: String { isCloud ? url : (path as NSString).abbreviatingWithTildeInPath }
     var icon: String { isCloud ? "cloud" : isRepository ? "arrow.triangle.branch" : "folder" }
 }
 
@@ -37,10 +37,8 @@ extension Store {
             let trees = (info["worktrees"] as? [JSON] ?? []).map {
                 Place.Worktree(path: $0["path"] as? String ?? "", branch: $0["branch"] as? String ?? "")
             }
-            let url = item["url"] as? String ?? ""
             return Place(
-                path: path, url: url, note: url.isEmpty ? (path as NSString).abbreviatingWithTildeInPath : url,
-                tags: tags(item, trees.count), isOn: flag(item, "on"),
+                path: path, url: item["url"] as? String ?? "", tags: tags(item, trees.count), isOn: flag(item, "on"),
                 isRepository: flag(info, "repo"), worktrees: trees, warning: warning(item, info))
         }
     }
@@ -74,9 +72,8 @@ extension Store {
         return (state["places"] as? [JSON] ?? []).compactMap { row in
             guard let path = row["path"] as? String, !chosen.contains(path) else { return nil }
             let at = Date(timeIntervalSince1970: num(row["at"]) ?? 0)
-            let short = (path as NSString).abbreviatingWithTildeInPath
             return Place(
-                path: path, url: "", note: short, tags: ago(at), isOn: false,
+                path: path, url: "", tags: ago(at), isOn: false,
                 isRepository: flag(row, "repo"), worktrees: [], warning: nil)
         }
     }

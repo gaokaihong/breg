@@ -142,7 +142,7 @@ struct PlacePage: View {
     var body: some View {
         if let place = store.topPlaces.first(where: { $0.path == path }) {
             VStack(alignment: .leading, spacing: ui(6)) {
-                Text(place.isCloud ? place.url : place.shortPath).font(.system(size: pt(11))).foregroundStyle(
+                Text(place.note).font(.system(size: pt(11))).foregroundStyle(
                     Palette.onBase
                 ).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.leading, ui(4))
                 stack {
