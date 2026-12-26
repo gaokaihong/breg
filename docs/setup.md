@@ -36,7 +36,7 @@ git init --bare --shared=group -b main /srv/git/mailbox.git
 
 The address is `ann@git.example.com:/srv/git/mailbox.git`, each with their own user name. An account that can log in can do more on that server than read the mailbox, so give out accounts that are limited to Git.
 
-**An old computer that is always on.** The same as a server, but it usually can't be reached from outside. See the next part.
+**An old computer that is always on.** The same as a server, but it usually can't be reached from outside. See the next part. If it's on your own local network, macOS 15 and later may keep background services such as BREG away from it until you allow python3 under **System Settings → Privacy & Security → Local Network**. It doesn't always ask, and commands in a terminal work either way.
 
 ### When the two of you can't reach the same machine
 
@@ -65,7 +65,7 @@ This has to work on both sides, without asking for a password:
 git ls-remote <address>
 ```
 
-No error is all it takes. An empty repository prints nothing.
+No error is all it takes. An empty repository prints nothing. If it works here and BREG still says that it can't reach the mailbox, it's the local network setting above.
 
 ## 3. Install
 
@@ -228,6 +228,7 @@ These change between versions. The official pages: [Claude Code desktop](https:/
 | What you see | Most likely |
 |---|---|
 | Can't reach mailbox | Run `git ls-remote <address>` in a terminal. Does it ask for a password? Is the machine in between down? What you asked meanwhile is kept and goes out by itself |
+| Can't reach mailbox, though `git ls-remote` works | The mailbox is on your local network, and macOS doesn't let the background service (python3) in. Allow it under **System Settings → Privacy & Security → Local Network** |
 | You chose to share, and nothing goes out | The hooks aren't trusted, sharing is off for that place, or the message was very short |
 | The answer says "that part isn't open" | It isn't among the folders the other side has opened. Ask them to |
 | The agent can't be locked in | Usually an old version of the agent. Update it. Until then BREG doesn't answer |

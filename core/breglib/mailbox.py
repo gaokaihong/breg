@@ -41,25 +41,42 @@ NOTHING_TO_ADD = "Nothing to add."
 # Chinese. Spelled out in escapes because the text itself no longer appears anywhere
 QUIET_SINCE = [1, 7]
 OLD_NOTHING_TO_ADD = "\u6ca1\u6709\u8865\u5145"
-# git's last line is often half a sentence ("and the repository exists."), so say what it means
+# git's last line is often half a sentence ("and the repository exists."), so say what it means. Patterns, first match
+# wins. SSH and https word the same trouble differently; GitHub's own words come before the general ones
+LOCAL_NETWORK = "Can't reach the mailbox server. Either it's off, or macOS keeps BREG's background service (python3) out of the local network. Allow it in System Settings → Privacy & Security → Local Network"
+NO_SUCH_MAILBOX = "The mailbox server has no such repository, or this computer's account can't see it. Check the address, and that you were given access"
 NO_CONNECTION = (
-    ("Could not resolve hostname", "Can't find the mailbox server. Either the network is down or the address is wrong"),
+    ("Could not resolve host", "Can't find the mailbox server. Either the network is down or the address is wrong"),
     ("timed out", "Can't reach the mailbox server. Either the network is down or that machine is off"),
     ("Connection refused", "The mailbox server refused the connection. It may be starting up, or remote login is off"),
-    ("No route to host", "Can't reach the mailbox server. The network is down"),
+    # Also what a program gets that isn't allowed into the local network. Since macOS 15 that can hit a background
+    # service like ours, but never a command in a terminal: "git ls-remote" works there, and BREG still can't connect.
+    # See Apple's TN3179. Over https it only says "Failed to connect", so there the address has to tell
+    ("No route to host", LOCAL_NETWORK),
+    (r"Failed to connect to (10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\S+\.local )", LOCAL_NETWORK),
+    ("Operation too slow", "The mailbox server took too long to respond"),
+    (
+        "Permission to .* denied|returned error: 403",
+        "This computer may read the mailbox but not write to it. Ask whoever owns the repository for write access",
+    ),
     ("Permission denied", "The mailbox server didn't let this computer in. The key is wrong or not registered yet"),
+    (
+        "could not read Username|could not read Password|Authentication failed",
+        "The mailbox server wants a sign-in that Git on this computer doesn't have, or no longer accepts the one it has. Sign in with Git once, or use an SSH address",
+    ),
     (
         "Host key verification failed",
         "This computer doesn't know the mailbox server yet. Connect to it once by hand and confirm its fingerprint",
     ),
+    ("does not appear to be a git repository|[Rr]epository not found|repository '.*' not found", NO_SUCH_MAILBOX),
     (
-        "does not appear to be a git repository",
-        "The mailbox server has no such repository. Either the address is wrong or it was moved",
-    ),
-    (
-        "Could not read from remote repository",
+        "Could not read from remote repository|unable to access",
         "Can't reach the mailbox. The network is down, the server is off, or it didn't let this computer in",
     ),
+)
+# "Permission denied" can also be about a file on this computer, so only look any further when Git talked to a server
+ABOUT_THE_SERVER = (
+    "remote repository|ssh:|unable to access|repository '.*' not found|could not read (User|Pass)|Authentication failed"
 )
 
 Channel = namedtuple("Channel", "inbox outbox kind")
@@ -81,9 +98,9 @@ def git(*args, check=True, cwd=None, timeout=60):
 
 
 def _git_failure(output):
-    if "remote repository" in output or "ssh:" in output:  # only then is it about reaching the mailbox
+    if re.search(ABOUT_THE_SERVER, output):
         for sign, meaning in NO_CONNECTION:
-            if sign in output:
+            if re.search(sign, output):
                 return meaning
     return output.strip().split("\n")[-1][:160]
 

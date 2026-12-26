@@ -24,6 +24,7 @@ Messages don't get lost:
 - Two questions in the same second no longer overwrite each other.
 - A network that hangs no longer freezes the app.
 - If this repository is ever replaced by a new one at the same address, updates carry on by themselves.
+- When the mailbox can't be reached, BREG says why in plain words over https too, not just over SSH, and when macOS keeps it out of the local network it says where to allow it.
 
 And:
 

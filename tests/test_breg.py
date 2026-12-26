@@ -1015,6 +1015,36 @@ class BregTest(unittest.TestCase):
         finally:
             subprocess.run(["launchctl", "bootout", "x/app.breg.serve"], env=env)
 
+    def test_trouble_with_the_server_is_put_in_plain_words(self):
+        """Over SSH and over https, a server of your own and GitHub: each says the same thing in its own way."""
+        no_repository = "fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists."
+        unable = "fatal: unable to access 'https://git.example.com/box.git/': "
+        cases = {
+            "ssh: Could not resolve hostname git.example.com: nodename nor servname provided\n": "Can't find the mailbox",
+            unable + "Could not resolve host: git.example.com": "Can't find the mailbox",
+            "ssh: connect to host 192.168.1.20 port 22: No route to host\n" + no_repository: "Local Network",
+            unable
+            + "Failed to connect to 192.168.1.20 port 443 after 3 ms: Couldn't connect to server": "Local Network",
+            unable + "Failed to connect to nas.local port 443 after 3 ms: Couldn't connect to server": "Local Network",
+            unable + "Failed to connect to github.com port 443 after 75002 ms: Couldn't connect to server": "is down",
+            unable + "Operation too slow. Less than 100 bytes/sec transferred the last 15 seconds": "too long",
+            unable + "The requested URL returned error: 403": "not write to it",
+            "ERROR: Permission to ann/box.git denied to bob.\n" + no_repository: "not write to it",
+            "git@github.com: Permission denied (publickey).\n" + no_repository: "didn't let this computer in",
+            "ERROR: Repository not found.\n" + no_repository: "no such repository",
+            "remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found": "no such repository",
+            "fatal: '/srv/x.git' does not appear to be a git repository\n" + no_repository: "no such repository",
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled": "wants a sign-in",
+            "fatal: Authentication failed for 'https://github.com/a/b.git/'": "wants a sign-in",
+            'error: open("q/x.md"): Permission denied\nfatal: updating files failed': "updating files failed",
+        }
+        code = (
+            "import json\nfrom breglib.mailbox import _git_failure\n"
+            "print(json.dumps([_git_failure(text) for text in json.loads(%r)]))" % json.dumps(list(cases))
+        )
+        for said, (text, expected) in zip(json.loads(self.ann.python(code)), cases.items()):
+            self.assertIn(expected, said, text)
+
     def test_updates_follow_a_repository_that_started_over(self):
         """Same address, new history: that must not cut off everybody who has BREG installed."""
         root = os.path.realpath(self.temp.name)

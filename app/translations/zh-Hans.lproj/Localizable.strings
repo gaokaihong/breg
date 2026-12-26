@@ -201,10 +201,12 @@
 "Can't find the mailbox server. Either the network is down or the address is wrong" = "找不到信箱所在的机器：网络不通，或者地址不对";
 "Can't reach the mailbox server. Either the network is down or that machine is off" = "连不上信箱所在的机器：网络不通，或者那台机器没开";
 "The mailbox server refused the connection. It may be starting up, or remote login is off" = "信箱所在的机器不让连：可能正在开机，或者没开远程登录";
-"Can't reach the mailbox server. The network is down" = "连不上信箱所在的机器：网络不通";
+"Can't reach the mailbox server. Either it's off, or macOS keeps BREG's background service (python3) out of the local network. Allow it in System Settings → Privacy & Security → Local Network" = "连不上信箱所在的机器：那台机器没开，或者 macOS 没让 BREG 的后台（python3）访问局域网。在“系统设置 → 隐私与安全性 → 本地网络”里放行";
 "The mailbox server didn't let this computer in. The key is wrong or not registered yet" = "信箱那边没让这台电脑进：钥匙不对，或者还没登记";
 "This computer doesn't know the mailbox server yet. Connect to it once by hand and confirm its fingerprint" = "这台电脑还不认识信箱所在的机器：先手动连一次，确认它的指纹";
-"The mailbox server has no such repository. Either the address is wrong or it was moved" = "信箱那边找不到这个仓库：地址不对，或者仓库被挪走了";
+"The mailbox server has no such repository, or this computer's account can't see it. Check the address, and that you were given access" = "信箱那边没有这个仓库，或者这台电脑的账号看不到它。核对一下地址，再看看对方有没有把你加进去";
+"This computer may read the mailbox but not write to it. Ask whoever owns the repository for write access" = "这台电脑能读信箱，但不能写。让仓库的主人给你写的权限";
+"The mailbox server wants a sign-in that Git on this computer doesn't have, or no longer accepts the one it has. Sign in with Git once, or use an SSH address" = "信箱要登录，这台电脑的 Git 没有登录过，或者原来的登录失效了。用 Git 登录一次，或者改用 SSH 地址";
 "Can't reach the mailbox. The network is down, the server is off, or it didn't let this computer in" = "连不上信箱：网络不通、那台机器没开，或者没让这台电脑进";
 "The mailbox server took too long to respond" = "信箱所在的机器太久没有回应";
 "BREG is switched off. Turn the connection on first" = "现在是断开的，先打开连接";
