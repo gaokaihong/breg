@@ -286,8 +286,11 @@ def remote_refs(peer):
 
 def push_presence(config):
     """Tell the peer whether we're on. Uses its own ref to stay out of the log."""
-    status = {"at": int(time.time()), "on": config["connected"], "accept": config["accept"]}
     with FileLock("box"):
+        current = load_config()
+        if config["connected"] != current["connected"]:
+            return  # a heartbeat or goodbye can spend a long time waiting behind a push
+        status = {"at": int(time.time()), "on": current["connected"], "accept": current["accept"]}
         tree = subprocess.run(
             ["git", "-C", config["box"], "mktree"], input="", capture_output=True, text=True
         ).stdout.strip()

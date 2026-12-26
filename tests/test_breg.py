@@ -759,6 +759,64 @@ class BregTest(unittest.TestCase):
                 self.bob.respond()
                 self.assertEqual(len(self.ann.files("a/bob")), i)
 
+    def test_disconnect_reports_offline_only_once(self):
+        self.ann.set(connected=False)
+        self.ann.python("""
+from breglib import daemon as d
+c, service, reports = d.load_config(), d.Daemon(), []
+d.push_presence = lambda config: reports.append(config["connected"])
+for _ in range(2):
+    service._stay_offline(c)
+    for worker, _ in service.chores.values():
+        worker.join()
+assert reports == [False] and service.link["link"] == "off"
+""")
+
+    def test_reporting_offline_cannot_block_the_state_loop(self):
+        self.ann.set(connected=False)
+        self.ann.python("""
+from breglib import daemon as d
+from threading import Event, Thread
+c, service = d.load_config(), d.Daemon()
+started, release = Event(), Event()
+def slow(config):
+    started.set()
+    release.wait(3)
+d.push_presence = slow
+loop = Thread(target=service._stay_offline, args=(c,))
+loop.start()
+try:
+    assert started.wait(1)
+    loop.join(0.2)
+    assert not loop.is_alive() and service.link["link"] == "off"
+finally:
+    release.set()
+    loop.join()
+    for worker, _ in service.chores.values():
+        worker.join()
+""")
+
+    def test_a_late_poll_cannot_overwrite_an_offline_status(self):
+        self.ann.python("""
+from breglib import daemon as d, mailbox as m
+from breglib.config import CONFIG_PATH, write_json
+c, service = d.load_config(), d.Daemon()
+def disconnect(peer):
+    offline = dict(c, connected=False)
+    write_json(CONFIG_PATH, offline)
+    service._stay_offline(offline)
+    for worker, _ in service.chores.values():
+        worker.join()
+    return {"refs/heads/main": d.git("rev-parse", "HEAD").stdout.strip()}
+d.remote_refs = disconnect
+service.link.update(checked=1)
+service._check_mailbox(c)
+after_poll = m.read_presence(c["side"])["on"]
+m.push_presence(c)  # also exercise the switch change while waiting for the mailbox lock
+observed = service.link["link"], after_poll, m.read_presence(c["side"])["on"]
+assert observed == ("off", False, False), observed
+""")
+
     def test_a_question_left_over_from_before_the_outbox_still_goes_out(self):
         """1.6.1 committed first and pushed later. Updating while offline must not lose what was asked."""
         for path in ("q/bob/20260101-010000_old.md", "a/ann/20260101-010000_answer.md"):
