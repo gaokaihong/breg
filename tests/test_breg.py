@@ -1083,6 +1083,30 @@ m.deliver()
         self.bob.python(code % "by_hand=True")
         self.assertEqual(len(self.ann.files("daily")), 1, "asked for by hand, it doesn't depend on that switch")
 
+    def test_history_permission_tracks_the_original_folder(self):
+        saved = self.bob.python(
+            "import json; from breglib.access import permission, load_config; print(json.dumps(permission(load_config()).save()))"
+        )
+        legacy = json.loads(saved)
+        legacy["opened"].pop("history_off", None)
+        check = "from breglib.access import Permission; print(Permission.load(%r)())" % legacy
+        self.bob.set(access=[self.bob.item("work"), self.bob.item("extra", history=False)])
+        self.assertEqual(self.bob.python(check), "True")
+        self.bob.set(access=[self.bob.item("work", history=False)])
+        self.assertEqual(self.bob.python(check), "False")
+
+    def test_closing_history_in_a_new_subfolder_revokes_a_pending_answer(self):
+        self.bob.folder("work/sub")
+        self.bob.python("""
+from breglib import outbox
+from breglib.access import permission, load_config
+outbox.put({"a/bob/history.md": "from the subfolder"}, "answer", permission(load_config(), "accept"))
+""")
+        self.bob.set(access=[self.bob.item("work"), self.bob.item("work/sub", history=False)])
+        self.bob.python(self.DELIVER)
+        self.assertEqual(self.ann.files("a/bob"), [])
+        self.assertEqual(self.bob.python(self.PENDING), "0")
+
     def test_opening_more_does_not_stop_the_run(self):
         more = [*self.bob.config["access"], self.bob.item("another")]
         self.assertEqual(self._while_answering(lambda: self.bob.set(access=more, accept=True)), (1, True))

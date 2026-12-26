@@ -180,15 +180,28 @@ def _is_on(config, switch):
 
 
 def _opened(config):
-    history = [real(item["path"]) for item in config["access"] if item.get("on") and item.get("history")]
+    # History has its own subfolder exceptions, even when the files themselves stay open.
+    history = {}
+    for path, chosen, item in _roots(config):
+        if chosen or path not in history:
+            history[path] = item.get("on") and item.get("history")
     unlocked = [real(path) for path in config["unlocked"]]
-    return {**reach(config), "history": history, "unlocked": unlocked, "muted": config["muted"]}
+    return {
+        **reach(config),
+        "history": [path for path, on in history.items() if on],
+        "history_off": [path for path, on in history.items() if not on],
+        "unlocked": unlocked,
+        "muted": config["muted"],
+    }
 
 
 def _still_covers(now, before):
     if any(not allows(now, path) for path in before["read"]):
         return False
     if any(allows(before, wall) for wall in now["deny"]):  # closed a place inside an open one
+        return False
+    old_history = {"read": before["history"], "deny": before.get("history_off", [])}
+    if any(allows(before, path) and allows(old_history, path) for path in now["history_off"]):
         return False
     if set(now["muted"]) - set(before["muted"]):
         return False
