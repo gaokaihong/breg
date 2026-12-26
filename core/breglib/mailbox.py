@@ -17,13 +17,14 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from collections import namedtuple
 from datetime import datetime
 
 from breglib import outbox
 from breglib.access import permission
-from breglib.config import FileLock, load_config, log, read_json, recall_window, run_path
+from breglib.config import FileLock, load_config, log, read_json, recall_window, run_path, write_json
 from breglib.record import now, split_record, with_record
 from breglib.redact import redact
 
@@ -180,16 +181,26 @@ def _is_sound():
 def _start_over():
     """Clone next to the broken copy first, so that failing here leaves us no worse off."""
     box = load_config()["box"]
-    fresh, broken = box + ".new", "%s.broken-%d" % (box, time.time() * 1000)
+    note = run_path("repair.json")
+    if not os.path.lexists(box):
+        # A restart between the two moves still needs the old Git config to know which server to use.
+        previous = read_json(note, "")
+        if isinstance(previous, str) and re.fullmatch(re.escape(box) + r"\.broken-\d+", previous):
+            os.rename(previous, box)
     asked = ["config", "--file", os.path.join(box, ".git", "config")]  # Git may not take it for a repository any more
     keys = ("remote.origin.url", "user.name", "user.email")
     settings = {key: git(*asked, key, cwd=os.path.dirname(box)).stdout.strip() for key in keys}
-    shutil.rmtree(fresh, ignore_errors=True)
-    git("clone", "-q", settings.pop("remote.origin.url"), fresh, cwd=os.path.dirname(box))
-    for key, value in settings.items():
-        git("config", key, value, cwd=fresh)
-    os.rename(box, broken)
-    os.rename(fresh, box)
+    # A pre-existing box.new need not be ours. Only discard the scratch directory we made.
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(box)) as staging:
+        fresh = os.path.join(staging, "box")
+        git("clone", "-q", settings.pop("remote.origin.url"), fresh, cwd=os.path.dirname(box))
+        for key, value in settings.items():
+            git("config", key, value, cwd=fresh)
+        broken = "%s.broken-%d" % (box, time.time() * 1000)
+        write_json(note, broken)
+        os.rename(box, broken)
+        os.rename(fresh, box)
+        _remove(note)
     log("Our copy of the mailbox was broken. Fetched a new one and kept the old one at %s" % broken)
 
 

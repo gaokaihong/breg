@@ -788,6 +788,40 @@ class BregTest(unittest.TestCase):
                 self.assertEqual(self.bob.python(self.CHECK), "ok")
                 self.assertEqual(len(self.bob.files("q/bob")), 1)
 
+    def test_a_replacement_keeps_the_old_mailbox(self):
+        answer = self.bob.python("""
+from pathlib import Path
+from breglib import mailbox as m
+box = Path(m.load_config()["box"])
+(box / "recover-me").touch()
+m._start_over()
+print(any((saved / "recover-me").exists() for saved in box.parent.glob("box.broken-*")))
+""")
+        self.assertEqual(answer, "True")
+
+    def test_an_interrupted_replacement_can_be_retried(self):
+        self.ann.run("ask", "Is the new copy ready?")
+        self.bob.python("""
+import os
+from breglib import mailbox as m
+box, move = m.load_config()["box"], os.rename
+def interrupt(old, new):
+    move(old, new)
+    if old == box:
+        raise SystemExit
+os.rename = interrupt
+m._start_over()
+""")
+        self.assertEqual(self.bob.python(self.CHECK), "ok")
+        self.assertEqual(len(self.bob.files("q/bob")), 1)
+
+    def test_replacing_the_mailbox_leaves_its_neighbors_alone(self):
+        other = self.bob.box + ".new"
+        os.mkdir(other)
+        open(other + "/notes", "w").close()
+        self.bob.python("from breglib.mailbox import _start_over; _start_over()")
+        self.assertTrue(os.path.isfile(other + "/notes"))
+
     def test_a_message_cut_short_by_a_power_cut_is_written_again(self):
         path = "q/bob/20260101-010000_x.md"
         self.ann.python("from breglib import outbox; outbox.put({%r: 'all of it'}, 'x')" % path)
