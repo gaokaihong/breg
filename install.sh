@@ -28,6 +28,12 @@ while (( $# )); do
 done
 
 mkdir -p "$home_dir/run" "$agents_dir" "$HOME/Applications"
+# Removal can arrive while an update has already stopped the old jobs. Hold this through rollback too.
+if ! zmodload zsh/system || ! : >> "$home_dir/run/deploy.lock" ||
+   ! zsystem flock -t 30 -i 0.1 "$home_dir/run/deploy.lock"; then
+  echo "Couldn't get the BREG installation lock. Please try again." >&2
+  exit 1
+fi
 
 if [[ -z "$update" ]]; then
   if [[ ! "$me" =~ '^[A-Za-z0-9_-]+$' || ! "$peer" =~ '^[A-Za-z0-9_-]+$' || -z "$mailbox" || ! "$agent" =~ '^(claude|codex)$' ]]; then
