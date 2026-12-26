@@ -1093,6 +1093,38 @@ class BregTest(unittest.TestCase):
         found = subprocess.run(find, capture_output=True, text=True, env=self.bob.env)
         self.assertEqual(found.stdout.strip(), "renewed")
 
+    def test_the_chosen_cloud_copy_is_readable(self):
+        self.bob.set(access=[self.cloud_repository()])
+        self.bob.python("""
+from breglib import access as a
+c = a.load_config()
+a.refresh_repos(c)
+path = c["access"][0]["path"]
+assert a.allows(a.reach(c), path) and a.find_item(c, path)["on"]
+""")
+
+    def test_a_cloud_copy_must_match_the_chosen_source(self):
+        item = self.cloud_repository()
+        other = os.path.join(os.path.realpath(self.bob.home), "other")
+        subprocess.run(["git", "clone", "-q", item["url"], other], check=True)
+        self.bob.set(access=[item])
+        result = self.bob.python("""
+import os
+from breglib import access as a
+c = a.load_config()
+item, = c["access"]
+path = item["path"]
+a.refresh_repos(c)
+assert a.allows(a.reach(c), path) and a.find_item(c, path)["on"]
+item["url"] = "file://" + os.path.join(a.real(a.HOME), "other")
+for fresh in (True, False):
+    if not fresh:
+        os.utime(os.path.join(path, ".git", "FETCH_HEAD"), (1, 1))
+    a.refresh_repos(c)
+    print(a.allows(a.reach(c), path), a.find_item(c, path)["on"], bool(a.repo_status.get(path)))
+""")
+        self.assertEqual(result.splitlines(), ["False False True"] * 2)
+
     def test_nothing_open_means_no_agent_is_called(self):
         self.bob.set(access=[])
         self.ann.run("ask", "Hello?")

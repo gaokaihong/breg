@@ -112,7 +112,19 @@ extension Store {
         guard parts.count >= 3, !url.contains(" "), !url.hasPrefix("-"), let last = parts.last else { return false }
         let name = last.hasSuffix(".git") ? String(last.dropLast(4)) : last
         guard !name.isEmpty, !name.hasPrefix(".") else { return false }
-        let copy = home + "/repos/" + parts[parts.count - 2] + "_" + name
+        // Different hosts can share the same owner and name. Removed repositories also leave their copies here.
+        let stem = home + "/repos/" + parts[parts.count - 2] + "_" + name
+        var copy = stem
+        if let existing = items.first(where: { $0["url"] as? String == url }) {
+            copy = path(existing)
+        } else {
+            let taken = Set(items.map { path($0).lowercased() })
+            var number = 1
+            while taken.contains(copy.lowercased()) || FileManager.default.fileExists(atPath: copy) {
+                number += 1
+                copy = stem + "_\(number)"
+            }
+        }
         let rest = items.filter { path($0) != copy }
         save(rest + [["path": copy, "url": url, "on": true, "listen": false, "history": false]])
         return true
