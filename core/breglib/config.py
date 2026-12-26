@@ -10,6 +10,7 @@ import json
 import os
 import threading
 import time
+from contextlib import suppress
 
 HOME = os.environ.get("BREG_HOME") or os.path.expanduser("~/.breg")
 CONFIG_PATH = os.path.join(HOME, "config.json")
@@ -112,11 +113,16 @@ def run_path(name):
 
 
 def log(message):
-    path = run_path("breg.log")
-    if os.path.exists(path) and os.path.getsize(path) > MAX_LOG_BYTES:
-        os.replace(path, path + ".1")
-    with open(path, "a", encoding="utf-8") as file:
-        file.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
+    try:
+        path = run_path("breg.log")
+        if os.path.exists(path) and os.path.getsize(path) > MAX_LOG_BYTES:
+            os.replace(path, path + ".1")
+        with open(path, "a", encoding="utf-8") as file:
+            file.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
+    except OSError:
+        # A failed log must not prevent revocation or startup cleanup. Keep private details out of hooks.
+        with suppress(OSError):
+            os.write(2, b"Couldn't write breg.log\n")
 
 
 class FileLock:
