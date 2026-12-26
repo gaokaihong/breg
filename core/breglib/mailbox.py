@@ -497,12 +497,18 @@ def wait_for_reply(outbox, name, seconds):
     return None
 
 
+def _inbox_files(config, channel, owner):
+    # Only the extension is a pattern. A mailbox folder can have brackets in its name.
+    folder = os.path.join(config["box"], channel.inbox, owner)
+    return glob.glob(os.path.join(glob.escape(folder), "*.md"))
+
+
 def unanswered(config):
     """Items from the peer we haven't replied to, oldest first: [(filename, path, channel)]. A reply that's written but
     not delivered counts: running the agent again would cost the owner twice."""
     found, waiting = [], outbox.paths()
     for channel in CHANNELS:
-        for path in glob.glob(os.path.join(config["box"], channel.inbox, config["side"], "*.md")):
+        for path in _inbox_files(config, channel, config["side"]):
             name = os.path.basename(path)
             reply = "%s/%s/%s" % (channel.outbox, config["side"], name)
             if reply not in waiting and not os.path.exists(os.path.join(config["box"], reply)):
@@ -523,7 +529,7 @@ def earlier_exchanges(config, name, asked, channel, scan=60):
     channels = CHANNELS if channel.kind == "answer" else (channel,)
     older = []
     for source in channels:
-        for path in glob.glob(os.path.join(config["box"], source.inbox, config["side"], "*.md")):
+        for path in _inbox_files(config, source, config["side"]):
             if os.path.basename(path) < name:  # all named by the peer's clock, so the order holds
                 older.append((os.path.basename(path), path, source))
     for old_name, path, source in sorted(older, reverse=True)[:scan]:
@@ -606,7 +612,7 @@ def conversations(config, limit=30, scan=200):
     entries = []
     for owner, direction in ((config["peer"], "out"), (config["side"], "in")):
         for channel in CHANNELS:
-            for path in glob.glob(os.path.join(config["box"], channel.inbox, owner, "*.md")):
+            for path in _inbox_files(config, channel, owner):
                 name = os.path.basename(path)
                 entries.append((_time_in_name(name), name, direction, owner, channel, path))
     # The filename time is only good enough to pick the newest batch without opening every file

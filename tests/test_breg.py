@@ -3253,6 +3253,32 @@ m.publish({"a/ann/reply.md": "unsent"}, "reply", allowed)
             self.assertEqual(self.bob.python(code % page), "sent")
         self.assertIn("this evening", self.ann.read("daily"))
 
+    def test_a_question_shows_up_before_it_is_answered(self):
+        self.ann.run("ask", "Is it here?")
+        self.assertEqual(len(self.bob.files("q/bob")), 1)
+        self.assertEqual(
+            self.bob.python("""
+from breglib import mailbox as m
+c = m.load_config()
+print(len(m.unanswered(c)), len(m.conversations(c)[0]))
+"""),
+            "1 1",
+        )
+
+    def test_brackets_in_the_mailbox_folder_are_part_of_its_name(self):
+        new_box = os.path.join(self.bob.home, "mail [one]")
+        os.rename(self.bob.box, new_box)
+        self.bob.set(box=new_box)
+        self.ann.run("ask", "Is this visible?")
+        self.bob.python("""
+from pathlib import Path
+from breglib import mailbox as m
+c = m.load_config()
+m.pull()
+assert len(list(Path(c["box"], "q/bob").iterdir())) == 1
+assert len(m.unanswered(c)) == len(m.conversations(c)[0]) == 1
+""")
+
     def test_milestone_and_unread(self):
         self.ann.run("milestone", "The first version works")
         self.assertIn("The first version works", self.bob.read("."))
