@@ -22,7 +22,7 @@ from breglib.mailbox import (
 )
 from breglib.process import Stopped
 from breglib.record import now, split_record, with_record
-from breglib.redact import redact
+from breglib.redact import known_secrets, redact
 
 MAX_EARLIER_CHARS = 600  # per side of an earlier exchange; enough to know what was meant
 TIMEOUTS = {"answer": 900, "reflect": 300, "daily": 900}
@@ -186,6 +186,7 @@ def _compose(name, text, kind, earlier, config, allowed):
         log("%s has %d characters, left out %d in the middle" % (name, len(text), left_out))
     try:
         message = "%s<%s>\n%s\n</%s>" % (_earlier_note(earlier), tag, _defuse(shown), tag)
+        before = known_secrets(config)
         answer, model = ask_agent(kind, message, TIMEOUTS[kind], config, allowed)
     except Stopped:
         raise
@@ -199,7 +200,7 @@ def _compose(name, text, kind, earlier, config, allowed):
     today_usage(add=kind)
     progress["problem"] = ""
     progress["models"][kind] = model
-    answer = redact(answer, config)
+    answer = redact(answer, config, before)
     if left_out:
         answer += (
             "\n\n(This was %d characters long. The agent read the start and the end, and skipped %d in the middle.)"
@@ -237,6 +238,7 @@ def send_daily_summary(by_hand=False):
     today = time.strftime("%Y-%m-%d")
     prompt = "Today is %s. Notes changed in the last day, newest first:\n%s" % (today, "\n".join(files))
     try:
+        before = known_secrets(config)
         summary, _ = ask_agent("daily", prompt, TIMEOUTS["daily"], config, allowed)
     except Exception as error:
         log("No summary: %s" % str(error)[:200])
@@ -244,7 +246,7 @@ def send_daily_summary(by_hand=False):
     if NO_PROGRESS in summary[:40]:
         log("No progress today, so no summary")
     else:
-        page = "# %s %s\n\n%s" % (today, config["me_name"], redact(summary, config))
+        page = "# %s %s\n\n%s" % (today, config["me_name"], redact(summary, config, before))
         if publish({"daily/%s_%s.md" % (today, config["side"]): page}, "summary: " + today, allowed).state != REFUSED:
             log("Sent the summary")
 
