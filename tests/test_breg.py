@@ -1235,6 +1235,40 @@ with patch.object(breg, "ask") as ask:
 """)
         self.assertEqual(result.splitlines(), ["('--wait', False, True)", "('--menu', True, False)"])
 
+    def test_polling_and_chore_intervals(self):
+        self.ann.python("""
+from breglib import daemon as d
+from unittest.mock import Mock
+c, service, ran = d.load_config(), d.Daemon(), Mock()
+assert service._is_due(c)
+d.push_presence = Mock()
+service._check_mailbox(c)
+assert not service._is_due(c) and service.link["link"] == "ok"
+d.push_presence.assert_called_once()
+for _ in range(2):
+    service._do_chore("check", lambda: ran())
+    service.chores["check"][0].join()
+ran.assert_called_once()
+""")
+
+    def test_clock_corrections_do_not_suspend_checks_or_presence(self):
+        self.ann.python("""
+from breglib import daemon as d
+from unittest.mock import Mock
+c, service, sent = d.load_config(), d.Daemon(), []
+d.push_presence = Mock()
+service._check_mailbox(c)
+service._do_chore("mailbox", lambda: sent.append(1))
+service.chores["mailbox"][0].join()
+d.time.time = Mock(return_value=d.time.time() - 3600)
+d.time.monotonic = Mock(return_value=d.time.monotonic() + 700)
+due = service._is_due(c)
+service._report_presence(c)
+service._do_chore("mailbox", lambda: sent.append(2))
+service.chores["mailbox"][0].join()
+assert (due, sent, d.push_presence.call_count) == (True, [1, 2], 2), (due, sent, d.push_presence.call_count)
+""")
+
     def test_the_same_failure_is_logged_once(self):
         code = (
             "from breglib.daemon import Daemon\nd = Daemon()\ndef deliver(): raise RuntimeError(why)\n"
