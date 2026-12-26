@@ -139,9 +139,10 @@ def _remember_session(session, title, prompt, folder):
     with FileLock("sessions"):
         path, now = run_path("sessions.json"), int(time.time())
         sessions = read_json(path, {})
-        first_words = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", prompt)).strip()[:40]
         known = sessions.get(session, {})
-        title = title or known.get("title") or first_words  # untitled: use the opening words
+        title = title or known.get("title")
+        if not title:  # untitled: use the opening words
+            title = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", prompt)).strip()[:40]
         folder = folder or known.get("cwd", "")  # hooks don't always say
         sessions[session] = {"id": session, "at": now, "cwd": folder, "title": title}
         oldest = now - KEEP_SESSIONS_DAYS * 86400
