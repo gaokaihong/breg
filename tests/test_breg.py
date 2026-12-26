@@ -1472,19 +1472,23 @@ assert sorted((row["id"], row["place"], row["shared"]) for row in rows) == sorte
 
     def test_quiet_comments_work_with_versions_that_know_only_the_old_phrase(self):
         old = "\u6ca1\u6709\u8865\u5145"  # "nothing to add", what 1.6 and earlier look for
-        quiet = "from breglib.mailbox import pull, conversations; from breglib.config import load_config; pull(); print([(i['quiet'], i['reply']) for i in conversations(load_config())[0]], conversations(load_config())[1])"
+        quiet = """
+from breglib.mailbox import pull, conversations
+from breglib.config import load_config
+pull()
+rows, unread = conversations(load_config())
+print([(row["quiet"], row["reply"]) for row in rows], unread)
+"""
         for i, (version, said) in enumerate(
             (("1.7.0", "Nothing to add."), ("1.10.2", "Nothing to add."), ("1.6.1", old), ("", old))
         ):
             text = '---\nkind: "after"\nsent_at: "%s"\nbreg: "%s"\n---\n\n(dull) %s'
             name = "r/bob/20990101-00000%d_turn.md" % i
-            files = {name: text % (time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), version, LONG_PROMPT)}
             path = os.path.join(self.ann.box, name)
-            self.ann.python(self.DELIVER)
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            for body in files.values():  # by hand: publishing would stamp it with our own version
-                with open(path, "w") as file:
-                    file.write(body)
+            # Write an older peer's exact header without going through our own sender.
+            with open(path, "w") as file:
+                file.write(text % (time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), version, LONG_PROMPT))
             git = ["git", "-C", self.ann.box]
             subprocess.run([*git, "add", "-A"], check=True)
             subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
