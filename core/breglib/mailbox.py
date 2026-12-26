@@ -410,9 +410,11 @@ def earlier_exchanges(config, name, asked, channel, scan=60):
     older = []
     for source in channels:
         for path in glob.glob(os.path.join(config["box"], source.inbox, config["side"], "*.md")):
-            if os.path.basename(path) < name:  # all named by the peer's clock, so the order holds
-                older.append((os.path.basename(path), path, source))
-    for old_name, path, source in sorted(older, reverse=True)[:scan]:
+            old_name = os.path.basename(path)
+            if old_name < name:  # all named by the peer's clock, so the order holds
+                older.append((old_name, path, source))
+    older.sort(reverse=True)
+    for old_name, path, source in older[:scan]:
         record, ask = split_record(read_text(path))
         age = sent - sent_time(record, old_name)
         if age > recall_window(config) or len(found) >= config["recall"]["turns"]:
