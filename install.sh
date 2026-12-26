@@ -83,7 +83,19 @@ register() {
 }
 
 stop_all() {
-  for name in app serve; do launchctl bootout "$domain/app.breg.$name" 2>/dev/null || true; done
+  local name label job
+  local -a stopped
+  for name in app serve; do
+    label="app.breg.$name"
+    if launchctl bootout "$domain/$label" 2>/dev/null; then
+      stopped+=("$label")
+    elif launchctl print "$domain/$label" >/dev/null 2>&1; then
+      # Missing at first install is fine. Replacing files under a job that is still registered isn't.
+      echo "Couldn't stop $label. The installed files were left in place." >&2
+      for job in "${stopped[@]}"; do launchctl bootstrap "$domain" "$agents_dir/$job.plist"; done
+      return 1
+    fi
+  done
   sleep 1
 }
 start_all() {
