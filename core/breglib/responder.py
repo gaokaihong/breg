@@ -101,7 +101,7 @@ def respond(name, path, channel):
         choice = config["reflect" if kind == "reflect" else "answer"]
         fields.update(agent=config["harness"], model=model, effort=choice["effort"], earlier=len(earlier))
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
-    reply = with_record(fields, body, config)
+    reply = with_record(fields, body, config, legacy=not asked)
     outcome = publish({reply_path: reply}, "%s: %s" % (label, title_of(name)), allowed)
     if model:
         log("Ran %s for the %s to %s. It was %s" % (model, label, name, outcome.state))
@@ -124,7 +124,7 @@ def skip_stale(jobs):
         body = quiet_reply(asked, _fill(SEEN_TOO_LATE, config))
         fields = {"kind": "comment", "reply_to": name[:-3], "from": config["me_name"], "to": config["peer_name"]}
         fields.update(answered_at=now(), skipped="stale", quiet=True)
-        files["%s/%s/%s" % (channel.outbox, config["side"], name)] = with_record(fields, body, config)
+        files["%s/%s/%s" % (channel.outbox, config["side"], name)] = with_record(fields, body, config, legacy=not asked)
     publish(files, "skip: %d turns seen too late" % len(files), permission(config, "connected"))
     log("Skipped %d turns seen too late" % len(files))
 

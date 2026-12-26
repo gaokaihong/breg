@@ -23,7 +23,7 @@ KEPT = SAVED + " No need to ask again."
 
 def ask(question, wait, from_menu):
     from breglib.mailbox import MAX_ASK_CHARS, WAITING, send, wait_for_reply
-    from breglib.record import split_record
+    from breglib.record import split_reply
 
     if len(question) > MAX_ASK_CHARS:  # an older peer cuts off the rest without saying so, so say it here
         print(
@@ -39,7 +39,7 @@ def ask(question, wait, from_menu):
         print(name)
     if not wait:
         return 0
-    _, answer = split_record(wait_for_reply("a", name, ASK_WAIT_SECONDS))
+    _, answer = split_reply(wait_for_reply("a", name, ASK_WAIT_SECONDS))
     print(answer or "No answer within ten minutes. It will show up in the app when it arrives.")
     return 0
 

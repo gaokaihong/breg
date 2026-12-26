@@ -18,7 +18,7 @@ from breglib.access import find_item, is_conversation_shared, permission
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
 from breglib.mailbox import SENT, is_quiet, read_text, send, shorten, wait_for_reply
-from breglib.record import conversation_title, describe_turn, split_record, was_automatic
+from breglib.record import conversation_title, describe_turn, split_reply, was_automatic
 from breglib.redact import redact
 
 EVENTS = {"UserPromptSubmit": "hook-prompt", "Stop": "hook-stop"}
@@ -218,7 +218,7 @@ def _collect_comments(config, session):
             text = read_text(os.path.join(config["box"], "c", config["peer"], name))
             if text is None:
                 continue
-            record, reply = split_record(text)
+            record, reply = split_reply(text)
             # Only what an agent actually said. "Couldn't comment" or "hit the daily cap" is for the app, not our agent
             if record.get("model") and not is_quiet(record, reply):
                 if comments and len(BETWEEN.join([*comments, reply])) > MAX_COMMENTS_CHARS:
