@@ -165,13 +165,15 @@ struct MainPage: View {
     }
     var empty: Bool { q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     func send() {
-        let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draft = q
+        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty || sending { return }
         sending = true
         store.run(["ask", t, "--menu"]) { ok, m in
             sending = false
             if ok {
-                q = ""
+                // Sending may finish after the next question is already being typed.
+                if q == draft { q = "" }
                 store.poke()
                 let sent = store.t("Sent. A dot appears when the answer arrives")
                 store.say(m.hasSuffix(".md") ? sent : m)  // otherwise it's waiting here for the network, and says so
