@@ -38,20 +38,28 @@ IN_KEY_FILES = [
     re.compile(r"\blogin\s+\S+\s+password\s+(\S{6,})"),  # .netrc
     re.compile(r"^([A-Za-z0-9+/=]{40,})$", re.M),  # one line of a private key
 ]
-MAX_KEY_FILE_CHARS = 1_000_000
+CHARS_PER_BATCH = 1_000_000
 
 
 def _secrets_in(paths, patterns):
     """Collect the actual secrets from these files. Only used for matching, never sent."""
     for path in paths:
+        path = os.path.expanduser(path)
+        if not os.path.isfile(path):
+            continue
         try:
-            with open(os.path.expanduser(path), encoding="utf-8", errors="ignore") as file:
-                content = file.read(MAX_KEY_FILE_CHARS)
+            with open(path, encoding="utf-8", errors="ignore") as file:
+                previous = []
+                while lines := file.readlines(CHARS_PER_BATCH):
+                    # Use whole lines. Keep enough across batches for "login user password value" on four lines.
+                    lines = previous + lines
+                    content = "".join(lines)
+                    for pattern in patterns:
+                        for match in pattern.finditer(content):
+                            yield match.groups()[-1]
+                    previous = [line for line in lines if line.strip()][-3:]
         except OSError:
             continue
-        for pattern in patterns:
-            for match in pattern.finditer(content):
-                yield match.groups()[-1]
 
 
 def redact(text, config):
