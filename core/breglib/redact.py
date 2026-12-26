@@ -62,9 +62,16 @@ def _secrets_in(paths, patterns):
             continue
 
 
-def redact(text, config):
+def known_secrets(config):
+    """Values visible now. Keep them in memory for one run in case a file changes before the answer."""
     secrets = set(_secrets_in(config["secret_files"], [BEARER]))
     secrets.update(_secrets_in(config["unlocked"], IN_KEY_FILES))
+    return secrets
+
+
+def redact(text, config, before=()):
+    secrets = known_secrets(config)
+    secrets.update(before)
     for secret in sorted(secrets, key=len, reverse=True):  # longest first, in case one contains another
         text = text.replace(secret, HIDDEN)
     text = BEARER.sub(r"\g<1>" + HIDDEN, text)

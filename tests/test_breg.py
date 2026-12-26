@@ -1351,6 +1351,44 @@ assert redact(token + " " + password + " cross-boundary", c) == "[redacted] [red
         closed = {**cloud, "on": False}
         self.assertEqual(self._while_answering(lambda: self.bob.set(access=[closed])), (0, False))
 
+    def _answer_with_key(self, rotate):
+        body = self.bob.python(
+            """
+from pathlib import Path
+from breglib import responder as r
+from breglib.config import CONFIG_PATH, write_json
+from breglib.mailbox import CHANNELS
+c = r.load_config()
+folder = Path(c["access"][0]["path"])
+path, note = folder / ".env", folder / "note.md"
+note.write_text("Check the settings")
+path.write_text("PASSWORD=fixture-old")
+write_json(CONFIG_PATH, dict(c, unlocked=[str(path)]))
+def answer(*args):
+    if %r:
+        path.write_text("PASSWORD=fixture-new")
+    return "Ready fixture-old", "fixture"
+r.ask_agent = answer
+# Check the body even before it goes through a second filter with the header.
+print(r._compose("test", "Which?", "answer", [], r.load_config(), lambda: True)[0])
+path.write_text("PASSWORD=fixture-old")
+r.respond("test.md", note, CHANNELS[0])
+path.write_text("PASSWORD=fixture-old")
+r.send_daily_summary(by_hand=True)
+"""
+            % rotate
+        )
+        for folder in ["daily", "a/bob"]:
+            with self.subTest(folder):
+                self.assertIn("Ready [redacted]", self.ann.read(folder))
+        self.assertEqual(body, "Ready [redacted]")
+
+    def test_a_key_used_in_an_answer_cannot_be_repeated(self):
+        self._answer_with_key(False)
+
+    def test_rotating_a_key_during_a_run_keeps_the_previous_value_hidden(self):
+        self._answer_with_key(True)
+
     def test_switching_the_daily_summary_off_stops_the_one_being_written(self):
         with open(self.bob.work + "/today.md", "w") as file:
             file.write("x")
