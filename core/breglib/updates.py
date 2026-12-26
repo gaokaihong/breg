@@ -5,6 +5,7 @@ The installer keeps the previous version and goes back to it if the new one does
 """
 
 import os
+import re
 import subprocess
 import time
 
@@ -26,10 +27,18 @@ def check_updates():
     if not os.path.isdir(os.path.join(SOURCE_DIR, ".git")):
         return []
     git("fetch", "-q", "origin", cwd=SOURCE_DIR)
-    news = git("log", "--format=%s", "HEAD..origin/main", cwd=SOURCE_DIR).stdout.splitlines()
+    # A clone or fast-forward can finish even when the installer never starts. Count from the running
+    # copy. Legacy installs lack this record. After an explicit rollback, wait for a newer source commit.
+    failed = update_status().get("failed")
+    revision = read_json(os.path.join(HOME, "core", "revision.json"), "")
+    commits = "HEAD..origin/main"
+    if not failed and isinstance(revision, str) and re.fullmatch("[0-9a-f]{40,64}", revision):
+        known = git("cat-file", "-e", revision, cwd=SOURCE_DIR, check=False).returncode == 0
+        commits = revision + "..origin/main" if known else "origin/main"
+    news = git("log", "--format=%s", commits, cwd=SOURCE_DIR).stdout.splitlines()
     status = {"news": news, "at": int(time.time())}
-    if not news and update_status().get("failed"):
-        status["failed"] = update_status()["failed"]  # keep saying so until something newer comes out
+    if not news and failed:
+        status["failed"] = failed
     write_json(run_path("update.json"), status)
     return news
 
