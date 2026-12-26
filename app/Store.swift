@@ -66,14 +66,16 @@ final class Store: ObservableObject {
         for k in path.split(separator: ".") { cur = (cur as? JSON)?[String(k)] }
         return cur
     }
-    func set(_ path: String, _ v: Any) {
+    func set(_ path: String, _ v: Any, also related: JSON = [:]) {
         func put(_ d: JSON, _ ks: ArraySlice<String>) -> JSON {
             var d = d
             let k = ks.first!
             d[k] = ks.count == 1 ? v : put(d[k] as? JSON ?? [:], ks.dropFirst())
             return d
         }
-        conf = put(conf, path.split(separator: ".").map(String.init)[...])
+        // One edit can change two top-level lists. Readers must see both changes together.
+        let base = conf.merging(related) { _, new in new }
+        conf = put(base, path.split(separator: ".").map(String.init)[...])
         applySize()
         if frozen { return }
         if let data = try? JSONSerialization.data(

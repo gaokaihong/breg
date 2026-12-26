@@ -101,8 +101,8 @@ extension Store {
     func removePlace(_ path: String) {
         let files = Set(keyFiles(in: path) ?? [])
         let unlocked = value("unlocked") as? [String] ?? []
-        set("unlocked", unlocked.filter { !files.contains($0) && !$0.hasPrefix(path + "/") })
-        save(items.filter { self.path($0) != path && !(self.path($0).hasPrefix(path + "/") && !flag($0, "on")) })
+        let remaining = items.filter { self.path($0) != path && !(self.path($0).hasPrefix(path + "/") && !flag($0, "on")) }
+        set("access", remaining, also: ["unlocked": unlocked.filter { !files.contains($0) && !$0.hasPrefix(path + "/") }])
     }
     func addRepository(_ text: String) -> Bool {
         var url = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -156,10 +156,9 @@ extension Store {
         return Binding(
             get: { !ids("muted").contains(session.id) && (followsFolder || ids("sessions").contains(session.id)) },
             set: { isOn in
-                self.set("muted", ids("muted").filter { $0 != session.id } + (isOn ? [] : [session.id]))
-                self.set(
-                    "sessions",
-                    ids("sessions").filter { $0 != session.id } + (isOn && !followsFolder ? [session.id] : []))
+                let muted = ids("muted").filter { $0 != session.id } + (isOn ? [] : [session.id])
+                let shared = ids("sessions").filter { $0 != session.id } + (isOn && !followsFolder ? [session.id] : [])
+                self.set("muted", muted, also: ["sessions": shared])
             })
     }
 
