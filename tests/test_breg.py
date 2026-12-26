@@ -108,8 +108,9 @@ class Side:
             file.write(FAKE_CLAUDE)
         os.chmod(agent, 0o755)
         self.config = {"side": side, "peer": peer, "me_name": side, "peer_name": peer, "box": self.box}
-        self.work = self.folder("work")
-        self.config.update(bin=agent, access=[self.item("work")])
+        project = self.item("work")
+        self.work = project["path"]
+        self.config.update(bin=agent, access=[project])
         self.set()
 
     def folder(self, name):
