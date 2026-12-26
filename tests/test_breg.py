@@ -1542,6 +1542,50 @@ class BregTest(unittest.TestCase):
         with open(os.path.join(side.home, "run", "breg.log"), encoding="utf-8") as file:
             return file.read()
 
+    def test_a_readable_question_reaches_the_answering_agent(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import responder as r
+from breglib.mailbox import CHANNELS
+path, messages = Path.home() / "question.md", []
+path.write_text("Which one?")
+def answer(kind, message, *args):
+    messages.append(message)
+    return "The first", "fixture"
+r.ask_agent = answer
+r.respond(path.name, path, CHANNELS[0])
+assert len(messages) == 1 and "Which one?" in messages[0]
+""")
+
+    def test_a_temporarily_unreadable_question_waits_for_another_try(self):
+        self.ann.run("ask", "Will the exercise finish?")
+        self.bob.python("""
+from breglib import daemon as d, mailbox as m, responder as r
+from unittest.mock import patch
+m.pull()
+c, service = d.load_config(), d.Daemon()
+jobs = m.unanswered(c)
+with patch.object(r, "read_text", return_value=None):
+    service._respond_all(jobs)
+assert jobs and m.unanswered(c) == jobs and not r.today_usage()["answer"]
+r.ask_agent = lambda *args: ("Yes", "fixture")
+service._respond_all(jobs)
+assert not m.unanswered(c) and r.today_usage()["answer"] == 1
+""")
+        self.assertIn("Yes", self.ann.read("a/bob"))
+
+    def test_unreadable_turns_get_no_stale_receipt(self):
+        self.bob.python("""
+from breglib import responder as r, mailbox as m
+from unittest.mock import Mock
+c = r.load_config()
+job = "20000101-000000_old.md", "missing", m.CHANNELS[1]
+r.publish = Mock()
+stale = r.is_stale(c, *job)
+r.skip_stale([job])
+assert not stale and not r.publish.called
+""")
+
     def test_a_long_question_keeps_its_end_and_says_what_was_left_out(self):
         question = (
             "A long log that has little to do with it. " * 300
