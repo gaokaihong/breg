@@ -339,6 +339,60 @@ class BregTest(unittest.TestCase):
         self.ann.run("hook-prompt", payload={**payload, "prompt": text})
         self.ann.run("hook-stop-send", payload=payload)
 
+    def test_turns_respect_the_sharing_switch_until_delivery(self):
+        # Change a sharing rule either just before send reloads settings or while Git is fetching.
+        for stage, change in (
+            ("before", {"muted": ["s1"]}),
+            ("fetch", {"mode": "ask"}),
+            ("fetch", {"access": [self.ann.item("work", listen=False)]}),
+        ):
+            with self.subTest(stage, change=change):
+                self.ann.set(mode="after", muted=[], access=[self.ann.item("work")])
+                self.prompt(self.ann, LONG_PROMPT)
+                self.ann.python(
+                    """
+from breglib import hooks, mailbox, config
+def change():
+    config.write_json(config.CONFIG_PATH, {**config.load_config(), **%r})
+send, git = hooks.send, mailbox.git
+def enqueue(*args, **kwargs):
+    if %r == "before":
+        change()
+    return send(*args, **kwargs)
+def command(*args, **kwargs):
+    if args[0] == "fetch" and %r == "fetch":
+        change()
+    return git(*args, **kwargs)
+hooks.send, mailbox.git = enqueue, command
+hooks.on_stop({"session_id": "s1", "last_assistant_message": "Done"})
+"""
+                    % (change, stage, stage)
+                )
+                self.assertEqual(self.bob.files("r/bob"), [])
+                self.assertEqual(self.ann.python(self.PENDING), "0")
+                self.assertFalse(os.path.exists(os.path.join(self.ann.home, "run", "sent.json")))
+
+    def test_comment_delivery_respects_the_latest_switch(self):
+        self.ann.set(mode="before")
+        payload = {"session_id": "s1", "cwd": self.ann.work, "prompt": LONG_PROMPT}
+        result = self.ann.python(
+            """
+import os
+from breglib import hooks, mailbox, config
+def wait(_, name, seconds):
+    c = config.load_config()
+    mailbox._write(os.path.join(c["box"], "c/bob", name), '---\\nmodel: "m"\\n---\\nNew comment')
+    config.write_json(config.CONFIG_PATH, dict(c, inject=False))
+hooks.wait_for_reply = wait
+print(hooks.on_prompt(%r))
+"""
+            % payload
+        )
+        self.assertEqual(result, "")
+        self.ann.set(inject=True)
+        self.assertIn("New comment", self.prompt(self.ann, "OK").stdout)
+        self.assertEqual(self.prompt(self.ann, "OK").stdout, "")
+
     def test_a_closed_folder_beats_a_conversation_picked_in_it(self):
         for access in ([self.ann.item("work", on=False)], []):
             self.ann.set(mode="after", access=access, sessions=["s1"])

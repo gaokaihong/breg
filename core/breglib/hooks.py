@@ -13,10 +13,10 @@ import subprocess
 import sys
 import time
 
-from breglib.access import find_item, is_conversation_shared
+from breglib.access import find_item, is_conversation_shared, permission
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
-from breglib.mailbox import is_quiet, read_text, send, shorten, wait_for_reply
+from breglib.mailbox import SENT, is_quiet, read_text, send, shorten, wait_for_reply
 from breglib.record import conversation_title, describe_turn, split_record, was_automatic
 
 EVENTS = {"UserPromptSubmit": "hook-prompt", "Stop": "hook-stop"}
@@ -48,7 +48,8 @@ def on_prompt(payload):
         return ""
     title = conversation_title(payload, config["harness"])
     _remember_session(session, title, prompt, payload.get("cwd") or "")
-    if not _is_shared(config, session, payload.get("cwd")):
+    allowed = _share_permission(config, session, payload.get("cwd"))
+    if not allowed:
         return ""
     if not prompt.startswith(AUTOMATIC):
         with open(_prompt_path(session), "w", encoding="utf-8") as file:
@@ -56,10 +57,15 @@ def on_prompt(payload):
 
     if config["mode"] == "before" and _worth_sending(prompt) and not was_automatic(payload, prompt):
         body = "## What I said to my agent\n\n" + shorten(prompt, MAX_PROMPT_CHARS)[0]
-        name, _ = send("r", prompt, body, "before", describe_turn(payload, config["harness"]), keep=False)
+        about = describe_turn(payload, config["harness"])
+        name, outcome = send("r", prompt, body, "before", about, keep=False, allowed=allowed)
+        if outcome.state != SENT:
+            return ""
         _remember_sent(name, session)
         wait_for_reply("c", name, WAIT_SECONDS)
-    return _collect_comments(config, session) if config["inject"] else ""
+    # The owner can change either switch while we wait. Leave undisclosed comments for a later turn.
+    current = load_config()
+    return _collect_comments(current, session) if current["inject"] and allowed() else ""
 
 
 def on_stop(payload):
@@ -67,11 +73,10 @@ def on_stop(payload):
     config, session = load_config(), str(payload.get("session_id") or "")
     if os.environ.get(AGENT_MARK) or not config["connected"] or not session:
         return
-    if (
-        config["mode"] != "after"
-        or payload.get("stop_hook_active")
-        or not _is_shared(config, session, payload.get("cwd"))
-    ):
+    if config["mode"] != "after" or payload.get("stop_hook_active"):
+        return
+    allowed = _share_permission(config, session, payload.get("cwd"))
+    if not allowed:
         return
     prompt = read_text(_prompt_path(session)) or ""
     answer = (payload.get("last_assistant_message") or "").strip()
@@ -79,8 +84,10 @@ def on_stop(payload):
         said, answered = (shorten(text, MAX_PROMPT_CHARS // 2)[0] for text in (prompt, answer))
         body = "## What I said to my agent\n\n%s\n\n## What my agent said in the end\n\n%s" % (said, answered)
         # Not kept if it can't go out now: nobody wants to find out later that what they said offline was sent after all
-        name, _ = send("r", prompt, body, "after", describe_turn(payload, config["harness"]), keep=False)
-        _remember_sent(name, session)
+        about = describe_turn(payload, config["harness"])
+        name, outcome = send("r", prompt, body, "after", about, keep=False, allowed=allowed)
+        if outcome.state == SENT:
+            _remember_sent(name, session)
 
 
 def run_detached(raw_payload):
@@ -120,10 +127,13 @@ def recent_sessions(config, limit=40):
     return rows
 
 
-def _is_shared(config, session, folder):
+def _share_permission(config, session, folder):
     """Hooks don't always pass a folder; fall back to the last one seen for this conversation."""
     folder = folder or read_json(run_path("sessions.json"), {}).get(session, {}).get("cwd")
-    return config["mode"] != "ask" and is_conversation_shared(config, session, folder)
+    if config["mode"] != "ask" and is_conversation_shared(config, session, folder):
+        # Keep the original folder and mode locally, including while Git is working on the delivery.
+        return permission(config, "connected", sharing=(config["mode"], session, folder))
+    return None
 
 
 def _worth_sending(prompt):

@@ -155,6 +155,9 @@ class Permission:
         if seen != self._seen:
             now = load_config()
             stands = all(_is_on(now, name) for name in self._switches) and _still_covers(_opened(now), self._opened)
+            if stands and "sharing" in self._opened:
+                mode, session, folder = self._opened["sharing"]
+                stands = now["mode"] == mode and is_conversation_shared(now, session, folder)
             self._seen, self._allowed = seen, stands
         return self._allowed
 
@@ -166,8 +169,11 @@ class Permission:
         return cls(saved["switches"], saved["opened"])
 
 
-def permission(config, *switches):
-    return Permission(switches, _opened(config))
+def permission(config, *switches, sharing=None):
+    opened = _opened(config)
+    if sharing:
+        opened["sharing"] = sharing
+    return Permission(switches, opened)
 
 
 def _is_on(config, switch):

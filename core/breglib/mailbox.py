@@ -352,7 +352,7 @@ def _time_in_name(name):
 # ---------- Sending and receiving ----------
 
 
-def send(inbox, title, body, kind, about=None, keep=True):
+def send(inbox, title, body, kind, about=None, keep=True, allowed=None):
     """Drop a file in the peer's inbox. Returns its name and the Outcome. `about` says where it came from, e.g. which
     conversation. With keep=False it goes out now, under what's open now, or not at all: then it raises."""
     config = _connected()
@@ -362,7 +362,9 @@ def send(inbox, title, body, kind, about=None, keep=True):
     with FileLock("names"):
         name = _free_name(redact(title, config), folder)  # redacted before it's cut short, or half a key gets through
         files = {"%s/%s" % (folder, name): with_record(fields, body, config)}
-        now_or_never = {} if keep else {"allowed": permission(config, "connected"), "until": time.time() + NOW}
+        now_or_never = (
+            {} if keep else {"allowed": allowed or permission(config, "connected"), "until": time.time() + NOW}
+        )
         item = outbox.put(files, "%s: %s" % (label, title_of(name)), **now_or_never)
     return name, _hand_over(item, keep)
 
