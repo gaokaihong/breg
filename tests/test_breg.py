@@ -829,6 +829,37 @@ class BregTest(unittest.TestCase):
             [line.split(" ", 2)[2] for line in self.log(self.ann).splitlines()].count("deliver failed: no network"), 2
         )
 
+    def test_reserve_both_waiting_and_delivered_names(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import mailbox as m
+m.new_name = lambda _: "stamp_same-7.md"
+m.outbox.put({"q/bob/stamp_same-7.md": "First"}, "ask")
+path = Path(m.load_config()["box"], "q/bob/stamp_same-7-2.md")
+path.parent.mkdir(parents=True)
+path.write_text("Second")
+assert m._free_name("same", "q/bob") == "stamp_same-7-3.md"
+""")
+
+    def test_waiting_questions_cannot_collide_on_a_mac_volume(self):
+        names = self.ann.python("""
+from breglib import mailbox as m
+m.deliver = lambda: None  # all still in the queue when choosing the next name
+m.new_name = lambda title: "20260101-000000_" + title + ".md"
+for text in ("Plan", "plan", "caf\\u00e9", "cafe\\u0301"):
+    print(m.send("q", text, text, "question")[0])
+""").splitlines()
+        self.assertTrue(names[1].endswith("-2.md") and names[3].endswith("-2.md"), names)
+
+    def test_no_question_takes_the_unchecked_last_name(self):
+        self.ann.python("""
+from breglib import mailbox as m
+m.new_name = lambda _: "stamp_same.md"
+taken = {"q/bob/stamp_same.md"} | {"q/bob/stamp_same-%d.md" % i for i in range(2, 100)}
+m.outbox.paths = lambda: taken
+assert m._free_name("same", "q/bob") == "stamp_same-100.md"
+""")
+
     def test_two_questions_in_the_same_second_both_arrive(self):
         code = (
             "from breglib import mailbox\nmailbox.new_name = lambda title: '20261226-150000_same-start.md'\n"
