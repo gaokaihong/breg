@@ -1094,6 +1094,22 @@ print(mailbox.publish({"a/bob/closed.md": "withdrawn"}, "answer", allowed).state
         self.ann.python(self.DELIVER)
         self.assertEqual(self.bob.files("r/bob"), [])
 
+    def test_replacing_a_broken_copy_keeps_readable_unsent_questions(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import mailbox as m
+box = Path(m.load_config()["box"])
+for name in ("q/bob/old.md", "a/ann/answer.md", "r/bob/shared.md"):
+    m._write(str(box / name), "old item")
+m.git("add", "-A")
+m.git("commit", "-qm", "still offline")
+(box / ".git/index").write_bytes(b"not an index")
+""")
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.files("q/bob"), ["old.md"])
+        self.assertEqual(self.bob.files("a/ann"), [])
+        self.assertEqual(self.bob.files("r/bob"), [])
+
     def test_a_power_cut_never_blocks_the_mailbox(self):
         git_dir = os.path.join(self.bob.box, ".git")
 

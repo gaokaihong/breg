@@ -170,11 +170,11 @@ def _with_row(path, row):
     return table if row in table.split("\n") else table + "\n" + row
 
 
-def _take_over_from_before_the_outbox(head):
+def _take_over_from_before_the_outbox(head, cwd=None):
     """1.6 can leave local commits, even after a downgrade. Keep our unsent questions and milestone rows.
     Answer again under today's permission instead of replaying old replies. Shared turns are old news.
     """
-    common = git("merge-base", "origin/main", head, check=False)
+    common = git("merge-base", "origin/main", head, cwd=cwd, check=False)
     if common.returncode not in (0, 1):
         raise RuntimeError(_git_failure(common.stderr))
     # Both sides can seed an empty mailbox independently. In that case compare their trees directly.
@@ -187,7 +187,7 @@ def _take_over_from_before_the_outbox(head):
 
     def added_since(base):
         # Comparing only with the server would also repost questions it has deliberately removed.
-        paths = git("diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", base, head, "--", folder)
+        paths = git("diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", base, head, "--", folder, cwd=cwd)
         return set(paths.stdout.split("\0")) - {""}
 
     added = added_since(start)
@@ -195,11 +195,11 @@ def _take_over_from_before_the_outbox(head):
         added &= added_since("origin/main")
     for path in sorted(added):
         if not any(path in item["files"] for item in pending):
-            text = git("show", head + ":" + path).stdout
+            text = git("show", head + ":" + path, cwd=cwd).stdout
             outbox.put({path: text}, "ask: " + title_of(os.path.basename(path)))
             log("Asked before the update but never sent, so it goes out now: %s" % path)
 
-    changes = git("diff", "--no-color", "--unified=0", start, head, "--", MILESTONES)
+    changes = git("diff", "--no-color", "--unified=0", start, head, "--", MILESTONES, cwd=cwd)
     for line in changes.stdout.splitlines():
         if line.startswith("+| ") and line.split(" | ", 2)[1:2] == [config["side"]]:
             row = line[1:]
@@ -229,6 +229,11 @@ def _start_over():
         git("clone", "-q", settings.pop("remote.origin.url"), fresh, cwd=os.path.dirname(box))
         for key, value in settings.items():
             git("config", key, value, cwd=fresh)
+        # An unreadable index can stop the first fetch before we see 1.6's unsent mail. Ask just for
+        # its commit from the intact copy. Never put unconfirmed history on the branch we push.
+        saved = git("fetch", "-q", "--no-tags", "--", os.path.join(box, ".git"), "HEAD", cwd=fresh, check=False)
+        if saved.returncode == 0:
+            _take_over_from_before_the_outbox(git("rev-parse", "FETCH_HEAD", cwd=fresh).stdout.strip(), cwd=fresh)
         broken = "%s.broken-%d" % (box, time.time() * 1000)
         write_json(note, broken)
         os.rename(box, broken)
