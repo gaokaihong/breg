@@ -77,7 +77,10 @@ def respond(name, path, channel):
     config = load_config()
     refresh_repos(config)  # before the next line: a repository that isn't here yet can't be taken back either
     allowed = permission(config, "connected", "accept")
-    asked, text = split_record(read_text(path))
+    raw = read_text(path)
+    if raw is None:  # a transient read failure must never close a real question as empty
+        raise RuntimeError("Couldn't read " + name)
+    asked, text = split_record(raw)
     earlier = earlier_exchanges(config, name, asked, channel)
     try:
         body, model, failed = _compose(name, _with_context(asked, text), kind, earlier, config, allowed)
@@ -112,7 +115,10 @@ def is_stale(config, name, path, channel):
     limit = stale_after(config)
     if limit is None or channel.kind != "reflect":
         return False
-    record, _ = split_record(read_text(path))
+    raw = read_text(path)
+    if raw is None:
+        return False
+    record, _ = split_record(raw)
     return time.time() - sent_time(record, name) > limit
 
 
@@ -120,11 +126,16 @@ def skip_stale(jobs):
     """Close out stale turns in a single commit, without calling the agent, so the sender isn't left hanging."""
     config, files = load_config(), {}
     for name, path, channel in jobs:
-        asked, _ = split_record(read_text(path))
+        raw = read_text(path)
+        if raw is None:
+            continue
+        asked, _ = split_record(raw)
         body = quiet_reply(asked, _fill(SEEN_TOO_LATE, config))
         fields = {"kind": "comment", "reply_to": name[:-3], "from": config["me_name"], "to": config["peer_name"]}
         fields.update(answered_at=now(), skipped="stale", quiet=True)
         files["%s/%s/%s" % (channel.outbox, config["side"], name)] = with_record(fields, body, config, legacy=not asked)
+    if not files:
+        return
     publish(files, "skip: %d turns seen too late" % len(files), permission(config, "connected"))
     log("Skipped %d turns seen too late" % len(files))
 
