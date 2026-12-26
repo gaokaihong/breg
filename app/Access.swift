@@ -162,10 +162,11 @@ extension Store {
 
     /// One-line summary for the main and settings pages. The second value is true when it needs the user's attention.
     var accessSummary: (String, Bool) {
-        let open = topPlaces.filter(\.isOn).count
+        // The list hides only closed entries. Counting open ones needs no display rows or worktrees.
+        let enabled = items.filter { flag($0, "on") }
+        let open = enabled.count
         if open == 0 { return (t("None yet. Choose"), true) }
-        let hears =
-            items.contains { flag($0, "on") && flag($0, "listen") } || !(value("sessions") as? [String] ?? []).isEmpty
+        let hears = enabled.contains { flag($0, "listen") } || !(value("sessions") as? [String] ?? []).isEmpty
         if mode != "ask" && !hears { return (t("\(open) open, none shared"), true) }
         return (t("\(open) open"), false)
     }
