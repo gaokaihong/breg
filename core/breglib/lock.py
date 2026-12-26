@@ -22,6 +22,7 @@ from breglib.config import read_json, run_path
 from breglib.keyfiles import NAMES
 
 SANDBOX = "/usr/bin/sandbox-exec"
+SYSTEM_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # What Claude Code needs to run at all. Found by denying everything and adding back only what it stopped without
 # (2.1.354 on macOS 27). Programs and system libraries, no user data
 SYSTEM = ["/System", "/usr/lib", "/usr/libexec", "/usr/share", "/usr/bin", "/usr/sbin", "/bin", "/sbin", "/dev"]
@@ -134,6 +135,11 @@ def _sign_in_files():
     return [os.path.join(home, name) for name in SIGN_IN]
 
 
+def agent_path(binary):
+    """PATH for the agent. The daemon's own is launchd's bare minimum, which wouldn't find node or the agent's helpers."""
+    return os.path.dirname(binary) + ":" + SYSTEM_PATH
+
+
 def _program_folders(binary):
     """Where the agent's own program is loaded from. Installed through npm it's a script, so its interpreter counts
     too: for ~/.nvm/versions/node/v24/bin/node that's the v24 folder. /bin/sh is in SYSTEM already, and going two up
@@ -142,7 +148,9 @@ def _program_folders(binary):
     with open(binary, "rb") as file:
         first_line = file.readline(200)
     if first_line.startswith(b"#!"):
-        interpreter = os.path.realpath(shutil.which(first_line[2:].decode("utf-8", "ignore").split()[-1]) or "/")
+        # Looked up the way the agent's "#!/usr/bin/env node" will be, not with the daemon's own PATH
+        name = first_line[2:].decode("utf-8", "ignore").split()[-1]
+        interpreter = os.path.realpath(shutil.which(name, path=agent_path(binary)) or "/")
         if not any(interpreter.startswith(folder + "/") for folder in SYSTEM) and interpreter.count("/") > 3:
             folders.append(os.path.dirname(os.path.dirname(interpreter)))
     return folders
@@ -152,7 +160,11 @@ def claude_user_settings(path="~/.claude/settings.json"):
     """The user's settings are ignored, or a "reading needs no permission" in there would open what we closed. Keep only
     what it takes to sign in, for people who go through a gateway or a cloud provider."""
     settings = read_json(os.path.expanduser(path), {})
-    return {key: settings[key] for key in ("env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport") if key in settings}
+    return {
+        key: settings[key]
+        for key in ("env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport")
+        if key in settings
+    }
 
 
 def _as_regex(name):

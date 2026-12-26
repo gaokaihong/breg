@@ -13,6 +13,7 @@ from breglib.keyfiles import clear_copies, copy_out, unlocked_files
 from breglib.lock import (
     CODEX_OFF,
     PROFILE,
+    agent_path,
     agent_temp,
     check_lock,
     claude_deny_rules,
@@ -76,7 +77,6 @@ SEARCH_DIRS = [
     "~/.npm-global/bin",
     "/Applications/Codex.app/Contents/Resources",
 ]
-SYSTEM_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 CLAUDE_MODELS = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")]
 CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
@@ -90,7 +90,7 @@ def ask_agent(kind, text, timeout, config, allowed):
     scope = reach(config)
     if not scope["read"]:
         raise RuntimeError("没有开放任何文件夹")
-    env = {**os.environ, AGENT_MARK: "1", "PATH": os.path.dirname(binary) + ":" + SYSTEM_PATH}
+    env = {**os.environ, AGENT_MARK: "1", "PATH": agent_path(binary)}
     run = _run_claude if config["harness"] == "claude" else _run_codex
     choice = config["reflect" if kind == "reflect" else "answer"]
     task = _fill(TASKS[kind], config) + "\n\n" + text

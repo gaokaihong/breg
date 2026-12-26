@@ -8,9 +8,9 @@ from breglib.access import permission, reach
 from breglib.agent import ask_agent
 from breglib.config import FileLock, load_config, log, read_json, run_path, stale_after, write_json
 from breglib.mailbox import (
-    REFUSED,
     MAX_ASK_CHARS,
     NOTHING_TO_ADD,
+    REFUSED,
     earlier_exchanges,
     publish,
     read_text,

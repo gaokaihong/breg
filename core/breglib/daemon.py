@@ -18,7 +18,15 @@ from breglib.updates import apply_updates, check_updates, is_installing, update_
 PRESENCE_EVERY = 600  # presence heartbeat, 10 minutes
 UPDATES_EVERY = 24 * 3600
 KEYS_MAX_AGE = 600  # look for key files again when the access page opens, but not more often than this
-CHORE_EVERY = {"repos": 60, "places": 2, "keys": 2, "check": UPDATES_EVERY, "install": 3600, "mailbox": 0, "deliver": 15}
+CHORE_EVERY = {
+    "repos": 60,
+    "places": 2,
+    "keys": 2,
+    "check": UPDATES_EVERY,
+    "install": 3600,
+    "mailbox": 0,
+    "deliver": 15,
+}
 ASLEEP = 10  # seconds. The loop turns once a second, so a longer gap means the machine was asleep
 RETRY_AFTER = 120
 MAX_PER_ROUND = 3

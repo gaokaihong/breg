@@ -405,8 +405,8 @@ class BregTest(unittest.TestCase):
     def test_older_claude_code_still_answers(self):
         with open(self.bob.config["bin"], "w") as file:
             file.write(
-                "#!/bin/sh\ncat > /dev/null\ncase \"$*\" in *--restricted*) echo \"error: unknown option '--restricted'\" >&2; "
-                "exit 1;; esac\necho '{\"result\": \"answered\"}'\n"
+                '#!/bin/sh\ncat > /dev/null\ncase "$*" in *--restricted*) echo "error: unknown option \'--restricted\'" >&2; '
+                'exit 1;; esac\necho \'{"result": "answered"}\'\n'
             )
         self.ann.run("ask", "在吗在吗")
         self.bob.respond()
@@ -614,7 +614,7 @@ class BregTest(unittest.TestCase):
                 os.remove(mark)
         with open(self.bob.config["bin"], "w") as file:
             file.write("#!/bin/sh\ncat > /dev/null\ntouch '%s'\nsleep 4\ntouch '%s'\n" % tuple(marks))
-            file.write("echo '{\"result\": \"answered\"}'\n")
+            file.write('echo \'{"result": "answered"}\'\n')
         before = len(self.ann.files("a/bob"))
         self.ann.run("ask", "这件事现在到哪一步了")
 
@@ -647,11 +647,13 @@ class BregTest(unittest.TestCase):
         for name, change in changes.items():
             with self.subTest(name):
                 self.bob.set(**whole)
-                self.assertEqual(self._while_answering(lambda: self.bob.set(**change)), (0, False))
+                self.assertEqual(self._while_answering(lambda change=change: self.bob.set(**change)), (0, False))
                 waiting = len(self.ann.files("a/bob"))
                 self.bob.set(**whole)
                 self.bob.respond()
-                self.assertEqual(len(self.ann.files("a/bob")), waiting + 1, "left unanswered, so answered once reopened")
+                self.assertEqual(
+                    len(self.ann.files("a/bob")), waiting + 1, "left unanswered, so answered once reopened"
+                )
 
     def test_opening_more_does_not_stop_the_run(self):
         more = [*self.bob.config["access"], self.bob.item("another")]
@@ -694,6 +696,18 @@ class BregTest(unittest.TestCase):
             "    process.stop_all()\n    print(os.path.exists(run_path(process.NOTE)))"
         )
         self.assertEqual(self.bob.python(code).split(), ["True", "False"])
+
+    def test_an_agent_run_by_an_interpreter_may_load_it(self):
+        """Installed through npm, the agent is a script for node. The daemon's PATH is launchd's bare minimum, so node
+        has to be looked up the way the script itself will find it, or the sandbox keeps node out and nothing starts."""
+        tools = os.path.join(os.path.realpath(self.bob.home), "node", "v24", "bin")
+        os.makedirs(tools)
+        for name, text in (("fakenode", "#!/bin/sh\n"), ("claude", "#!/usr/bin/env fakenode\n")):
+            with open(os.path.join(tools, name), "w") as file:
+                file.write(text)
+            os.chmod(os.path.join(tools, name), 0o755)
+        code = "import os\nos.environ['PATH'] = '/usr/bin:/bin'\nfrom breglib import lock\nprint(lock._program_folders(%r))"
+        self.assertIn(repr(os.path.dirname(tools)), self.bob.python(code % os.path.join(tools, "claude")))
 
     def test_nothing_open_means_no_agent_is_called(self):
         self.bob.set(access=[])
