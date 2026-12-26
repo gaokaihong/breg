@@ -45,8 +45,8 @@ def remove(item):
 
 
 def drop_what_is_no_longer_allowed(batch):
-    """Drop revoked entries from this batch and the queue. Another entry can still own the same path."""
-    changed = False
+    """Drop revoked entries and return the affected paths. Another entry may still use that path."""
+    changed = set()
     for name, item in list(batch.items()):
         is_late = item.get("until") and time.time() > item["until"]
         if is_late or (item["under"] and not Permission.load(item["under"])()):
@@ -54,7 +54,7 @@ def drop_what_is_no_longer_allowed(batch):
             log("%s, so it won't: %s" % (why, name))
             remove(name)
             del batch[name]
-            changed = True
+            changed.update(item["files"])
     return changed
 
 

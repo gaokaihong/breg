@@ -336,8 +336,19 @@ def _deliver():
             sent = False
             try:
                 git("commit", "-q", "-m", "\n".join(item["message"] for item in items.values()))
-                # Even a local commit can take time. If a single entry expired, rebuild the whole tree.
-                if outbox.drop_what_is_no_longer_allowed(items):
+                withdrawn = outbox.drop_what_is_no_longer_allowed(items)
+                if withdrawn:
+                    # This could be the last attempt. Restore just these paths while the commit still
+                    # tracks them, or the abandoned draft would hide the question until the next fetch.
+                    git(
+                        "--literal-pathspecs",
+                        "restore",
+                        "--source=origin/main",
+                        "--staged",
+                        "--worktree",
+                        "--",
+                        *withdrawn,
+                    )
                     continue
                 _connected()
                 result = git("push", "-q", "origin", "HEAD:main", check=False)
