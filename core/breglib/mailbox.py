@@ -218,7 +218,7 @@ def publish(files, message, allowed=None):
     SENT means the server has them, REFUSED that the owner has taken back what `allowed` stands for. If it doesn't work
     out right now they're WAITING, and the daemon keeps trying.
     """
-    return _hand_over(outbox.put(files, message, allowed))
+    return _hand_over(outbox.put(files, message, allowed), files)
 
 
 def add_milestone(text):
@@ -236,42 +236,65 @@ def _connected():
     return config
 
 
-def _hand_over(item, keep=True):
-    try:
-        deliver()
-    except RuntimeError as error:
-        if outbox.was_dropped(item):
-            return Outcome(REFUSED, "")
+def _hand_over(item, files, keep=True):
+    with FileLock("box"):
+        why = "Couldn't read the saved message"
+        try:
+            if item in _deliver():
+                return Outcome(SENT, "")
+        except RuntimeError as error:
+            why = str(error)
+        if not outbox.pending(item):
+            # Another sender can take our item between enqueue and locking. Its process-local outcome
+            # can't tell us whether it sent or discarded it. Compare with the server's last known tree.
+            return Outcome(SENT if _confirmed(files) else REFUSED, "")
         if keep:
-            log("Kept here until the connection is back: %s (%s)" % (item, error))
-            return Outcome(WAITING, str(error))
-        outbox.remove(item)
-        raise
-    return Outcome(REFUSED if outbox.was_dropped(item) else SENT, "")
+            log("Kept here until the connection is back: %s (%s)" % (item, why))
+            return Outcome(WAITING, why)
+        outbox.remove(item)  # no second writer may start delivering this turn while we give up on it
+        raise RuntimeError(why)
+
+
+def _confirmed(files):
+    for path, text in files.items():
+        result = git("show", "origin/main:" + path, check=False)
+        if result.returncode:
+            return False
+        if path == MILESTONES:
+            if text not in result.stdout.splitlines():
+                return False
+        elif result.stdout.rstrip("\n") != text.rstrip("\n"):
+            return False
+    return True
 
 
 def deliver():
     """Send everything in the outbox in a single push."""
     with FileLock("box"):
-        for _ in range(PUSH_ATTEMPTS):
-            _sync()  # first, since that's the slow part and the owner may change their mind during it
-            for path in outbox.drop_what_is_no_longer_allowed():
-                _remove(os.path.join(load_config()["box"], path))
-            items = outbox.items()
-            if not items:
-                return
-            _connected()  # what was waiting from before goes on waiting
-            git("add", "--", *sorted({path for item in items.values() for path in item["files"]}))
-            result = None
-            # Nothing to commit means an earlier push got through and we just never heard back
-            if git("diff", "--cached", "--quiet", check=False).returncode != 0:
-                git("commit", "-q", "-m", "\n".join(item["message"] for item in items.values()))
-                result = git("push", "-q", "origin", "HEAD:main", check=False)
-            if not result or result.returncode == 0:
-                for name in items:
-                    outbox.remove(name)
-                return
-        raise RuntimeError(_git_failure(result.stderr) or "The mailbox server didn't accept it")
+        _deliver()
+
+
+def _deliver():
+    """Called under the mailbox lock. Return just the entries the server confirmed this time."""
+    for _ in range(PUSH_ATTEMPTS):
+        _sync()  # first, since that's the slow part and the owner may change their mind during it
+        for path in outbox.drop_what_is_no_longer_allowed():
+            _remove(os.path.join(load_config()["box"], path))
+        items = outbox.items()
+        if not items:
+            return items
+        _connected()  # what was waiting from before goes on waiting
+        git("add", "--", *sorted({path for item in items.values() for path in item["files"]}))
+        result = None
+        # Nothing to commit means an earlier push got through and we just never heard back
+        if git("diff", "--cached", "--quiet", check=False).returncode != 0:
+            git("commit", "-q", "-m", "\n".join(item["message"] for item in items.values()))
+            result = git("push", "-q", "origin", "HEAD:main", check=False)
+        if not result or result.returncode == 0:
+            for name in items:
+                outbox.remove(name)
+            return items
+    raise RuntimeError(_git_failure(result.stderr) or "The mailbox server didn't accept it")
 
 
 def remote_refs(peer):
@@ -364,7 +387,7 @@ def send(inbox, title, body, kind, about=None, keep=True):
         files = {"%s/%s" % (folder, name): with_record(fields, body, config)}
         now_or_never = {} if keep else {"allowed": permission(config, "connected"), "until": time.time() + NOW}
         item = outbox.put(files, "%s: %s" % (label, title_of(name)), **now_or_never)
-    return name, _hand_over(item, keep)
+    return name, _hand_over(item, files, keep)
 
 
 def wait_for_reply(outbox, name, seconds):

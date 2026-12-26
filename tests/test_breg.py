@@ -706,6 +706,16 @@ class BregTest(unittest.TestCase):
         self.bob.python(self.DELIVER)
         self.assertEqual(len(self.ann.files("a/bob")), 1)
 
+    def test_a_withdrawn_answer_has_no_receipt(self):
+        self.bob.set(accept=False)
+        state = self.bob.python("""
+from breglib import access, mailbox
+allowed = access.permission(dict(mailbox.load_config(), accept=True), "connected", "accept")
+print(mailbox.publish({"a/bob/closed.md": "withdrawn"}, "answer", allowed).state)
+""")
+        self.assertEqual(state, "refused")
+        self.assertEqual(self.ann.files("a/bob"), [])
+
     def test_a_waiting_answer_is_dropped_once_its_folder_is_closed(self):
         self.ann.run("ask", "How long is the lease?")
         self.refuse_pushes(True)
