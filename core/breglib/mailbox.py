@@ -457,9 +457,15 @@ def earlier_exchanges(config, name, asked, channel, scan=60):
             break
         if channel.kind == "reflect" and (not record.get("session") or record["session"] != asked.get("session")):
             continue
-        reply_record, reply = split_record(
-            read_text(os.path.join(config["box"], source.outbox, config["side"], old_name))
-        )
+        # The working copy also shows unsent drafts, possibly written under a permission just withdrawn.
+        # Only the server's tree tells us which answer the peer could actually have seen.
+        key = "%s/%s/%s" % (source.outbox, config["side"], old_name)
+        if not os.path.exists(os.path.join(config["box"], key)):
+            continue
+        sent_reply = git("show", "origin/main:" + key, check=False)
+        if sent_reply.returncode:
+            continue
+        reply_record, reply = split_record(_visible_text(sent_reply.stdout))
         if reply_record.get("model") and reply and not is_quiet(reply_record, reply):
             found.append((max(0, age), source.kind, ask, reply))
     return found[::-1]
@@ -482,14 +488,18 @@ def read_text(path):
     """File content, or None if the file is missing. HTML comments are taken out, since they don't show in rendered
     Markdown and could tell the agent things its owner never sees. Say so, or the sender wonders where they went."""
 
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as file:
+            return _visible_text(file.read())
+    except OSError:
+        return None
+
+
+def _visible_text(text):
     def note(comment):
         return "[a hidden comment, %d characters, not shown to the agent]" % len(comment.group(1).strip())
 
-    try:
-        with open(path, encoding="utf-8", errors="ignore") as file:
-            return re.sub(r"<!--(.*?)-->", note, file.read(), flags=re.S).strip()
-    except OSError:
-        return None
+    return re.sub(r"<!--(.*?)-->", note, text, flags=re.S).strip()
 
 
 def is_quiet(record, reply):

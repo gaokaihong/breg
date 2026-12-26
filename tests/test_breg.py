@@ -1250,6 +1250,33 @@ m.deliver()
         self.assertEqual([call["memory"] for call in calls], ["1", "1"], "or Claude would load the memory twice")
         self.assertIn("The first question", calls[0]["text"])
 
+    def test_follow_up_carries_a_delivered_answer(self):
+        self.put("q/bob/20260101-010000_a.md", "2026-01-01T01:00:00+00:00", "Question A")
+        result = self.bob.python("""
+from breglib import mailbox as m
+m.publish({"a/bob/20260101-010000_a.md": '---\\nmodel: "agent"\\n---\\nAnswer A'}, "answer")
+print(m.earlier_exchanges(m.load_config(), "20260101-020000_b.md",
+                         {"sent_at": "2026-01-01T02:00:00+00:00"}, m.CHANNELS[0]))
+""")
+        self.assertIn("Answer A", result)
+
+    def test_an_unsent_answer_cannot_be_reused_after_the_folder_closes(self):
+        self.put("q/bob/20260101-010000_a.md", "2026-01-01T01:00:00+00:00", "Question A")
+        self.bob.python("""
+from breglib import mailbox as m, outbox
+from breglib.access import permission
+allowed = permission(m.load_config(), "connected", "accept")
+outbox.put({"a/bob/20260101-010000_a.md": '---\\nmodel: "agent"\\n---\\nPrivate draft'}, "answer", allowed)
+m.pull()
+""")
+        self.bob.set(access=[self.bob.item("another")])
+        result = self.bob.python("""
+from breglib import mailbox as m
+print(m.earlier_exchanges(m.load_config(), "20260101-020000_b.md",
+                         {"sent_at": "2026-01-01T02:00:00+00:00"}, m.CHANNELS[0]))
+""")
+        self.assertEqual(result, "[]")
+
     def test_follow_up_questions_carry_the_last_exchanges(self):
         stamp = "2026-01-0%dT%s:00:00+00:00"
         self.put("q/bob/20260101-010000_a.md", stamp % (1, "01"), "Asked three days ago")
