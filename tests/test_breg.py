@@ -995,6 +995,17 @@ class BregTest(unittest.TestCase):
         self.bob.python(code % "by_hand=True")
         self.assertEqual(len(self.ann.files("daily")), 1, "asked for by hand, it doesn't depend on that switch")
 
+    def test_uninstall_stops_a_run_even_when_its_saved_settings_stay_the_same(self):
+        checks = self.bob.python("""
+from breglib.access import load_config, permission
+from breglib.config import run_path
+allowed = permission(load_config(), "connected")
+print(allowed())
+open(run_path("uninstalled"), "w").close()
+print(allowed())
+""")
+        self.assertEqual(checks.splitlines(), ["True", "False"])
+
     def test_opening_more_does_not_stop_the_run(self):
         more = [*self.bob.config["access"], self.bob.item("another")]
         self.assertEqual(self._while_answering(lambda: self.bob.set(access=more, accept=True)), (1, True))

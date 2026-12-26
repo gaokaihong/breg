@@ -15,6 +15,7 @@ HOME = os.environ.get("BREG_HOME") or os.path.expanduser("~/.breg")
 CONFIG_PATH = os.path.join(HOME, "config.json")
 STATE_PATH = os.path.join(HOME, "state.json")
 RUN_DIR = os.path.join(HOME, "run")
+UNINSTALLED = os.path.join(RUN_DIR, "uninstalled")
 
 SECONDS_PER_UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 MAX_LOG_BYTES = 2_000_000
@@ -57,6 +58,9 @@ def load_config():
             config[key].update(value)
         else:
             config[key] = value
+    # A previously started hook can finish after uninstall. Preserve the saved switch for a later repair.
+    if os.path.exists(UNINSTALLED):
+        config["connected"] = False
     return config
 
 

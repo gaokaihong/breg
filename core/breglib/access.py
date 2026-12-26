@@ -18,7 +18,7 @@ import re
 import subprocess
 import time
 
-from breglib.config import CONFIG_PATH, HOME, load_config, log, read_json, write_json
+from breglib.config import CONFIG_PATH, HOME, UNINSTALLED, load_config, log, read_json, write_json
 
 # The real path: the lock goes by those, and ~/.claude may well be a symlink to a bigger drive
 CLAUDE_PROJECTS = os.path.realpath(os.path.expanduser("~/.claude/projects"))
@@ -148,6 +148,9 @@ class Permission:
         self._seen, self._allowed = None, True
 
     def __call__(self):
+        # A manual run can outlive removal, which leaves config.json and its timestamp untouched.
+        if "connected" in self._switches and os.path.exists(UNINSTALLED):
+            return False
         try:
             seen = os.stat(CONFIG_PATH).st_mtime_ns
         except OSError:
