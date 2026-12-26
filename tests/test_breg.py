@@ -385,7 +385,7 @@ class BregTest(unittest.TestCase):
 
     def read_as_agent(self, *paths):
         """Have Bob's agent really try to open these files; True where it got in."""
-        # Numbered: two questions in the same second that start alike would get the same filename
+        # Numbered, so the mailbox shows which try was which
         self.tries = getattr(self, "tries", 0) + 1
         self.ann.run("ask", "Try %d: " % self.tries + " ".join("OPEN " + path for path in paths))
         self.bob.respond()

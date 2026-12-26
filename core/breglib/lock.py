@@ -59,7 +59,8 @@ CODEX_OFF += ["view_image", "image_generation", "multi_agent", "hooks", "shell_s
 PROFILE = "breg"
 # Codex also puts things in front of the agent by itself, before it reads a single file, and that never passes through
 # the lock: AGENTS.md from the folders above an open one, and the names of the user's own skills. These two leave them
-# out. There is no switch for the user's own ~/.codex/AGENTS.md, so the agent is told to keep that one to itself.
+# out. Without the first, Codex also refuses to start at all when such a file sits in a folder above that isn't open.
+# There is no switch for the user's own ~/.codex/AGENTS.md, so the agent is told to keep that one to itself.
 CODEX_KEEPS_OUT = ["project_root_markers=[]", "skills.include_instructions=false"]
 
 # Work handed to a program outside the sandbox escapes both the lock and our stop button, see process.py. DNS lookups go
