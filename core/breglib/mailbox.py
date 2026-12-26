@@ -288,6 +288,10 @@ def deliver():
     with FileLock("box"):
         failure = ""
         for _ in range(PUSH_ATTEMPTS):
+            if not load_config()["connected"]:
+                # A finishing reply must still be refused locally, without fetching someone else's mail.
+                outbox.drop_what_is_no_longer_allowed(outbox.items())
+                _connected()
             items = _sync()
             if not items:
                 return

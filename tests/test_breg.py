@@ -2659,6 +2659,23 @@ except RuntimeError:
         self.ann.python(self.DELIVER)
         self.assertEqual(self.bob.files("q/bob"), ["old.md"])
 
+    def test_finishing_a_reply_offline_cannot_fetch_new_mail(self):
+        self.bob.set(connected=False)
+        self.bob.python("""
+from breglib import mailbox as m
+from breglib.access import permission
+before = dict(m.load_config(), connected=True)
+m.outbox.put({"q/ann/wait.md": "Later"}, "ask")
+git, calls = m.git, []
+def observe(*args, **kwargs):
+    calls.append(args[0])
+    return git(*args, **kwargs)
+m.git = observe
+outcome = m.publish({"a/bob/reply.md": "Reply"}, "answer", permission(before, "connected"))
+assert outcome.state == m.REFUSED and m.outbox.paths() == {"q/ann/wait.md"}
+assert "fetch" not in calls and "push" not in calls, calls
+""")
+
     def test_disconnected_side_sends_nothing(self):
         self.refuse_pushes(True)
         self.ann.run("ask", "Asked while the server was down?")
