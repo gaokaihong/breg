@@ -31,6 +31,12 @@ while (( $# )); do
 done
 
 mkdir -p "$home_dir/run" "$agents_dir" "$HOME/Applications"
+# Removal can arrive while an update has already stopped the old jobs. Hold this through rollback too.
+if ! zmodload zsh/system || ! : >> "$home_dir/run/deploy.lock" ||
+   ! zsystem flock -t 30 -i 0.1 "$home_dir/run/deploy.lock"; then
+  echo "Couldn't get the BREG installation lock. Please try again." >&2
+  exit 1
+fi
 # Only an explicit reinstall may undo an uninstall, never an update that started running late.
 if [[ -n "$update" && -f "$home_dir/run/uninstalled" ]]; then
   echo "BREG was uninstalled. Skipping the update." >&2

@@ -5,7 +5,14 @@ home_dir="$HOME/.breg"
 failed=0
 # The core stays on disk for repair. Disable late hook calls before changing registrations.
 if [[ -d "$home_dir" ]]; then
-  mkdir -p "$home_dir/run" && touch "$home_dir/run/uninstalled" || failed=1
+  if ! mkdir -p "$home_dir/run"; then exit 1; fi
+  # Removal can arrive while an update has already stopped the old jobs. Hold this through rollback too.
+  if ! zmodload zsh/system || ! : >> "$home_dir/run/deploy.lock" ||
+     ! zsystem flock -t 30 -i 0.1 "$home_dir/run/deploy.lock"; then
+    echo "Couldn't get the BREG installation lock. Please try again." >&2
+    exit 1
+  fi
+  touch "$home_dir/run/uninstalled" || failed=1
 fi
 if [[ -f "$home_dir/core/breg.py" || -f "$home_dir/config.json" ]]; then
   /usr/bin/python3 "$home_dir/core/breg.py" hooks remove || failed=1
