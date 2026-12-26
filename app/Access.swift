@@ -95,8 +95,12 @@ extension Store {
     func addPlace(_ path: String) {
         let tooBroad = ["/", "/Users", "/Volumes", "/System", "/Library", "/Applications", NSHomeDirectory()]
         if tooBroad.contains(path) { return say(t("Too broad. Choose a specific folder")) }
-        let rest = items.filter { self.path($0) != path }
-        save(rest + [["path": path, "on": true, "listen": true, "history": true]])
+        // Picking a folder again must not opt its conversations or history back in.
+        if items.contains(where: { self.path($0) == path }) {
+            bindPlace(path, "on").wrappedValue = true
+        } else {
+            save(items + [["path": path, "on": true, "listen": true, "history": true]])
+        }
     }
     /// An overlapping place or its worktree may still need a closed subfolder. Forget only exclusions
     /// that lose their last covering place, along with this place's key exceptions.
