@@ -514,11 +514,15 @@ def _visible_text(text):
 
 def is_quiet(record, reply):
     """The agent had nothing to add. No notification, and it isn't passed on to our agent."""
-    return bool(record.get("quiet")) or _in_old_words(reply)
+    return bool(record.get("quiet")) or _in_old_words(record, reply)
 
 
-def _in_old_words(reply):
-    return (reply or "").replace(" ", "").startswith(OLD_NOTHING_TO_ADD)
+def _in_old_words(record, reply):
+    # Only the old stale receipt adds a sentence. The same opening can be part of a real answer.
+    words = "".join((reply or "").split())
+    if record.get("skipped") == "stale":
+        return words.startswith(OLD_NOTHING_TO_ADD)
+    return words.rstrip(".!\u3002\uff01") == OLD_NOTHING_TO_ADD
 
 
 def quiet_reply(asked, words):
@@ -554,7 +558,7 @@ def conversations(config, limit=30, scan=200):
         reply_text = read_text(os.path.join(config["box"], key))
         reply_record, reply = split_record(reply_text) if reply_text else ({}, None)
         quiet = is_quiet(reply_record, reply)
-        reply = NOTHING_TO_ADD if _in_old_words(reply) else reply and shorten(reply, MAX_SHOWN_CHARS)[0]
+        reply = NOTHING_TO_ADD if _in_old_words(reply_record, reply) else reply and shorten(reply, MAX_SHOWN_CHARS)[0]
         is_new = direction == "out" and bool(reply) and not quiet and key not in seen
         unread += is_new
         if len(items) < limit:

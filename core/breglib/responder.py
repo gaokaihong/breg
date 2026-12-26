@@ -221,7 +221,7 @@ def _fill(sentence, config):
 
 def _says_nothing(comment):
     """The agent was told to say so in these words, but not every model minds the full stop or the language."""
-    return re.sub(r"[^a-z]", "", comment.lower()).startswith("nothingtoadd") or is_quiet({}, comment)
+    return bool(re.fullmatch(r"\W*nothing\s*to\s*add\W*", comment, re.I)) or is_quiet({}, comment)
 
 
 def send_daily_summary(by_hand=False):

@@ -1825,6 +1825,41 @@ with ThreadPoolExecutor(max_workers=2) as pool:
         given = [self.prompt(self.ann, "OK").stdout for _ in range(3)]
         self.assertEqual([[name in text for name in names] for text in given], [[1, 1, 0], [0, 0, 1], [0, 0, 0]])
 
+    def test_quiet_replies_stay_quiet_across_versions(self):
+        self.ann.python("""
+from breglib.mailbox import OLD_NOTHING_TO_ADD as old, is_quiet
+from breglib.responder import _says_nothing
+from breglib.record import split_record
+assert is_quiet({"quiet": True}, "Late")
+assert is_quiet({}, old + "\\u3002")
+assert is_quiet({"skipped": "stale"}, old + " ...")
+assert _says_nothing("Nothing to add.")
+assert not _says_nothing("Use a counter")
+assert split_record('---\\nmodel: "m"\\n---\\n\\nOK') == ({"model": "m"}, "OK")
+assert split_record("> someone said\\n\\nOK") == ({}, "> someone said\\n\\nOK")
+""")
+
+    def test_a_real_answer_can_start_with_the_old_quiet_phrase(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib.config import load_config
+from breglib.mailbox import OLD_NOTHING_TO_ADD as old, conversations
+c = load_config()
+for folder, body in [("q", "Any budget?"), ("a", old + " budget. Use the reserve.")]:
+    path = Path(c["box"], folder, "bob", "20260101-000000_budget.md")
+    path.parent.mkdir(parents=True)
+    path.write_text('---\\nmodel: "m"\\n---\\n\\n' + body)
+items, unread = conversations(c)
+assert unread == 1 and items[0]["reply"] == body, items
+""")
+
+    def test_a_comment_can_say_more_after_nothing_to_add(self):
+        self.ann.python("""
+from breglib.responder import _says_nothing
+assert not _says_nothing("Nothing to add on costs. The deadline changed.")
+assert not _says_nothing("Nothing to add. 42")
+""")
+
     def test_short_prompts_agents_and_quiet_comments(self):
         self.ann.set(mode="after")
         self.prompt(self.ann, "Go on")
