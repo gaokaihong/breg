@@ -34,6 +34,11 @@ if [[ -z "$update" ]]; then
     sed -n '2,10p' "$0" | cut -c3-
     exit 1
   fi
+  # Mail is routed by lowercased names, so a case difference alone sends questions back to the writer.
+  if [[ ! -f "$home_dir/config.json" && "${me:l}" == "${peer:l}" ]]; then
+    echo "Choose two different names for --me and --peer. Letter case doesn't count." >&2
+    exit 1
+  fi
   [[ -d "$home_dir/box/.git" ]] || git clone -q "$mailbox" "$home_dir/box"
   git -C "$home_dir/box" config user.name "$me"
   git -C "$home_dir/box" config user.email "${me:l}@breg.local"
