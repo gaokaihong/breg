@@ -30,6 +30,7 @@ CHORE_EVERY = {
 ASLEEP = 10  # seconds. The loop turns once a second, so a longer gap means the machine was asleep
 RETRY_AFTER = 120
 MAX_PER_ROUND = 3
+STILL_RUNNING = "Some programs the agent started didn't stop. Restarting this computer will stop them"
 
 
 class Daemon:
@@ -42,9 +43,10 @@ class Daemon:
         self.retry_at = {}
         self.places = []  # "Recently used" folders for the UI
         self.chores = {}  # background chores, at most one of each at a time
+        self.failures = {}  # {chore: what went wrong last time}
 
     def run(self):
-        log("后台启动 %s" % __version__)
+        log("Daemon started, %s" % __version__)
         process.sweep_leftovers()
         signal.signal(signal.SIGTERM, self._quit)  # uninstalling or restarting: no next daemon may come to sweep
         migrate()
@@ -58,7 +60,7 @@ class Daemon:
             try:
                 self.step(load_config())
             except Exception as error:  # one bad iteration must not kill the daemon
-                log("循环出错：%r" % error)
+                log("Error in the loop: %r" % error)
             time.sleep(1)
 
     @staticmethod
@@ -187,7 +189,7 @@ class Daemon:
             skip_stale(jobs)
         except Exception as error:
             self.retry_at.update({job[0]: time.time() + RETRY_AFTER for job in jobs})
-            log("没推上去：%s" % error)
+            log("Couldn't send: %s" % error)
 
     def _respond_all(self, jobs):
         for job in jobs:
@@ -195,7 +197,7 @@ class Daemon:
                 respond(*job)
             except Exception as error:
                 self.retry_at[job[0]] = time.time() + RETRY_AFTER
-                log("没推上去 %s：%s" % (job[0], error))
+                log("Couldn't send %s: %s" % (job[0], error))
 
     @staticmethod
     def _is_summary_time(config):
@@ -205,15 +207,18 @@ class Daemon:
 
     @staticmethod
     def _still_running():
-        left = process.still_running()
-        return "有 %d 个程序没停下来，重启这台电脑就会停" % left if left else ""
+        return STILL_RUNNING if process.still_running() else ""
 
-    @staticmethod
-    def _quietly(target, *args):
+    def _quietly(self, target, *args):
+        """Some of these run every few seconds, so the same failure goes into the log once, not once per try."""
+        name, problem = target.__name__, None
         try:
             target(*args)
         except Exception as error:
-            log("%s 没成：%s" % (target.__name__, error))
+            problem = str(error)
+        if problem is not None and problem != self.failures.get(name):
+            log("%s failed: %s" % (name, problem))
+        self.failures[name] = problem
 
     # ---------- State for the UI ----------
 
@@ -246,4 +251,4 @@ def serve():
         with FileLock("serve", wait=False):
             Daemon().run()
     except OSError:
-        print("已经有一个在跑")
+        print("Already running")

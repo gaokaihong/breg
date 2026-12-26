@@ -20,7 +20,13 @@ def stamp(at):
 def conversation(key, minutes, kind, ask, reply, new=False, direction="out"):
     item = {"id": key, "dir": direction, "kind": kind, "title": ask, "ask": ask, "reply": reply, "quiet": False}
     at = int(time.time()) - minutes * 60
-    asked = {"sent_at": stamp(at), "conversation": "登录页改版", "project": "web", "agent": "codex", "model": "gpt-6"}
+    asked = {
+        "sent_at": stamp(at),
+        "conversation": "Login redesign",
+        "project": "web",
+        "agent": "codex",
+        "model": "gpt-6",
+    }
     replied = {"answered_at": stamp(at + 12), "seconds": 12, "agent": "claude", "model": "claude-opus", "effort": "low"}
     return {**item, "new": new, "at": at, "ask_record": asked, "reply_record": replied}
 
@@ -30,18 +36,20 @@ THREADS = [
         "1",
         2,
         "reflect",
-        "把登录改成只用短信验证码",
-        "【已定】上周定过保留密码登录，短信只作找回用。\n我的看法：先确认海外用户收不收得到短信。",
+        "Switch sign-in to text-message codes only",
+        "[decided] Last week we agreed to keep passwords and use text messages for recovery only.\nMy view: check first whether users abroad get those messages at all.",
         True,
     ),
     conversation(
         "2",
         26,
         "answer",
-        "你们那边的接口超时设的多少？",
-        "**结论**：10 秒，重试两次。\n- 【已定】超过 10 秒一律按失败处理。\n- 【没有记载】大文件上传有没有例外，已记下转 Bob。",
+        "What timeout do you use for the API?",
+        "**10 seconds, with two retries.**\n- [decided] Anything over 10 seconds counts as a failure.\n- [not on record] Whether large uploads are an exception. Ask Bob.",
     ),
-    conversation("3", 95, "answer", "新版什么时候上线？", "周四。还差两项测试没跑完。", direction="in"),
+    conversation(
+        "3", 95, "answer", "When does the new version ship?", "Thursday. Two tests still have to run.", direction="in"
+    ),
 ]
 STATE = {
     "at": int(time.time()),
@@ -55,8 +63,8 @@ STATE = {
     "models": [{"id": name.lower(), "name": name, "efforts": EFFORTS} for name in ("Opus", "Sonnet", "Haiku")],
     "actual": {"answer": "claude-opus"},
     "sessions": [
-        {"id": "s1", "title": "登录页改版", "cwd": WEB, "place": WEB, "at": int(time.time()) - 240},
-        {"id": "s2", "title": "整理测试数据", "cwd": WEB, "place": WEB, "at": int(time.time()) - 1700},
+        {"id": "s1", "title": "Login redesign", "cwd": WEB, "place": WEB, "at": int(time.time()) - 240},
+        {"id": "s2", "title": "Clean up test data", "cwd": WEB, "place": WEB, "at": int(time.time()) - 1700},
     ],
     "access": {
         WEB: {

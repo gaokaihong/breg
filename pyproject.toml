@@ -4,4 +4,4 @@ target-version = "py39"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
-ignore = ["E501", "UP031", "B904", "SIM105", "SIM115"]  # long CJK strings can't wrap; the rest is taste
+ignore = ["E501", "UP031", "B904", "SIM105", "SIM115"]  # E501: a sentence reads better on one line than cut in three; the rest is taste

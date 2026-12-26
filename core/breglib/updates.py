@@ -1,5 +1,5 @@
 """Updates. By default we only notify and a human clicks install, so push access to the repo doesn't mean code
-execution on someone's Mac. Installing automatically gives that up, which is why it's opt-in.
+execution on someone's computer. Installing automatically gives that up, which is why it's opt-in.
 
 The installer keeps the previous version and goes back to it if the new one doesn't start.
 """
@@ -41,9 +41,9 @@ def is_installing():
 def apply_updates():
     global _installer
     if not check_updates():
-        return "已经是最新"
+        return "Up to date"
     if git("merge", "--ff-only", "origin/main", cwd=SOURCE_DIR, check=False).returncode != 0:
-        return "本机改过源码，没有自动合并"
+        return "The source on this computer has been changed, so the update wasn't merged"
     write_json(run_path("update.json"), {"news": [], "at": int(time.time())})
     with open(run_path("update.log"), "w") as output:
         # The installer restarts the app and the daemon, so run it detached or it would kill itself
@@ -54,4 +54,4 @@ def apply_updates():
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-    return "正在安装"
+    return "Installing"

@@ -47,20 +47,20 @@ extension Store {
     private func tags(_ item: JSON, _ worktrees: Int) -> String {
         var tags: [String] = []
         if worktrees > 0 {
-            tags.append(t("\(worktrees) 个 worktree", worktrees == 1 ? "1 worktree" : "\(worktrees) worktrees"))
+            tags.append(worktrees == 1 ? t("1 worktree") : t("\(worktrees) worktrees"))
         }
-        if flag(item, "on") && flag(item, "listen") && mode != "ask" { tags.append(t("旁听", "shared")) }
-        return tags.joined(separator: zh ? "，" : ", ")
+        if flag(item, "on") && flag(item, "listen") && mode != "ask" { tags.append(t("shared")) }
+        return tags.joined(separator: t(", "))
     }
     private func warning(_ item: JSON, _ info: JSON) -> String? {
         guard flag(item, "on"), !info.isEmpty else { return nil }
         if let problem = info["problem"] as? String, !problem.isEmpty {
-            return t("没取到：", "Couldn't fetch: ") + problem
+            return t("Couldn't fetch: ") + said(problem)
         }
         if !flag(info, "exists") {
-            return item["url"] == nil ? t("这个文件夹不在了", "This folder is gone") : t("正在取…", "Fetching…")
+            return item["url"] == nil ? t("This folder is gone") : t("Fetching…")
         }
-        return flag(info, "broad") ? t("范围很大，你的所有文件都在里面", "Very broad: includes all your files") : nil
+        return flag(info, "broad") ? t("Very broad: includes all your files") : nil
     }
     private func isInnerClosed(_ item: JSON) -> Bool {
         if flag(item, "on") { return false }
@@ -93,7 +93,7 @@ extension Store {
     }
     func addPlace(_ path: String) {
         let tooBroad = ["/", "/Users", "/Volumes", "/System", "/Library", "/Applications", NSHomeDirectory()]
-        if tooBroad.contains(path) { return say(t("这个范围太大了，请选具体的文件夹", "Too broad. Choose a specific folder")) }
+        if tooBroad.contains(path) { return say(t("Too broad. Choose a specific folder")) }
         let rest = items.filter { self.path($0) != path }
         save(rest + [["path": path, "on": true, "listen": true, "history": true]])
     }
@@ -166,11 +166,11 @@ extension Store {
     /// One-line summary for the main and settings pages. The second value is true when it needs the user's attention.
     var accessSummary: (String, Bool) {
         let open = topPlaces.filter(\.isOn).count
-        if open == 0 { return (t("还没选，点这里", "None yet. Choose"), true) }
+        if open == 0 { return (t("None yet. Choose"), true) }
         let hears =
             items.contains { flag($0, "on") && flag($0, "listen") } || !(value("sessions") as? [String] ?? []).isEmpty
-        if mode != "ask" && !hears { return (t("\(open) 个位置，旁听没开", "\(open) open, none shared"), true) }
-        return (t("\(open) 个位置", "\(open) open"), false)
+        if mode != "ask" && !hears { return (t("\(open) open, none shared"), true) }
+        return (t("\(open) open"), false)
     }
     func refreshPlaces() { FileManager.default.createFile(atPath: home + "/run/poke_places", contents: nil) }
 }

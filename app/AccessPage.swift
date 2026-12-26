@@ -12,21 +12,18 @@ struct AccessPage: View {
 
     var body: some View {
         Text(
-            store.t(
-                "打开的位置，\(store.peer) 那一侧问得到；没打开的，我的代理读不到。拨一下马上生效。",
-                "\(store.peer)'s side can ask about what's on here. My agent can't read anything else. Changes apply at once."
-            )
+            store.t("\(store.peer)'s side can ask about what's on here. My agent can't read anything else. Changes apply at once.")
         ).font(.system(size: pt(12))).foregroundStyle(Palette.onBase).fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, ui(4))
             .onAppear { store.refreshPlaces() }
         if let problem = store.state["problem"] as? String, !problem.isEmpty {
-            Text(store.t("上一条没答成：", "Last reply failed: ") + problem).font(.system(size: pt(11)))
+            Text(store.t("Last reply failed: ") + store.said(problem)).font(.system(size: pt(11)))
                 .foregroundStyle(Palette.signalText).fixedSize(horizontal: false, vertical: true).padding(
                     .horizontal, ui(4))
         }
-        section(store.t("已选", "Chosen")) {
+        section(store.t("Chosen")) {
             if store.topPlaces.isEmpty {
-                Text(store.t("还没有。从下面挑，或者加一个文件夹。", "Nothing yet. Pick one below or add a folder.")).font(
+                Text(store.t("Nothing yet. Pick one below or add a folder.")).font(
                     .system(size: pt(12))
                 ).foregroundStyle(.secondary)
             }
@@ -37,7 +34,7 @@ struct AccessPage: View {
             }
         }
         if !store.recentPlaces.isEmpty {
-            section(store.t("最近用过", "Recently used")) {
+            section(store.t("Recently used")) {
                 rows(store.recentPlaces) { place in
                     PlaceRow(
                         store: store, place: place,
@@ -46,10 +43,10 @@ struct AccessPage: View {
             }
         }
         HStack(spacing: ui(8)) {
-            Button(store.t("加文件夹…", "Add folder…")) {
+            Button(store.t("Add folder…")) {
                 store.pickFolders?(nil, .access(fromSettings: fromSettings)) { $0.forEach { store.addPlace($0) } }
             }
-            Button(store.t("加云端仓库…", "Add cloud repo…")) {
+            Button(store.t("Add cloud repo…")) {
                 isAddingRepository.toggle()
                 isTyping = isAddingRepository
             }
@@ -64,19 +61,17 @@ struct AccessPage: View {
                         .focused($isTyping).onSubmit(addRepository)
                         .padding(.horizontal, ui(8)).frame(height: ui(26))
                         .background(RoundedRectangle(cornerRadius: ui(6), style: .continuous).fill(Palette.well))
-                    Button(store.t("加上", "Add"), action: addRepository).controlSize(.small).disabled(address.isEmpty)
+                    Button(store.t("Add"), action: addRepository).controlSize(.small).disabled(address.isEmpty)
                 }
                 Text(
-                    store.t(
-                        "会在本机留一份只读副本，隔一阵更新。用你电脑上现有的 Git 登录。",
-                        "Keeps a read-only copy on this Mac, using your existing Git sign-in.")
+                    store.t("Keeps a read-only copy on this computer and refreshes it now and then, using the Git sign-in you already have.")
                 ).font(.system(size: pt(11))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
     private func addRepository() {
         guard store.addRepository(address) else {
-            return store.say(store.t("这不像一个仓库地址", "That doesn't look like a repository address"))
+            return store.say(store.t("That doesn't look like a repository address"))
         }
         address = ""
         isAddingRepository = false
@@ -152,21 +147,21 @@ struct PlacePage: View {
                 ).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.leading, ui(4))
                 stack {
                     SettingRow(
-                        title: store.t("\(store.peer) 那一侧问得到", "\(store.peer)'s side can ask about it"),
-                        note: store.t("我的代理回答时能读这里", "My agent can read it when replying")
-                    ) { SwitchControl(l: store.t("问得到", "Can be asked about"), on: store.bindPlace(path, "on")) }
+                        title: store.t("\(store.peer)'s side can ask about it"),
+                        note: store.t("My agent can read it when replying")
+                    ) { SwitchControl(l: store.t("Can be asked about"), on: store.bindPlace(path, "on")) }
                     if !place.isCloud {
                         Separator()
                         SettingRow(
-                            title: store.t("过往对话和记忆也能查", "Include past conversations and memory"),
-                            note: store.t("在这里开过的对话", "Conversations started in this folder")
+                            title: store.t("Include past conversations and memory"),
+                            note: store.t("Conversations started in this folder")
                         ) {
                             SwitchControl(
-                                l: store.t("过往对话", "Past conversations"), on: store.bindPlace(path, "history"))
+                                l: store.t("Past conversations"), on: store.bindPlace(path, "history"))
                         }.disabled(!place.isOn)
                         Separator()
-                        SettingRow(title: store.t("旁听这里的对话", "Share conversations here"), note: listenNote) {
-                            SwitchControl(l: store.t("旁听", "Share conversations"), on: store.bindPlace(path, "listen"))
+                        SettingRow(title: store.t("Share conversations here"), note: listenNote) {
+                            SwitchControl(l: store.t("Share conversations"), on: store.bindPlace(path, "listen"))
                         }.disabled(!place.isOn)
                     }
                 }
@@ -177,7 +172,7 @@ struct PlacePage: View {
                 keyFiles
                 if !place.isCloud { conversations }
             }.disabled(!place.isOn).opacity(place.isOn ? 1 : 0.42)
-            Button(store.t("从列表里移除", "Remove from list")) {
+            Button(store.t("Remove from list")) {
                 store.removePlace(path)
                 page = .access(fromSettings: fromSettings)
             }.controlSize(.small).padding(.leading, ui(4))
@@ -188,8 +183,8 @@ struct PlacePage: View {
     }
     private var listenNote: String {
         store.mode == "ask"
-            ? store.t("主页选的是“我问了才说”，现在不旁听", "Not used now: set to “Only when I ask”")
-            : store.t("以后在这里新开的对话也算", "New conversations here are included")
+            ? store.t("Not used now: set to “Only when I ask”")
+            : store.t("New conversations here are included")
     }
     private func worktrees(_ place: Place) -> some View {
         VStack(alignment: .leading, spacing: ui(6)) {
@@ -211,12 +206,12 @@ struct PlacePage: View {
         if !sessions.isEmpty {
             VStack(alignment: .leading, spacing: ui(6)) {
                 SectionTitle(
-                    text: store.t("最近的对话，关掉的不旁听也不给查", "Recent conversations; off means neither shared nor searchable"))
+                    text: store.t("Recent conversations; off means neither shared nor searchable"))
                 stack {
                     ForEach(Array(sessions.prefix(12).enumerated()), id: \.element.id) { index, session in
                         if index > 0 { Separator() }
                         SettingRow(
-                            title: session.title.isEmpty ? store.t("没有标题", "Untitled") : session.title,
+                            title: session.title.isEmpty ? store.t("Untitled") : session.title,
                             note: store.ago(session.at)
                         ) { SwitchControl(l: session.title, on: store.bindConversation(session)) }
                     }
@@ -227,21 +222,21 @@ struct PlacePage: View {
     private var closedFolders: some View {
         let closed = store.closedFolders(in: path)
         return VStack(alignment: .leading, spacing: ui(6)) {
-            SectionTitle(text: store.t("里面不开放的文件夹和文件", "Folders and files inside to keep private"))
+            SectionTitle(text: store.t("Folders and files inside to keep private"))
             Card {
                 VStack(alignment: .leading, spacing: ui(4)) {
                     ForEach(closed, id: \.self) { folder in
                         SettingRow(title: String(folder.dropFirst(path.count + 1))) {
-                            Button(store.t("恢复开放", "Reopen")) { store.setClosed(folder, false) }.controlSize(.small)
+                            Button(store.t("Reopen")) { store.setClosed(folder, false) }.controlSize(.small)
                         }
                     }
-                    Button(store.t("选一个…", "Choose…")) {
+                    Button(store.t("Choose…")) {
                         store.pickFolders?(path, .place(path, fromSettings: fromSettings)) { folders in
                             for folder in folders {
                                 if folder.hasPrefix(path + "/") {
                                     store.setClosed(folder, true)
                                 } else {
-                                    store.say(store.t("要选这个位置里面的", "Choose something inside this folder"))
+                                    store.say(store.t("Choose something inside this folder"))
                                 }
                             }
                         }
@@ -258,7 +253,7 @@ struct PlacePage: View {
         }.map(\.element)
         let hidden = (files?.count ?? 0) - shown.count
         return VStack(alignment: .leading, spacing: ui(6)) {
-            SectionTitle(text: store.t("像钥匙的文件，默认不给看", "Files that look like keys, blocked by default"))
+            SectionTitle(text: store.t("Files that look like keys, blocked by default"))
             Card {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(shown, id: \.self) { file in
@@ -269,7 +264,7 @@ struct PlacePage: View {
                         Separator()
                     }
                     if hidden > 0 {
-                        Button(store.t("还有 \(hidden) 个…", "\(hidden) more…")) { isShowingAllKeyFiles = true }
+                        Button(store.t("\(hidden) more…")) { isShowingAllKeyFiles = true }
                             .controlSize(.small).padding(.bottom, ui(8))
                     }
                     Text(keyFilesNote(files)).font(.system(size: pt(11))).foregroundStyle(.secondary).fixedSize(
@@ -281,24 +276,18 @@ struct PlacePage: View {
     private func keyFilesNote(_ files: [String]?) -> String {
         guard let files else {
             if store.cannotListKeyFiles(in: path) {
-                return store.t(
-                    "照样拦着，只是列不出来：macOS 没让 BREG 的后台（python3）读这里。在“系统设置 → 隐私与安全性”里放行以后，才能在这里逐个打开。",
-                    "Blocked, but can't be listed: macOS keeps BREG's background service (python3) out of this folder. Allow it in System Settings → Privacy & Security to switch files on here.")
+                return store.t("Blocked all the same, just not listed: macOS keeps BREG's background service (python3) out of this folder. Allow it in System Settings → Privacy & Security to switch files on one by one.")
             }
-            return store.t("正在找，大的文件夹要半分钟。没列出来之前也已经拦着。", "Looking; a big folder takes half a minute. They're blocked meanwhile.")
+            return store.t("Looking; a big folder takes half a minute. They're blocked meanwhile.")
         }
         if files.isEmpty {
-            return store.t(
-                "现在没有。以后出现 .env、私钥、凭证这类文件，会自动拦住。",
-                "None right now. Any .env, private key or credentials file that shows up later is blocked too.")
+            return store.t("None right now. Any .env, private key or credentials file that shows up later is blocked too.")
         }
-        return store.t(
-            "打开哪个，我的代理就能读哪个。里面的钥匙和密码，发给对方前还是会抹掉。",
-            "Switch one on to let my agent read it. Keys and passwords in it are still removed before anything is sent.")
+        return store.t("Switch one on to let my agent read it. Keys and passwords in it are still removed before anything is sent.")
     }
     private func folder(of file: String) -> String {
         let folder = (file as NSString).deletingLastPathComponent
-        if folder == path { return store.t("最外层", "Top level") }
+        if folder == path { return store.t("Top level") }
         return folder.hasPrefix(path + "/")
             ? String(folder.dropFirst(path.count + 1)) : (folder as NSString).abbreviatingWithTildeInPath
     }

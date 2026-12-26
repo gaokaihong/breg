@@ -3,7 +3,7 @@
 import os
 import re
 
-HIDDEN = "[已隐去]"
+HIDDEN = "[redacted]"
 
 PATTERNS = [
     re.compile(r"(?<=Bearer )[A-Za-z0-9._\-]{16,}"),

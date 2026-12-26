@@ -104,7 +104,21 @@ final class Store: ObservableObject {
         default: return systemLang.hasPrefix("zh")
         }
     }
-    func t(_ z: String, _ e: String) -> String { zh ? z : e }
+    /// Everything here is written in English. Translations live in app/translations, keyed by the English text. They
+    /// aren't at the top level of the bundle, or macOS would put its own dialogs in Chinese for everyone.
+    private static let chinese = Bundle(path: Bundle.main.bundlePath + "/Contents/Resources/translations/zh-Hans.lproj")
+    func t(_ text: String.LocalizationValue) -> String {
+        String(localized: text, table: zh ? nil : "none", bundle: Self.chinese ?? .main)
+    }
+    /// What the daemon or the other side said, in the language of the interface if it's a sentence we have a
+    /// translation for. `name` is whoever the sentence is about.
+    func said(_ text: String, about name: String = "") -> String {
+        guard zh, let chinese = Self.chinese else { return text }
+        let whole = "\\b" + NSRegularExpression.escapedPattern(for: name) + "\\b"
+        let key = name.isEmpty ? text : text.replacingOccurrences(of: whole, with: "%@", options: .regularExpression)
+        let found = chinese.localizedString(forKey: key, value: "", table: nil)
+        return found.isEmpty ? text : found.replacingOccurrences(of: "%@", with: name)
+    }
 
     // State
     var on: Bool { bool("connected", true) }
@@ -126,21 +140,26 @@ final class Store: ObservableObject {
     var updateStatus: String {
         if !news.isEmpty { return news.prefix(3).joined(separator: "\n") }
         if let failed = update["failed"] as? String {
-            return t("\(failed) 没装成，已退回原来的版本", "\(failed) didn't start, so the previous version was restored")
+            return t("\(failed) didn't start, so the previous version was restored")
         }
-        guard let at = num(update["at"]) else { return t("还没检查过", "Not checked yet") }
+        guard let at = num(update["at"]) else { return t("Not checked yet") }
         let when = ago(Date(timeIntervalSince1970: at))
-        return t("已经是最新，\(when)查过", "Up to date, checked \(when)")
+        return t("Up to date, checked \(when)")
     }
     var hooksOn: Bool { (state["hooks"] as? NSNumber)?.boolValue ?? false }
     var threads: [Conversation] {
         (state["threads"] as? [JSON] ?? []).map { d in
-            let r = d["reply"] as? String
+            let quiet = (d["quiet"] as? NSNumber)?.boolValue ?? false
+            let record = d["reply_record"] as? JSON ?? [:]
+            var r = d["reply"] as? String
+            if let text = r, quiet || record["model"] == nil {  // BREG's own words, not an agent's
+                r = said(text, about: record["from"] as? String ?? "")
+            }
             return Conversation(
                 id: d["id"] as? String ?? "", kind: d["kind"] as? String ?? "", title: d["title"] as? String ?? "",
                 ask: d["ask"] as? String ?? "", reply: r ?? "",
-                askRecord: d["ask_record"] as? JSON ?? [:], replyRecord: d["reply_record"] as? JSON ?? [:],
-                out: d["dir"] as? String == "out", quiet: (d["quiet"] as? NSNumber)?.boolValue ?? false,
+                askRecord: d["ask_record"] as? JSON ?? [:], replyRecord: record,
+                out: d["dir"] as? String == "out", quiet: quiet,
                 isNew: (d["new"] as? NSNumber)?.boolValue ?? false, answered: r != nil,
                 at: Date(timeIntervalSince1970: num(d["at"]) ?? 0))
         }
@@ -172,10 +191,10 @@ final class Store: ObservableObject {
     }
     var peerStatusText: String {
         switch peerStatus {
-        case .online: return t("\(peer) 在线", "\(peer) is online")
-        case .notAnswering: return t("\(peer) 在线，暂不回答", "\(peer) is online, not answering")
-        case .offline: return t("\(peer) 离线，留言会等着", "\(peer) is offline; messages will wait")
-        case .neverSeen: return t("\(peer) 还没上线过", "\(peer) hasn't joined yet")
+        case .online: return t("\(peer) is online")
+        case .notAnswering: return t("\(peer) is online, not answering")
+        case .offline: return t("\(peer) is offline; messages will wait")
+        case .neverSeen: return t("\(peer) hasn't joined yet")
         }
     }
 
@@ -205,11 +224,12 @@ final class Store: ObservableObject {
         guard let text = stamp as? String, let date = ISO8601DateFormatter().date(from: text) else { return nil }
         let format = DateFormatter()
         format.locale = Locale(identifier: zh ? "zh_CN" : "en_US")
-        format.dateFormat = zh ? "M月d日 HH:mm:ss" : "MMM d, HH:mm:ss"
+        format.setLocalizedDateFormatFromTemplate("MMMdHHmmss")
         return format.string(from: date)
     }
     func poke() { FileManager.default.createFile(atPath: home + "/run/poke", contents: nil) }
     func say(_ s: String) {
+        let s = said(s)
         toast = s
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if self.toast == s { self.toast = nil } }
     }
@@ -220,19 +240,16 @@ final class Store: ObservableObject {
                 self.say(
                     ok
                         ? (self.str("harness") == "codex"
-                            ? self.t(
-                                "钩子已装。到 Codex 的“设置 → Hooks”点信任，命令行里是 /hooks",
-                                "Hooks installed. Trust them in Codex under Settings → Hooks, or type /hooks in the CLI"
-                            )
-                            : self.t("钩子已装，新发的话开始生效", "Hooks installed; applies from your next message")) : s)
+                            ? self.t("Hooks installed. Trust them in Codex under Settings → Hooks, or type /hooks in the CLI")
+                            : self.t("Hooks installed; applies from your next message")) : s)
             }
         }
     }
     func ago(_ d: Date) -> String {
         let s = Int(Date().timeIntervalSince(d))
-        if s < 60 { return t("刚刚", "now") }
-        if s < 3600 { return t("\(s / 60) 分钟前", "\(s / 60)m ago") }
-        if s < 86400 { return t("\(s / 3600) 小时前", "\(s / 3600)h ago") }
-        return t("\(s / 86400) 天前", "\(s / 86400)d ago")
+        if s < 60 { return t("now") }
+        if s < 3600 { return t("\(s / 60)m ago") }
+        if s < 86400 { return t("\(s / 3600)h ago") }
+        return t("\(s / 86400)d ago")
     }
 }

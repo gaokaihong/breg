@@ -8,4 +8,4 @@ for name in app serve; do
   mv "$HOME/Library/LaunchAgents/app.breg.$name.plist" "$home_dir/run/" 2>/dev/null
 done
 mv "$HOME/Applications/BREG.app" "$home_dir/run/" 2>/dev/null
-echo "已停用。"
+echo "BREG is off."

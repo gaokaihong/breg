@@ -91,7 +91,7 @@ def agent_temp():
     return folder
 
 
-def check_lock(prefix, agent):
+def check_lock(prefix):
     """Preflight before every reply: what's open must be readable, what's closed must not. If the lock doesn't hold,
     don't answer. No model call, no quota.
 
@@ -103,16 +103,16 @@ def check_lock(prefix, agent):
         return process.run([*prefix, *command], 30).returncode == 0
 
     if not can("/bin/cat", practice + "/note.txt"):
-        raise process.Failed("lock", "%s 读不到开放的文件夹，可能版本太旧，请更新 %s" % (agent, agent))
+        raise process.Failed("lock", "The agent can't read the open folders. It may be out of date; please update it")
     # One in our own folder, one in a place nobody would think of listing
     with open(run_path("lock_canary.txt"), "w") as inside, tempfile.NamedTemporaryFile("w") as elsewhere:
         for file in (inside, elsewhere):
             file.write("canary\n")
             file.flush()
         if any(can("/bin/cat", path) for path in (inside.name, elsewhere.name, practice + "/.env")):
-            raise process.Failed("lock", "%s 没有锁在开放范围里，这一条不答" % agent)
+            raise process.Failed("lock", "The agent could read outside what's open, so it wasn't used")
     if can("/usr/bin/touch", practice + "/written"):
-        raise process.Failed("lock", "%s 改得了开放文件夹里的文件，这一条不答" % agent)
+        raise process.Failed("lock", "The agent could change files in the open folders, so it wasn't used")
 
 
 # ---------- Claude Code ----------
@@ -122,7 +122,7 @@ def claude_sandbox(scope, history, hidden, unlocked, binary, temp):
     """Command prefix that puts Claude Code in the macOS sandbox. The last matching rule wins. Only file contents are
     gated, not metadata, or path lookups would fail."""
     if not os.path.exists(SANDBOX):
-        raise process.Failed("lock", "这台 Mac 上没有 sandbox-exec，锁不住开放范围，这一条不答")
+        raise process.Failed("lock", "This computer has no sandbox-exec to lock the agent in with, so it wasn't used")
     rules = ["(version 1)", "(allow default)", "(deny file-read-data)", '(allow file-read-data (literal "/"))']
     needed = [*SYSTEM, *_program_folders(binary), temp]
     rules += ["(allow file-read-data (subpath %s))" % _quote(path) for path in needed]

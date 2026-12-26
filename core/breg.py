@@ -19,6 +19,7 @@ from breglib.config import load_config, log, run_path, write_json
 from breglib.redact import redact
 
 ASK_WAIT_SECONDS = 600
+KEPT = "It's saved on this computer and goes out once the connection is back. No need to ask again."
 
 
 def ask(question, wait, from_menu):
@@ -26,17 +27,21 @@ def ask(question, wait, from_menu):
     from breglib.record import split_record
 
     if len(question) > MAX_ASK_CHARS:  # an older peer cuts off the rest without saying so, so say it here
-        print("问题有 %d 字，超过 %d 字，对方的代理看不全。" % (len(question), MAX_ASK_CHARS), file=sys.stderr)
+        print(
+            "%d characters is over %d, so the agent on the other side won't see all of it."
+            % (len(question), MAX_ASK_CHARS),
+            file=sys.stderr,
+        )
     via = {"via": "menu bar"} if from_menu else {"via": "command"}
     name, outcome = send("q", question, question, "question", via)
     if outcome.state == WAITING:
-        print("还没发出去：%s。先存在本机，连上以后自动发，不用再问一遍。" % outcome.why)
+        print("Not sent yet. %s.\n%s" % (outcome.why, KEPT))  # the app shows the last line
     elif not wait:
         print(name)
     if not wait:
         return 0
     _, answer = split_record(wait_for_reply("a", name, ASK_WAIT_SECONDS))
-    print(answer or "十分钟内没等到，到了会出现在挂件里。")
+    print(answer or "No answer within ten minutes. It will show up in the app when it arrives.")
     return 0
 
 
@@ -47,12 +52,12 @@ def add_milestone(text):
     config = load_config()
     rows = (
         read_text(os.path.join(config["box"], "milestones.md"))
-        or "# 里程碑\n\n| 日期 | 哪一侧 | 里程碑 |\n|---|---|---|"
+        or "# Milestones\n\n| Date | Side | Milestone |\n|---|---|---|"
     )
-    line = redact(text, config).replace("|", "／").replace("\n", " ")
+    line = redact(text, config).replace("|", "/").replace("\n", " ")
     row = "| %s | %s | %s |" % (time.strftime("%Y-%m-%d"), config["side"], line)
     # Rewrites the whole table, so it can't wait around: the peer may add a row in the meantime
-    publish({"milestones.md": rows + "\n" + row}, "里程碑：" + line[:40], keep=False)
+    publish({"milestones.md": rows + "\n" + row}, "milestone: " + line[:40], keep=False)
 
 
 def mark_seen():
@@ -77,7 +82,7 @@ def run_hook(command):
             if comments:
                 print(hooks.context_output(comments, load_config()["peer_name"]))
     except Exception as error:
-        log("%s：%r" % (command, error))
+        log("%s: %r" % (command, error))
     if command == "hook-stop":
         print('{"continue": true}')  # this event requires valid JSON on stdout
 

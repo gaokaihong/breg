@@ -48,7 +48,7 @@ def drop_what_is_no_longer_allowed():
     gone = set()
     for name, item in items().items():
         if item["under"] and not Permission.load(item["under"])():
-            log("主人收回了权限（还没发出去），不发了：%s" % name)
+            log("Permission was taken back before this went out, so it won't: %s" % name)
             _dropped.add(name)
             remove(name)
             gone.update(item["files"])

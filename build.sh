@@ -12,7 +12,7 @@ version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' core/breglib/__init__.py)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 bundle="$work/BREG.app/Contents"
-mkdir -p "$bundle/MacOS" dist
+mkdir -p "$bundle/MacOS" "$bundle/Resources" dist
 
 # Build both architectures in parallel
 for arch in arm64 x86_64; do
@@ -38,14 +38,15 @@ cat > "$bundle/Info.plist" <<PLIST
 PLIST
 # The app draws its own icon; slice it into the sizes iconutil expects
 iconset="$work/BREG.iconset"
-mkdir -p "$iconset" "$bundle/Resources"
+mkdir -p "$iconset"
 "$bundle/MacOS/BREG" --icon "$work/icon.png"
 for size in 16 32 128 256 512; do
   sips -z $size $size "$work/icon.png" --out "$iconset/icon_${size}x$size.png" >/dev/null
   sips -z $((size * 2)) $((size * 2)) "$work/icon.png" --out "$iconset/icon_${size}x$size@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$bundle/Resources/BREG.icns"
+cp -R app/translations "$bundle/Resources/"
 codesign -s - --force "$work/BREG.app" 2>/dev/null
 rm -f dist/BREG.zip
 ditto -c -k --norsrc --noextattr --keepParent "$work/BREG.app" dist/BREG.zip
-echo "已编好 $version：dist/BREG.zip"
+echo "Built $version: dist/BREG.zip"

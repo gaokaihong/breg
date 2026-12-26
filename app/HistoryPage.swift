@@ -14,7 +14,7 @@ struct SubPage<C: View>: View {
                     Button(action: back) {
                         HStack(spacing: ui(3)) {
                             Image(systemName: "chevron.left").font(.system(size: pt(11), weight: .semibold))
-                            Text(store.t("返回", "Back")).font(.system(size: pt(12)))
+                            Text(store.t("Back")).font(.system(size: pt(12)))
                         }.padding(.horizontal, ui(7)).frame(height: ui(26))
                     }.buttonStyle(HoverButtonStyle()).foregroundStyle(Palette.onBase)
                     Spacer()
@@ -52,13 +52,13 @@ struct ConversationPage: View {
             block(t.out ? store.me : store.peer, t.ask.isEmpty ? t.title : t.ask, false)
             if t.answered {
                 block(
-                    store.t("\(t.out ? store.peer : store.me) 那一侧的代理", "\(t.out ? store.peer : store.me)'s agent"),
+                    store.t("\(t.out ? store.peer : store.me)'s agent"),
                     t.reply, true)
             } else {
                 Text(
                     t.out
-                        ? store.t("还没回。对方在线的话，一般一分钟内到。", "No reply yet. Usually within a minute if they're online.")
-                        : store.t("还没答。", "Not answered yet.")
+                        ? store.t("No reply yet. Usually within a minute if they're online.")
+                        : store.t("Not answered yet.")
                 ).font(.system(size: pt(12))).foregroundStyle(Palette.onBase).padding(.leading, ui(4))
             }
             details(t)
@@ -68,7 +68,7 @@ struct ConversationPage: View {
     func details(_ t: Conversation) -> some View {
         let rows = detailRows(t)
         return VStack(alignment: .leading, spacing: ui(6)) {
-            SectionTitle(text: store.t("记录", "Details"))
+            SectionTitle(text: store.t("Details"))
             Card {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: ui(14), verticalSpacing: ui(5)) {
                     ForEach(rows, id: \.0) { label, value in
@@ -89,17 +89,17 @@ struct ConversationPage: View {
             let parts = [name, record["model"] as? String, record["effort"] as? String].compactMap { $0 }
             return parts.isEmpty ? nil : parts.joined(separator: "  ")
         }
-        let seconds = store.num(reply["seconds"]).map { store.t("\(Int($0)) 秒", "\(Int($0)) s") }
-        let earlier = store.num(reply["earlier"]).map { store.t("前 \(Int($0)) 次往来", "last \(Int($0)) exchanges") }
+        let seconds = store.num(reply["seconds"]).map { store.t("\(Int($0)) s") }
+        let earlier = store.num(reply["earlier"]).map { store.t("last \(Int($0)) exchanges") }
         let rows: [(String, String?)] = [
-            (store.t("发出", "Sent"), store.fullTime(ask["sent_at"])),
-            (store.t("对话", "Conversation"), ask["conversation"] as? String),
-            (store.t("项目", "Project"), ask["project"] as? String),
-            (store.t("发话的代理", "Sender's agent"), agent(ask)),
-            (store.t("回复", "Replied"), store.fullTime(reply["answered_at"])),
-            (store.t("回复的代理", "Replying agent"), agent(reply)),
-            (store.t("接着", "Picked up from"), earlier),
-            (store.t("用时", "Took"), seconds),
+            (store.t("Sent"), store.fullTime(ask["sent_at"])),
+            (store.t("Conversation"), ask["conversation"] as? String),
+            (store.t("Project"), ask["project"] as? String),
+            (store.t("Sender's agent"), agent(ask)),
+            (store.t("Replied"), store.fullTime(reply["answered_at"])),
+            (store.t("Replying agent"), agent(reply)),
+            (store.t("Picked up from"), earlier),
+            (store.t("Took"), seconds),
         ]
         return rows.compactMap { label, value in value.map { (label, $0) } }
     }

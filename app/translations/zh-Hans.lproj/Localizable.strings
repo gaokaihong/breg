@@ -1,0 +1,245 @@
+/* Simplified Chinese. The source is written in English; this file is keyed by the English text, exactly as it appears
+   there. tests/test_language.py fails when something is missing here or no longer used. */
+
+/* app/Access.swift */
+"shared" = "旁听";
+", " = "，";
+"Couldn't fetch: " = "没取到：";
+"This folder is gone" = "这个文件夹不在了";
+"Fetching…" = "正在取…";
+"Very broad: includes all your files" = "范围很大，你的所有文件都在里面";
+"Too broad. Choose a specific folder" = "这个范围太大了，请选具体的文件夹";
+"None yet. Choose" = "还没选，点这里";
+"%lld open, none shared" = "%lld 个位置，旁听没开";
+"%lld open" = "%lld 个位置";
+"1 worktree" = "1 个 worktree";
+"%lld worktrees" = "%lld 个 worktree";
+
+/* app/AccessPage.swift */
+"%@'s side can ask about what's on here. My agent can't read anything else. Changes apply at once." = "打开的位置，%@ 那一侧问得到；没打开的，我的代理读不到。拨一下马上生效。";
+"Last reply failed: " = "上一条没答成：";
+"Chosen" = "已选";
+"Nothing yet. Pick one below or add a folder." = "还没有。从下面挑，或者加一个文件夹。";
+"Recently used" = "最近用过";
+"Add folder…" = "加文件夹…";
+"Add cloud repo…" = "加云端仓库…";
+"Add" = "加上";
+"Keeps a read-only copy on this computer and refreshes it now and then, using the Git sign-in you already have." = "会在本机留一份只读副本，隔一阵更新。用你电脑上现有的 Git 登录。";
+"That doesn't look like a repository address" = "这不像一个仓库地址";
+"%@'s side can ask about it" = "%@ 那一侧问得到";
+"My agent can read it when replying" = "我的代理回答时能读这里";
+"Can be asked about" = "问得到";
+"Include past conversations and memory" = "过往对话和记忆也能查";
+"Conversations started in this folder" = "在这里开过的对话";
+"Past conversations" = "过往对话";
+"Share conversations here" = "旁听这里的对话";
+"Share conversations" = "旁听";
+"Remove from list" = "从列表里移除";
+"Not used now: set to “Only when I ask”" = "主页选的是“我问了才说”，现在不旁听";
+"New conversations here are included" = "以后在这里新开的对话也算";
+"Recent conversations; off means neither shared nor searchable" = "最近的对话，关掉的不旁听也不给查";
+"Untitled" = "没有标题";
+"Folders and files inside to keep private" = "里面不开放的文件夹和文件";
+"Reopen" = "恢复开放";
+"Choose…" = "选一个…";
+"Choose something inside this folder" = "要选这个位置里面的";
+"Files that look like keys, blocked by default" = "像钥匙的文件，默认不给看";
+"%lld more…" = "还有 %lld 个…";
+"Blocked all the same, just not listed: macOS keeps BREG's background service (python3) out of this folder. Allow it in System Settings → Privacy & Security to switch files on one by one." = "照样拦着，只是列不出来：macOS 没让 BREG 的后台（python3）读这里。在“系统设置 → 隐私与安全性”里放行以后，才能在这里逐个打开。";
+"Looking; a big folder takes half a minute. They're blocked meanwhile." = "正在找，大的文件夹要半分钟。没列出来之前也已经拦着。";
+"None right now. Any .env, private key or credentials file that shows up later is blocked too." = "现在没有。以后出现 .env、私钥、凭证这类文件，会自动拦住。";
+"Switch one on to let my agent read it. Keys and passwords in it are still removed before anything is sent." = "打开哪个，我的代理就能读哪个。里面的钥匙和密码，发给对方前还是会抹掉。";
+"Top level" = "最外层";
+
+/* app/HistoryPage.swift */
+"Back" = "返回";
+"%@'s agent" = "%@ 那一侧的代理";
+"No reply yet. Usually within a minute if they're online." = "还没回。对方在线的话，一般一分钟内到。";
+"Not answered yet." = "还没答。";
+"Details" = "记录";
+"%lld s" = "%lld 秒";
+"last %lld exchanges" = "前 %lld 次往来";
+"Sent" = "发出";
+"Conversation" = "对话";
+"Project" = "项目";
+"Sender's agent" = "发话的代理";
+"Replied" = "回复";
+"Replying agent" = "回复的代理";
+"Picked up from" = "接着";
+"Took" = "用时";
+
+/* app/MainPage.swift */
+"Settings" = "设置";
+"What's open" = "开放范围";
+"History" = "往来记录";
+"When %@'s agent speaks up" = "%@ 的代理什么时候开口";
+"Can't reach mailbox" = "连不上信箱";
+"Connected" = "已连接";
+"Disconnected" = "已断开";
+"Connection" = "连接";
+"Nothing is sent, received or shared" = "不收、不发、不旁听";
+"The background service isn't running. Reopen the app" = "后台程序没在跑，请重新打开挂件";
+"Connecting…" = "正在连接…";
+"Replying to %@: %@" = "正在回 %@：%@";
+"%lld characters, over %lld: %@'s agent won't see all of it. Shorten it if you can." = "有 %lld 字，超过 %lld 字，%@ 那边的代理看不全。最好删短再发。";
+"Ask %@'s side" = "问 %@ 那一侧一句";
+"Send" = "发送";
+"Sent. A dot appears when the answer arrives" = "已发出，回答到了会亮起圆点";
+"Only when I ask" = "我问了才说";
+"Quiet otherwise" = "平时不打扰";
+"As soon as I send" = "我一发话就说";
+"With my agent" = "和我的代理同时开工";
+"After my agent replies" = "等我的代理答完再说";
+"Full turn" = "看完整一轮再评";
+"Recent" = "最近往来";
+"See all" = "全部";
+"Today for %@: %lld/%lld answers, %lld/%lld comments" = "今天替 %@ 答 %lld/%lld，评 %lld/%lld";
+"Comment from %@'s side" = "%@ 那一侧的评论";
+"Shared with %@" = "送给 %@ 旁听";
+"Answer from %@'s side" = "%@ 那一侧的回答";
+"I asked, no answer yet" = "我问的，还没回";
+"My side commented for %@" = "我方评了 %@ 一条";
+"%@ asked my side" = "%@ 问我方";
+
+/* app/SettingsPage.swift */
+"Names" = "称呼";
+"Me" = "我";
+"My name" = "我的称呼";
+"The other side" = "对方";
+"Their name" = "对方的称呼";
+"Appearance" = "外观";
+"Interface size" = "界面大小";
+"S" = "小";
+"M" = "中";
+"L" = "大";
+"Language" = "语言";
+"My agent, replying to %@" = "我的代理，替我回 %@";
+"Let %@'s side ask me" = "允许 %@ 那一侧问我";
+"Reads only what you open up, changes nothing" = "只读开放范围里的，不改任何东西";
+"Answers" = "回答提问";
+"Needs thorough lookup" = "要查得全，用中档就好";
+"Comments" = "旁听评论";
+"Frequent, so keep effort low" = "次数多，用低档省额度";
+"Skip stale turns" = "过期的不评";
+"Piled up while offline. Direct questions still get answers" = "离线时攒下的。点名问的照样答";
+"Older than" = "超过";
+"Stale after" = "超过多久算过期";
+"Follow up on earlier exchanges" = "接着上文答";
+"Includes recent exchanges, so %@ can ask follow-ups" = "带上同一话题最近几次往来，%@ 可以追问";
+"Follow up" = "接着上文答";
+"How many" = "最多带几次";
+"Not older than" = "只带多久以内的";
+"These apply to my agent only. %@ sets their own." = "这几项只管我这边的代理，%@ 改不了；对方那边由对方定。";
+"When a comment arrives" = "收到评论之后";
+"Show it to my agent too" = "也交给我的代理看";
+"On: from my next message, my agent also knows what %@'s side thinks. Off: it's only shown to me here" = "开：下一句话起，我的代理也知道 %@ 那一侧怎么看。关：只在这里显示给我";
+"Proactive updates" = "主动告知";
+"Send a daily summary" = "每天发一页小结";
+"Skipped when nothing moved" = "当天没有新推进就不发";
+"Time" = "几点发";
+"Checking the mailbox" = "查看信箱";
+"Every" = "每隔";
+"Interval" = "间隔";
+"sec" = "秒";
+"min" = "分钟";
+"hr" = "小时";
+"day" = "天";
+"Check now" = "现在看";
+"Checked" = "看过了";
+"Checking costs nothing; slower just means later." = "看一眼不花额度，调慢只是晚一点收到。";
+"General" = "通用";
+"Version" = "版本";
+"Check" = "检查更新";
+"Up to date" = "已经是最新";
+"Update available" = "有新版本";
+"Update" = "更新";
+"Updating; the menu will reopen" = "正在更新，挂件会重开";
+"New versions" = "有新版本时";
+"Don't check" = "不检查";
+"Tell me" = "提醒我";
+"Install" = "自动装";
+"Open mailbox folder" = "打开信箱文件夹";
+"Quit" = "退出";
+"Only when you click Check" = "只在你点“检查更新”时才看";
+"Checks every 24 hours, installs when idle, rolls back if it won't start. Anyone who can push to the source repo can then run code on this computer" = "每 24 小时看一次，空闲时装，起不来就退回原版。能改源码仓库的人，等于能在你电脑上运行代码";
+"Checks every 24 hours, installs when you click" = "每 24 小时看一次，点了才装";
+"System" = "跟随系统";
+"Low" = "低";
+"Medium" = "中";
+"High" = "高";
+"Extra high" = "很高";
+"Max" = "最高";
+"Ultra" = "极高";
+"Last used %@" = "最近一次用的是 %@";
+"Model" = "模型";
+"Default" = "默认";
+"Effort" = "档位";
+"Daily limit" = "每天最多";
+"wk" = "周";
+
+/* app/Store.swift */
+"%@ didn't start, so the previous version was restored" = "%@ 没装成，已退回原来的版本";
+"Not checked yet" = "还没检查过";
+"Up to date, checked %@" = "已经是最新，%@查过";
+"Nothing to add." = "没有补充。";
+"%@ is online" = "%@ 在线";
+"%@ is online, not answering" = "%@ 在线，暂不回答";
+"%@ is offline; messages will wait" = "%@ 离线，留言会等着";
+"%@ hasn't joined yet" = "%@ 还没上线过";
+"Hooks installed. Trust them in Codex under Settings → Hooks, or type /hooks in the CLI" = "钩子已装。到 Codex 的“设置 → Hooks”点信任，命令行里是 /hooks";
+"Hooks installed; applies from your next message" = "钩子已装，新发的话开始生效";
+"now" = "刚刚";
+"%lldm ago" = "%lld 分钟前";
+"%lldh ago" = "%lld 小时前";
+"%lldd ago" = "%lld 天前";
+
+/* app/main.swift */
+", %lld new" = "，%lld 条新回复";
+"Choose" = "选这个";
+
+/* Why the mailbox can't be reached (core/breglib/mailbox.py, core/breg.py) */
+"Can't find the mailbox server. Either the network is down or the address is wrong" = "找不到信箱所在的机器：网络不通，或者地址不对";
+"Can't reach the mailbox server. Either the network is down or that machine is off" = "连不上信箱所在的机器：网络不通，或者那台机器没开";
+"The mailbox server refused the connection. It may be starting up, or remote login is off" = "信箱所在的机器不让连：可能正在开机，或者没开远程登录";
+"Can't reach the mailbox server. The network is down" = "连不上信箱所在的机器：网络不通";
+"The mailbox server didn't let this computer in. The key is wrong or not registered yet" = "信箱那边没让这台电脑进：钥匙不对，或者还没登记";
+"This computer doesn't know the mailbox server yet. Connect to it once by hand and confirm its fingerprint" = "这台电脑还不认识信箱所在的机器：先手动连一次，确认它的指纹";
+"The mailbox server has no such repository. Either the address is wrong or it was moved" = "信箱那边找不到这个仓库：地址不对，或者仓库被挪走了";
+"Can't reach the mailbox. The network is down, the server is off, or it didn't let this computer in" = "连不上信箱：网络不通、那台机器没开，或者没让这台电脑进";
+"The mailbox server took too long to respond" = "信箱所在的机器太久没有回应";
+"BREG is switched off. Turn the connection on first" = "现在是断开的，先打开连接";
+"It's saved on this computer and goes out once the connection is back. No need to ask again." = "先存在这台电脑上了，连上以后自动发，不用再问一遍。";
+
+/* Why our own agent didn't answer (core/breglib/agent.py, lock.py, process.py, daemon.py, access.py) */
+"No folder is open" = "还没有开放任何文件夹";
+"The agent came back with nothing" = "代理没有给出内容";
+"The agent didn't finish in time" = "代理没有在规定时间内答完";
+"The agent can't read the open folders. It may be out of date; please update it" = "代理读不到开放的文件夹，可能版本太旧，请更新";
+"The agent could read outside what's open, so it wasn't used" = "代理没有锁在开放范围里，所以没有用它来答";
+"The agent could change files in the open folders, so it wasn't used" = "代理改得了开放文件夹里的文件，所以没有用它来答";
+"This computer has no sandbox-exec to lock the agent in with, so it wasn't used" = "这台电脑上没有 sandbox-exec，锁不住代理，所以没有用它来答";
+"Some programs the agent started didn't stop. Restarting this computer will stop them" = "代理起的程序有几个没停下来，重启这台电脑就会停";
+"Timed out" = "等太久了";
+
+/* Updates (core/breglib/updates.py) */
+"The source on this computer has been changed, so the update wasn't merged" = "本机改过源码，没有自动合并";
+"Installing" = "正在安装";
+
+/* What BREG writes in place of an agent; %@ is the name of whoever's agent it is (core/breglib/responder.py) */
+"This wasn't answered: %@'s agent has used up its quota. Ask again once it resets, or reach %@ directly if it's urgent." = "这一条没答成：%@ 那边代理的额度用完了。额度恢复以后请再问一次；急的话直接找 %@。";
+"This wasn't answered: the model behind %@'s agent is overloaded. Ask again in a few minutes." = "这一条没答成：%@ 那边的模型服务暂时限流。过几分钟请再问一次。";
+"This wasn't answered: %@'s agent isn't signed in, or its sign-in has expired. Let %@ know, then ask again." = "这一条没答成：%@ 那边的代理没登录，或者登录过期了。请告诉 %@，之后再问一次。";
+"This wasn't answered: %@'s agent didn't finish in time. Ask again with a smaller, more specific question." = "这一条没答成：%@ 那边的代理没有在规定时间内答完。请把问题问小一点、具体一点，再问一次。";
+"This wasn't answered: %@'s agent came back with nothing. Ask again, and reach %@ directly if that doesn't help." = "这一条没答成：%@ 那边的代理没给出内容。请再问一次；还不行就直接找 %@。";
+"This wasn't answered: the safety check on %@'s side failed, so the agent read nothing. Let %@ know." = "这一条没答成：%@ 那边的安全检查没过，代理没有去读文件。请告诉 %@。";
+"This wasn't answered: something went wrong on %@'s side, and the reason is in %@'s own log. Ask again later, or reach %@ directly." = "这一条没答成：%@ 那边出了别的错，原因在 %@ 自己的日志里。请过一会儿再问一次，或者直接找 %@。";
+"No comment on this turn: %@'s agent has used up its quota." = "这一轮没评成：%@ 那边代理的额度用完了。";
+"No comment on this turn: the model behind %@'s agent is overloaded." = "这一轮没评成：%@ 那边的模型服务暂时限流。";
+"No comment on this turn: %@'s agent isn't signed in, or its sign-in has expired." = "这一轮没评成：%@ 那边的代理没登录，或者登录过期了。";
+"No comment on this turn: %@'s agent didn't finish in time." = "这一轮没评成：%@ 那边的代理没有在规定时间内答完。";
+"No comment on this turn: %@'s agent came back with nothing." = "这一轮没评成：%@ 那边的代理没给出内容。";
+"No comment on this turn: the safety check on %@'s side failed, so the agent read nothing." = "这一轮没评成：%@ 那边的安全检查没过，代理没有去读文件。";
+"No comment on this turn: something went wrong on %@'s side, and the reason is in %@'s own log." = "这一轮没评成：%@ 那边出了别的错，原因在 %@ 自己的日志里。";
+"%@ set a daily limit, and it's used up for today." = "%@ 设了每天的上限，今天的用完了。";
+"%@ hasn't opened any folder yet, so there's nothing to answer from." = "%@ 那边还没有开放任何文件夹，所以答不了。";
+"Nothing to add: seen too late, and %@ skips turns this old." = "没有补充：隔得太久才看到，按 %@ 那边的设置没有再评。";

@@ -53,9 +53,9 @@ class AppServer:
             message = json.loads(line)
             if message.get("id") == self._count and "method" not in message:
                 if "error" in message:
-                    raise RuntimeError("Codex：%s" % str(message["error"])[:160])
+                    raise RuntimeError("Codex: %s" % str(message["error"])[:160])
                 return message["result"]
-        raise RuntimeError("Codex 没有回应")
+        raise RuntimeError("Codex didn't respond")
 
 
 def recent_threads(server):
@@ -99,15 +99,15 @@ def sync_history(config, scope, binary):
 
 
 def _as_text(thread):
-    title = thread.get("name") or re.sub(r"\s+", " ", thread.get("preview") or "")[:60] or "没有标题"
+    title = thread.get("name") or re.sub(r"\s+", " ", thread.get("preview") or "")[:60] or "Untitled"
     day = time.strftime("%Y-%m-%d %H:%M", time.localtime(thread.get("createdAt", 0)))
-    lines = ["# " + title, "", "开始于 %s，文件夹 %s" % (day, thread["cwd"])]
+    lines = ["# " + title, "", "Started %s in %s" % (day, thread["cwd"])]
     for turn in thread.get("turns", []):
         for item in turn.get("items", []):
             if item["type"] == "userMessage":
                 parts = item.get("content") or []
                 text = "\n".join(part.get("text", "") for part in parts if isinstance(part, dict))
-                lines += ["", "## 我说", "", text[:MAX_MESSAGE_CHARS]]
+                lines += ["", "## User", "", text[:MAX_MESSAGE_CHARS]]
             elif item["type"] == "agentMessage" and item.get("text"):
-                lines += ["", "## 代理答", "", item["text"][:MAX_MESSAGE_CHARS]]
+                lines += ["", "## Agent", "", item["text"][:MAX_MESSAGE_CHARS]]
     return "\n".join(lines) + "\n"

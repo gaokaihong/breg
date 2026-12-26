@@ -12,7 +12,9 @@ from breglib.mailbox import (
     NOTHING_TO_ADD,
     REFUSED,
     earlier_exchanges,
+    is_quiet,
     publish,
+    quiet_reply,
     read_text,
     sent_time,
     shorten,
@@ -24,20 +26,27 @@ from breglib.redact import redact
 
 MAX_EARLIER_CHARS = 600  # per side of an earlier exchange; enough to know what was meant
 TIMEOUTS = {"answer": 900, "reflect": 300, "daily": 900}
-LABELS = {"answer": "答", "reflect": "评"}
-NO_PROGRESS = "没有新的推进"
+LABELS = {"answer": "answer", "reflect": "comment"}  # for commit messages and the log
+NO_PROGRESS = "No progress today"
 
 # What the asker sees when we couldn't reply: why, and what to do next, since nothing retries on its own. Fixed
-# sentences only. The raw error stays in our log: it can carry paths and account names.
+# sentences only, with nothing but the name filled in, so the app on the other side can show them in its own language.
+# The raw error stays in our log: it can carry paths and account names.
 FAILED = {
-    "quota": ("{me} 这边代理的额度用完了", "额度恢复以后请再问一次；急的话直接找 {me}"),
-    "busy": ("{me} 这边的模型服务暂时限流", "过几分钟请再问一次"),
-    "login": ("{me} 这边的代理没登录，或者登录过期了", "请告诉 {me} 重新登录，之后再问一次"),
-    "timeout": ("{me} 这边的代理 {minutes} 分钟内没答完", "请把问题问小一点、具体一点，再问一次"),
-    "empty": ("{me} 这边的代理没给出内容", "请再问一次；还不行就找 {me}"),
-    "lock": ("{me} 这边的安全检查没过，代理没有去读文件", "请找 {me} 看一下"),
-    "other": ("{me} 这边出了别的错，原因在 {me} 自己的日志里", "请过一会儿再问一次，或者直接找 {me}"),
+    "quota": ("{me}'s agent has used up its quota", "Ask again once it resets, or reach {me} directly if it's urgent"),
+    "busy": ("the model behind {me}'s agent is overloaded", "Ask again in a few minutes"),
+    "login": ("{me}'s agent isn't signed in, or its sign-in has expired", "Let {me} know, then ask again"),
+    "timeout": ("{me}'s agent didn't finish in time", "Ask again with a smaller, more specific question"),
+    "empty": ("{me}'s agent came back with nothing", "Ask again, and reach {me} directly if that doesn't help"),
+    "lock": ("the safety check on {me}'s side failed, so the agent read nothing", "Let {me} know"),
+    "other": (
+        "something went wrong on {me}'s side, and the reason is in {me}'s own log",
+        "Ask again later, or reach {me} directly",
+    ),
 }
+LIMIT_REACHED = "{me} set a daily limit, and it's used up for today."
+NOTHING_OPEN = "{me} hasn't opened any folder yet, so there's nothing to answer from."
+SEEN_TOO_LATE = "Nothing to add: seen too late, and {me} skips turns this old."
 
 # noisy directories the summary doesn't need to walk
 SKIP_DIRS = (".", "node_modules", "venv", "__pycache__", "build", "dist")
@@ -72,10 +81,14 @@ def respond(name, path, channel):
     try:
         body, model, failed = _compose(name, _with_context(asked, text), kind, earlier, config, allowed)
     except Stopped as reason:  # left unanswered: it gets a fresh run under whatever is open by then
-        log("主人收回了权限（%s），没有发出：%s" % (reason, name))
+        log("Permission was taken back %s, so nothing went out: %s" % (reason, name))
         return
+    quiet = body == NOTHING_TO_ADD or (kind == "reflect" and _says_nothing(body))
+    if quiet:
+        body = quiet_reply(asked, body)
     fields = {
         "kind": "comment" if kind == "reflect" else "answer",
+        "quiet": quiet,
         "reply_to": name[:-3],
         "from": config["me_name"],
         "to": config["peer_name"],
@@ -87,7 +100,7 @@ def respond(name, path, channel):
         choice = config["reflect" if kind == "reflect" else "answer"]
         fields.update(agent=config["harness"], model=model, effort=choice["effort"], earlier=len(earlier))
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
-    publish({reply_path: with_record(fields, body, config)}, "%s：%s" % (label, title_of(name)), allowed)
+    publish({reply_path: with_record(fields, body, config)}, "%s: %s" % (label, title_of(name)), allowed)
 
 
 def is_stale(config, name, path, channel):
@@ -102,19 +115,24 @@ def is_stale(config, name, path, channel):
 def skip_stale(jobs):
     """Close out stale turns in a single commit, without calling the agent, so the sender isn't left hanging."""
     config, files = load_config(), {}
-    for name, _, channel in jobs:
+    for name, path, channel in jobs:
+        asked, _ = split_record(read_text(path))
+        body = quiet_reply(asked, _fill(SEEN_TOO_LATE, config))
         fields = {"kind": "comment", "reply_to": name[:-3], "from": config["me_name"], "to": config["peer_name"]}
-        fields.update(answered_at=now(), skipped="stale")
-        body = NOTHING_TO_ADD + "：隔得太久才看到，按这边的设置没有再评。"
+        fields.update(answered_at=now(), skipped="stale", quiet=True)
         files["%s/%s/%s" % (channel.outbox, config["side"], name)] = with_record(fields, body, config)
-    publish(files, "跳过 %d 条过期的旁听" % len(files))
-    log("跳过 %d 条过期的旁听" % len(files))
+    publish(files, "skip: %d turns seen too late" % len(files))
+    log("Skipped %d turns seen too late" % len(files))
 
 
 def _with_context(asked, text):
     """Tell the agent where this was said. The same sentence can mean different things in different projects."""
-    where = [label + asked[key] for key, label in (("conversation", "对话："), ("project", "项目：")) if asked.get(key)]
-    return "（%s）\n\n%s" % ("，".join(where), text) if where and text else text
+    where = [
+        label + asked[key]
+        for key, label in (("conversation", "conversation: "), ("project", "project: "))
+        if asked.get(key)
+    ]
+    return "(%s)\n\n%s" % (", ".join(where), text) if where and text else text
 
 
 def _earlier_note(earlier):
@@ -123,43 +141,45 @@ def _earlier_note(earlier):
         return ""
     lines = []
     for seconds, kind, ask, reply in earlier:
-        lines.append("【%s】对方%s：%s" % (_ago(seconds), "说" if kind == "reflect" else "问", _defuse(_clip(ask))))
-        lines.append("你%s：%s" % ("评" if kind == "reflect" else "答", _clip(reply)))
+        lines.append(
+            "[%s] They %s: %s" % (_ago(seconds), "said" if kind == "reflect" else "asked", _defuse(_clip(ask)))
+        )
+        lines.append("You %s: %s" % ("commented" if kind == "reflect" else "answered", _clip(reply)))
     return "<earlier>\n%s\n</earlier>\n\n" % "\n".join(lines)
 
 
 def _defuse(text):
     """The peer's text sits between our own tags. It must not be able to close them and go on as if it were us."""
-    return re.sub(r"<(?=/?(?:question|turn|earlier)\b)", "＜", text, flags=re.I)
+    return re.sub(r"<(?=/?(?:question|turn|earlier)\b)", "&lt;", text, flags=re.I)
 
 
 def _ago(seconds):
-    for size, unit in ((86400, "天"), (3600, "小时"), (60, "分钟")):
+    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
         if seconds >= size:
-            return "%d %s前" % (seconds // size, unit)
-    return "刚才"
+            count = seconds // size
+            return "%d %s%s ago" % (count, unit, "" if count == 1 else "s")
+    return "just now"
 
 
 def _clip(text):
-    return text if len(text) <= MAX_EARLIER_CHARS else text[:MAX_EARLIER_CHARS] + "……"
+    return text if len(text) <= MAX_EARLIER_CHARS else text[:MAX_EARLIER_CHARS] + " ..."
 
 
 def _compose(name, text, kind, earlier, config, allowed):
     """Returns (body, model actually used, why it failed)."""
     label = LABELS[kind]
-    used = today_usage()[kind]
-    if used >= config["caps"][kind]:
-        return "今天替你%s了 %d 条，到了 %s 这边设的上限。" % (label, used, config["me_name"]), "", ""
+    if today_usage()[kind] >= config["caps"][kind]:
+        return _fill(LIMIT_REACHED, config), "", ""
     if not any(item.get("on") for item in config["access"]):
-        return "%s 这边还没有开放任何文件夹，所以答不了。" % config["me_name"], "", ""
+        return _fill(NOTHING_OPEN, config), "", ""
     if not text.strip():
-        return NOTHING_TO_ADD + "。", "", ""
+        return NOTHING_TO_ADD, "", ""
 
     progress["current"] = {"kind": kind, "title": title_of(name), "since": int(time.time())}
     tag = "turn" if kind == "reflect" else "question"
     shown, left_out = shorten(text, MAX_ASK_CHARS)
     if left_out:
-        log("%s 有 %d 字，中间省略了 %d 字" % (name, len(text), left_out))
+        log("%s has %d characters, left out %d in the middle" % (name, len(text), left_out))
     try:
         message = "%s<%s>\n%s\n</%s>" % (_earlier_note(earlier), tag, _defuse(shown), tag)
         answer, model = ask_agent(kind, message, TIMEOUTS[kind], config, allowed)
@@ -167,7 +187,7 @@ def _compose(name, text, kind, earlier, config, allowed):
         raise
     except Exception as error:  # out of quota, not signed in, timed out, crashed
         reason = getattr(error, "reason", "other")
-        log("没%s成 %s（%s）：%s" % (label, name, reason, str(error)[:200]))
+        log("No %s to %s (%s): %s" % (label, name, reason, str(error)[:200]))
         progress["problem"] = str(error)[:200]
         return _failure_note(reason, kind, config), "", reason
     finally:
@@ -175,19 +195,34 @@ def _compose(name, text, kind, earlier, config, allowed):
     today_usage(add=kind)
     progress["problem"] = ""
     progress["models"][kind] = model
-    log("已%s %s（%s）" % (label, name, model))
+    log(
+        "Sent an %s to %s (%s)" % (label, name, model)
+        if kind == "answer"
+        else "Sent a %s on %s (%s)" % (label, name, model)
+    )
     answer = redact(answer, config)
     if left_out:
-        answer += "\n\n（这一条有 %d 字，超过 %d 字，中间省略了 %d 字没看。）" % (len(text), MAX_ASK_CHARS, left_out)
+        answer += (
+            "\n\n(This was %d characters long. The agent read the start and the end, and skipped %d in the middle.)"
+            % (len(text), left_out)
+        )
     return answer, model, ""
 
 
 def _failure_note(reason, kind, config):
     why, then = FAILED.get(reason, FAILED["other"])
-    words = {"me": config["me_name"], "minutes": max(1, TIMEOUTS[kind] // 60)}
     if kind == "reflect":  # a shared turn isn't a question; nobody needs to ask again
-        return "这一轮没评成：%s。" % why.format(**words)
-    return "这一条没答成：%s。%s。" % (why.format(**words), then.format(**words))
+        return _fill("No comment on this turn: %s." % why, config)
+    return _fill("This wasn't answered: %s. %s." % (why, then), config)
+
+
+def _fill(sentence, config):
+    return sentence.replace("{me}", config["me_name"])
+
+
+def _says_nothing(comment):
+    """The agent was told to say so in these words, but not every model minds the full stop or the language."""
+    return re.sub(r"[^a-z]", "", comment.lower()).startswith("nothingtoadd") or is_quiet({}, comment)
 
 
 def send_daily_summary():
@@ -196,21 +231,21 @@ def send_daily_summary():
     allowed = permission(config, "connected")
     files = _recent_notes(config)
     if not files:
-        log("今天没有改动过的记录，不发小结")
+        log("No notes changed today, so no summary")
         return
     today = time.strftime("%Y-%m-%d")
-    prompt = "今天是 %s。近一天改动过的记录（新的在前）：\n%s" % (today, "\n".join(files))
+    prompt = "Today is %s. Notes changed in the last day, newest first:\n%s" % (today, "\n".join(files))
     try:
         summary, _ = ask_agent("daily", prompt, TIMEOUTS["daily"], config, allowed)
     except Exception as error:
-        log("小结没写成：%s" % str(error)[:200])
+        log("No summary: %s" % str(error)[:200])
         return
     if NO_PROGRESS in summary[:40]:
-        log("今天没有新的推进，不发小结")
+        log("No progress today, so no summary")
     else:
         page = "# %s %s\n\n%s" % (today, config["me_name"], redact(summary, config))
-        if publish({"daily/%s_%s.md" % (today, config["side"]): page}, "小结：" + today, allowed).state != REFUSED:
-            log("已发小结")
+        if publish({"daily/%s_%s.md" % (today, config["side"]): page}, "summary: " + today, allowed).state != REFUSED:
+            log("Sent the summary")
 
 
 def _recent_notes(config, hours=24, max_depth=5, limit=40):

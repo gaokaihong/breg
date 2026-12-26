@@ -26,8 +26,8 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let s = store
         let bad = ["error", "stopped"].contains(s.link)
         let key = "\(s.on)\(bad)\(s.unread)\(s.working != nil)\(s.link)\(s.zh)"
-        let st = s.on ? (bad ? s.t("连不上信箱", "Can't reach mailbox") : s.peerStatusText) : s.t("已断开", "Disconnected")
-        item.button?.toolTip = "BREG：" + st + (s.unread > 0 ? s.t("，\(s.unread) 条新回复", ", \(s.unread) new") : "")
+        let st = s.on ? (bad ? s.t("Can't reach mailbox") : s.peerStatusText) : s.t("Disconnected")
+        item.button?.toolTip = "BREG: " + st + (s.unread > 0 ? s.t(", \(s.unread) new") : "")
         if key == shown { return }
         shown = key
         item.button?.alphaValue = s.on && !bad ? 1 : 0.45
@@ -65,7 +65,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.canChooseDirectories = true
         panel.canChooseFiles = start != nil  // a single file can be closed inside a place, but not opened as one
         panel.allowsMultipleSelection = true
-        panel.prompt = store.t("选这个", "Choose")
+        panel.prompt = store.t("Choose")
         if let start { panel.directoryURL = URL(fileURLWithPath: start) }
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK { done(panel.urls.map { $0.resolvingSymlinksInPath().path }) }
@@ -156,7 +156,7 @@ func snapshot(_ dir: String) {
         try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
         w.close()
     }
-    s.set("lang", "zh")
+    s.set("lang", "en")
     for (name, page) in pages {
         shot("\(name)_light", page, false)
         shot("\(name)_dark", page, true)
@@ -166,10 +166,9 @@ func snapshot(_ dir: String) {
         shot("size_\(size.rawValue)", .main, false)
     }
     s.set("size", "medium")
-    s.set("lang", "en")
-    shot("main_en", .main, false)
-    shot("settings_en", .settings, false)
     s.set("lang", "zh")
+    for (name, page) in pages { shot("\(name)_zh", page, false) }
+    s.set("lang", "en")
     s.set("connected", false)
     shot("main_off", .main, false)
 }
@@ -180,7 +179,8 @@ func option(_ name: String) -> String? {
     return CommandLine.arguments[i + 1]
 }
 
-// Force Simplified Chinese glyphs; on English systems CJK commas and periods would otherwise render centered
+// People write in Chinese whatever language the interface is in, and on an English system their commas and periods
+// would render centered. This picks the right glyphs; it doesn't change the language of anything
 UserDefaults.standard.set(["zh-Hans", "en"], forKey: "AppleLanguages")
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

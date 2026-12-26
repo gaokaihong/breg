@@ -80,5 +80,5 @@ def _codex_folders(binary):
             for thread in recent_threads(server):
                 folders[thread["cwd"]] = max(thread["updatedAt"], folders.get(thread["cwd"], 0))
     except (OSError, RuntimeError, ValueError) as error:
-        log("没列出 Codex 的项目：%s" % error)
+        log("Couldn't list Codex's projects: %s" % error)
     return folders

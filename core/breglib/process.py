@@ -73,7 +73,7 @@ def run(command, timeout, input=None, **options):
 def run_agent(command, timeout, allowed, input=None, **options):
     """Run an agent for as long as `allowed()` says yes, then make sure nothing of it is left."""
     if not allowed():
-        raise Stopped("还没开始就收回了")
+        raise Stopped("before it started")
     with _on_record() as before:
         return _run(command, timeout, input, allowed, options, before)
 
@@ -93,16 +93,16 @@ def _run(command, timeout, input, allowed, options, before=None):
             except subprocess.TimeoutExpired:
                 input = None  # handed over in the first round
             if allowed and not allowed():
-                raise Stopped("答到一半收回了")
+                raise Stopped("while it was running")
             if time.monotonic() >= deadline:
-                raise Failed("timeout", "代理超过 %d 分钟没有答完" % max(1, timeout // 60))
+                raise Failed("timeout", "The agent didn't finish in time")
             if process.poll() is not None:  # done, but something it left behind still holds our pipes
                 _clean_up(process, before)
     finally:
         _clean_up(process, before)
         _running.pop(process)
     if _quitting:  # stop_all cut it short. Not a failed run, or the peer would hear "no answer" and never get one
-        raise Stopped("后台要退出")
+        raise Stopped("the daemon is quitting")
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
@@ -146,7 +146,7 @@ def sweep_leftovers():
     """Call once on startup. launchd keeps the coalition across restarts, so the last daemon's strays are still ours."""
     note = read_json(run_path(NOTE), None)
     if note:
-        log("上一次退出时还有代理在跑，收掉")
+        log("An agent was still running when we last went down. Stopping it")
         sweep({tuple(item) for item in note["before"]})
         _drop_note()
 
@@ -158,7 +158,7 @@ def sweep(before):
     for _ in range(SWEEP_ROUNDS):
         strays = set(_strays()) - before
         if len(strays) > MAX_STRAYS:
-            log("认出 %d 个要收的程序，多得不对劲，一个都没动" % len(strays))
+            log("%d programs look like leftovers. That can't be right, so none were touched" % len(strays))
             break
         quiet = 0 if strays else quiet + 1
         if quiet == 2:
@@ -171,7 +171,7 @@ def sweep(before):
     left = set(_strays()) - before
     _survivors.update(left)
     if killed or left:
-        log("代理留下的程序收了 %d 个，还剩 %d 个" % (killed, len(left)))
+        log("Stopped %d programs the agent left behind, %d still running" % (killed, len(left)))
 
 
 def still_running():

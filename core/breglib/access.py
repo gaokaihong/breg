@@ -251,7 +251,7 @@ def refresh_repos(config):
             repo_status.pop(path, None)
         except RuntimeError as error:
             repo_status[path] = str(error)
-            log("云端仓库没取到 %s：%s" % (item["url"], error))
+            log("Couldn't fetch %s: %s" % (item["url"], error))
 
 
 def _git(*args):
@@ -260,9 +260,9 @@ def _git(*args):
     try:
         result = subprocess.run(["git", *args], capture_output=True, text=True, timeout=300, env=env)
     except subprocess.TimeoutExpired:
-        raise RuntimeError("取仓库超时")
+        raise RuntimeError("Timed out")
     if result.returncode != 0:
-        raise RuntimeError((result.stderr.strip().split("\n") or [""])[-1][:160] or "取仓库失败")
+        raise RuntimeError((result.stderr.strip().split("\n") or [""])[-1][:160] or "git failed")
 
 
 # ---------- Config migration ----------
@@ -283,4 +283,4 @@ def migrate():
         if folder and not is_inside(real(folder), real(CLAUDE_PROJECTS))
     ]
     write_json(CONFIG_PATH, raw)
-    log("旧的答题目录已换成开放范围：%s" % [item["path"] for item in raw["access"]])
+    log("Moved the old working folder over to the access scope: %s" % [item["path"] for item in raw["access"]])

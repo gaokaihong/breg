@@ -35,17 +35,31 @@ IN_FRONT += ("-c", "http.lowSpeedLimit=100", "-c", "http.lowSpeedTime=15")  # gi
 PUSH_ATTEMPTS = 4
 MAX_SHOWN_CHARS = 6000
 MAX_ASK_CHARS = 8000  # how much of a question the answering agent reads; past that, the middle is left out
-NOTHING_TO_ADD = "没有补充"
+MAX_TITLE_CHARS = 48  # of a filename
+NOTHING_TO_ADD = "Nothing to add."
+# Since 1.7 the record says when a reply is quiet. Older versions look for this phrase instead, "nothing to add" in
+# Chinese. Spelled out in escapes because the text itself no longer appears anywhere
+QUIET_SINCE = [1, 7]
+OLD_NOTHING_TO_ADD = "\u6ca1\u6709\u8865\u5145"
 # git's last line is often half a sentence ("and the repository exists."), so say what it means
 NO_CONNECTION = (
-    ("Could not resolve hostname", "找不到信箱所在的机器：网络不通，或者地址不对"),
-    ("timed out", "连不上信箱所在的机器：网络不通，或者那台机器没开"),
-    ("Connection refused", "连不上信箱所在的机器：那台机器没开，或者没开远程登录"),
-    ("No route to host", "连不上信箱所在的机器：网络不通"),
-    ("Permission denied", "信箱那边没让这台电脑进：钥匙不对，或者还没登记"),
-    ("Host key verification failed", "信箱所在的机器认不出来：第一次连要先确认它的指纹"),
-    ("does not appear to be a git repository", "信箱那边找不到这个仓库：地址不对，或者仓库被挪走了"),
-    ("Could not read from remote repository", "连不上信箱：网络不通、那台机器没开，或者没让这台电脑进"),
+    ("Could not resolve hostname", "Can't find the mailbox server. Either the network is down or the address is wrong"),
+    ("timed out", "Can't reach the mailbox server. Either the network is down or that machine is off"),
+    ("Connection refused", "The mailbox server refused the connection. It may be starting up, or remote login is off"),
+    ("No route to host", "Can't reach the mailbox server. The network is down"),
+    ("Permission denied", "The mailbox server didn't let this computer in. The key is wrong or not registered yet"),
+    (
+        "Host key verification failed",
+        "This computer doesn't know the mailbox server yet. Connect to it once by hand and confirm its fingerprint",
+    ),
+    (
+        "does not appear to be a git repository",
+        "The mailbox server has no such repository. Either the address is wrong or it was moved",
+    ),
+    (
+        "Could not read from remote repository",
+        "Can't reach the mailbox. The network is down, the server is off, or it didn't let this computer in",
+    ),
 )
 
 Channel = namedtuple("Channel", "inbox outbox kind")
@@ -60,9 +74,9 @@ def git(*args, check=True, cwd=None, timeout=60):
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env={**os.environ, **GIT_ENV})
     except subprocess.TimeoutExpired:
-        raise RuntimeError("连接超时")
+        raise RuntimeError("The mailbox server took too long to respond")
     if check and result.returncode != 0:
-        raise RuntimeError(_git_failure(result.stderr or result.stdout) or "git %s 失败" % args[0])
+        raise RuntimeError(_git_failure(result.stderr or result.stdout) or "git %s failed" % args[0])
     return result
 
 
@@ -96,6 +110,7 @@ def _take_servers_version():
         path = os.path.join(box, ".git", name)
         shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else _remove(path)
     git("fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    _take_over_from_before_the_outbox()
     behind = git("rev-parse", "HEAD").stdout != git("rev-parse", "origin/main").stdout
     if behind or git("status", "--porcelain", "--untracked-files=no").stdout:
         git("reset", "-q", "--hard", "origin/main")
@@ -107,6 +122,21 @@ def _take_servers_version():
     for path, text in waiting.items():
         if not os.path.exists(os.path.join(box, path)):
             _write(os.path.join(box, path), text)
+
+
+def _take_over_from_before_the_outbox():
+    """Until 1.7 a message was committed first and pushed later, so there may be questions here that never went out, and
+    taking the server's version would drop them. Looked for once per copy. Questions only: answers are given afresh,
+    under whatever is open by now, and shared turns are old news.
+    """
+    if git("config", "breg.outbox", check=False).returncode == 0:
+        return
+    for path in git("diff", "--name-only", "-z", "--diff-filter=A", "origin/main...HEAD").stdout.split("\0"):
+        if path.startswith("q/"):
+            text = git("show", "HEAD:" + path).stdout
+            outbox.put({path: text}, "ask: " + title_of(os.path.basename(path)))
+            log("Asked before the update but never sent, so it goes out now: %s" % path)
+    git("config", "breg.outbox", "1")
 
 
 def _is_sound():
@@ -124,7 +154,7 @@ def _start_over():
         git("config", key, value, cwd=fresh)
     os.rename(box, broken)
     os.rename(fresh, box)
-    log("本机这份信箱坏了，已经重新取了一份，坏的那份留在 %s" % broken)
+    log("Our copy of the mailbox was broken. Fetched a new one and kept the old one at %s" % broken)
 
 
 def _write(path, text):
@@ -158,7 +188,7 @@ def _hand_over(item, keep):
         deliver()
     except RuntimeError as error:
         if keep:
-            log("先存在本机，连上以后再发：%s（%s）" % (item, error))
+            log("Kept here until the connection is back: %s (%s)" % (item, error))
             return Outcome(WAITING, str(error))
         outbox.remove(item)
         raise
@@ -185,7 +215,7 @@ def deliver():
                 for name in items:
                     outbox.remove(name)
                 return
-        raise RuntimeError("推送没成：" + _git_failure(result.stderr))
+        raise RuntimeError(_git_failure(result.stderr) or "The mailbox server didn't accept it")
 
 
 def remote_refs(peer):
@@ -223,8 +253,13 @@ def read_presence(peer):
 
 
 def new_name(title):
-    slug = re.sub(r"[\s/\\:*?\"<>|#`']+", "", title)[:20] or "无题"
-    return "%s_%s.md" % (time.strftime("%Y%m%d-%H%M%S"), slug)
+    slug = re.sub(r"[\s/\\:*?\"<>|#`'.,;!-]+", "-", title).strip("-")
+    if len(slug) > MAX_TITLE_CHARS:
+        gap = slug.rfind(
+            "-", 0, MAX_TITLE_CHARS + 1
+        )  # don't cut through a word, in languages that put gaps between them
+        slug = slug[: gap if gap > MAX_TITLE_CHARS // 2 else MAX_TITLE_CHARS]
+    return "%s_%s.md" % (time.strftime("%Y%m%d-%H%M%S"), slug or "untitled")
 
 
 def _free_name(title, folder):
@@ -239,7 +274,7 @@ def _free_name(title, folder):
 
 
 def title_of(name):
-    return re.sub(r"^\d{8}-\d{6}_?", "", name[:-3]).strip("_") or "…"
+    return re.sub(r"^\d{8}-\d{6}_?", "", name[:-3]).strip("_").replace("-", " ") or "…"
 
 
 def sent_time(record, name):
@@ -266,14 +301,14 @@ def send(inbox, title, body, kind, about=None, keep=True):
     conversation."""
     config = load_config()
     if not config["connected"]:
-        raise RuntimeError("现在是断开的，先打开连接")
-    label = "问" if inbox == "q" else "旁听"
+        raise RuntimeError("BREG is switched off. Turn the connection on first")
+    label = "ask" if inbox == "q" else "share"
     fields = {"kind": kind, "from": config["me_name"], "to": config["peer_name"], "sent_at": now(), **(about or {})}
     folder = "%s/%s" % (inbox, config["peer"])
     with FileLock("names"):
         name = _free_name(redact(title, config), folder)  # redacted before it's cut short, or half a key gets through
         files = {"%s/%s" % (folder, name): with_record(fields, body, config)}
-        item = outbox.put(files, "%s：%s" % (label, title_of(name)))
+        item = outbox.put(files, "%s: %s" % (label, title_of(name)))
     return name, _hand_over(item, keep)
 
 
@@ -311,7 +346,7 @@ def earlier_exchanges(config, name, asked, channel, scan=60):
 
     Every run starts fresh, so this is what makes a follow-up like "why?" work. A question can refer to anything we
     said lately, comments included. A shared turn only looks back at its own conversation, so we don't repeat
-    ourselves. Only real replies count: no "nothing to add", no failed or skipped runs.
+    ourselves. Only real replies count: no quiet ones, no failed or skipped runs.
     """
     if not config["recall"]["on"]:
         return []
@@ -332,7 +367,7 @@ def earlier_exchanges(config, name, asked, channel, scan=60):
         reply_record, reply = split_record(
             read_text(os.path.join(config["box"], source.outbox, config["side"], old_name))
         )
-        if reply_record.get("model") and reply and not is_quiet(reply):
+        if reply_record.get("model") and reply and not is_quiet(reply_record, reply):
             found.append((max(0, age), source.kind, ask, reply))
     return found[::-1]
 
@@ -347,7 +382,7 @@ def shorten(text, limit):
         return text, 0
     head, tail = limit // 2, limit - limit // 2
     left_out = len(text) - head - tail
-    return "%s\n\n……（中间省略了 %d 字）……\n\n%s" % (text[:head], left_out, text[-tail:]), left_out
+    return "%s\n\n[... %d characters left out here ...]\n\n%s" % (text[:head], left_out, text[-tail:]), left_out
 
 
 def read_text(path, limit=None):
@@ -355,7 +390,7 @@ def read_text(path, limit=None):
     Markdown and could tell the agent things its owner never sees. Say so, or the sender wonders where they went."""
 
     def note(comment):
-        return "（这里有一段看不见的注释，%d 字，没给代理看）" % len(comment.group(1).strip())
+        return "[a hidden comment, %d characters, not shown to the agent]" % len(comment.group(1).strip())
 
     try:
         with open(path, encoding="utf-8", errors="ignore") as file:
@@ -364,9 +399,19 @@ def read_text(path, limit=None):
         return None
 
 
-def is_quiet(reply):
+def is_quiet(record, reply):
     """The agent had nothing to add. No notification, and it isn't passed on to our agent."""
-    return bool(reply) and reply.replace(" ", "").startswith(NOTHING_TO_ADD)
+    return bool(record.get("quiet")) or _in_old_words(reply)
+
+
+def _in_old_words(reply):
+    return (reply or "").replace(" ", "").startswith(OLD_NOTHING_TO_ADD)
+
+
+def quiet_reply(asked, words):
+    """The body of a quiet reply: `words`, unless the version that asked only knows the old phrase."""
+    version = [int(number) for number in re.findall(r"\d+", str(asked.get("breg") or 0))[:2]]
+    return words if version >= QUIET_SINCE else OLD_NOTHING_TO_ADD
 
 
 # ---------- Exchanges for the UI ----------
@@ -394,7 +439,8 @@ def conversations(config, limit=30, scan=200):
         key = "%s/%s/%s" % (channel.outbox, owner, name)
         reply_text = read_text(os.path.join(config["box"], key), MAX_SHOWN_CHARS)
         reply_record, reply = split_record(reply_text) if reply_text else ({}, None)
-        quiet = is_quiet(reply)
+        quiet = is_quiet(reply_record, reply)
+        reply = NOTHING_TO_ADD if _in_old_words(reply) else reply
         is_new = direction == "out" and bool(reply) and not quiet and key not in seen
         unread += is_new
         if len(items) < limit:

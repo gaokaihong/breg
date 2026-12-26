@@ -80,7 +80,7 @@ def scan(config, places):
         root = real(place)
         files = _find([root] + [tree["path"] for tree in worktrees(root)])
         index[place] = {"at": int(time.time()), "files": files[:MAX_LISTED]}
-        log("在 %s 里找到 %d 个像钥匙的文件" % (place, len(files)))
+        log("%s: %d files look like keys" % (place, len(files)))
     write_json(run_path("keyfiles.json"), index)
     _cache.update(index=index)
 

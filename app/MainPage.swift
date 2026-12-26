@@ -13,12 +13,12 @@ struct RootView: View {
                 switch page {
                 case .main: MainPage(store: store, page: $page)
                 case .settings:
-                    SubPage(store: store, title: store.t("设置", "Settings"), back: { page = .main }) {
+                    SubPage(store: store, title: store.t("Settings"), back: { page = .main }) {
                         SettingsPage(store: store, page: $page)
                     }
                 case .access(let fromSettings):
                     SubPage(
-                        store: store, title: store.t("开放范围", "What's open"),
+                        store: store, title: store.t("What's open"),
                         back: { page = fromSettings ? .settings : .main }
                     ) { AccessPage(store: store, page: $page, fromSettings: fromSettings) }
                 case .place(let path, let fromSettings):
@@ -27,7 +27,7 @@ struct RootView: View {
                         back: { page = .access(fromSettings: fromSettings) }
                     ) { PlacePage(store: store, page: $page, path: path, fromSettings: fromSettings) }
                 case .all:
-                    SubPage(store: store, title: store.t("往来记录", "History"), back: { page = .main }) {
+                    SubPage(store: store, title: store.t("History"), back: { page = .main }) {
                         HistoryPage(store: store, page: $page)
                     }
                 case .thread(let id):
@@ -69,7 +69,7 @@ struct MainPage: View {
             Group {
                 ask
                 VStack(alignment: .leading, spacing: ui(6)) {
-                    SectionTitle(text: store.t("\(store.peer) 的代理什么时候开口", "When \(store.peer)'s agent speaks up"))
+                    SectionTitle(text: store.t("When \(store.peer)'s agent speaks up"))
                     modes
                 }
                 if !store.threads.isEmpty {
@@ -90,8 +90,8 @@ struct MainPage: View {
                 VStack(alignment: .leading, spacing: ui(2)) {
                     Text(
                         store.on
-                            ? (warn ? store.t("连不上信箱", "Can't reach mailbox") : store.t("已连接", "Connected"))
-                            : store.t("已断开", "Disconnected")
+                            ? (warn ? store.t("Can't reach mailbox") : store.t("Connected"))
+                            : store.t("Disconnected")
                     ).font(.system(size: pt(14), weight: .semibold))
                     HStack(alignment: .firstTextBaseline, spacing: ui(6)) {
                         if store.link == "ok" { PresenceDot(isOnline: store.peerStatus == .online) }
@@ -100,7 +100,7 @@ struct MainPage: View {
                     }
                 }
                 Spacer(minLength: ui(4))
-                Toggle(store.t("连接", "Connection"), isOn: store.bind("connected", true)).toggleStyle(
+                Toggle(store.t("Connection"), isOn: store.bind("connected", true)).toggleStyle(
                     SwitchStyle(big: true))
             }
         }
@@ -115,13 +115,13 @@ struct MainPage: View {
     }
     var status: (String, Bool) {
         switch store.link {
-        case "off": return (store.t("不收、不发、不旁听", "Nothing is sent, received or shared"), false)
-        case "stopped": return (store.t("后台程序没在跑，请重新打开挂件", "Background helper isn't running"), true)
-        case "error": return (store.state["error"] as? String ?? "", true)
-        case "connecting": return (store.t("正在连接…", "Connecting…"), false)
+        case "off": return (store.t("Nothing is sent, received or shared"), false)
+        case "stopped": return (store.t("The background service isn't running. Reopen the app"), true)
+        case "error": return (store.said(store.state["error"] as? String ?? ""), true)
+        case "connecting": return (store.t("Connecting…"), false)
         default:
             if let w = store.working, let t = w["title"] as? String {
-                return (store.t("正在回 \(store.peer)：\(t)", "Replying to \(store.peer): \(t)"), false)
+                return (store.t("Replying to \(store.peer): \(t)"), false)
             }
             return (store.peerStatusText, false)
         }
@@ -135,10 +135,7 @@ struct MainPage: View {
             // Said before sending: a peer on an older version cuts off the rest and doesn't say so
             if askLength > Self.maxAsk {
                 Text(
-                    store.t(
-                        "有 \(askLength) 字，超过 \(Self.maxAsk) 字，\(store.peer) 那边的代理看不全。最好删短再发。",
-                        "\(askLength) characters, over \(Self.maxAsk): \(store.peer)'s agent won't see all of it. Shorten it if you can."
-                    )
+                    store.t("\(askLength) characters, over \(Self.maxAsk): \(store.peer)'s agent won't see all of it. Shorten it if you can.")
                 ).font(.system(size: pt(11))).foregroundStyle(Palette.signalText)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, ui(4))
             }
@@ -146,13 +143,13 @@ struct MainPage: View {
     }
     var askField: some View {
         HStack(spacing: ui(6)) {
-            TextField(store.t("问 \(store.peer) 那一侧一句", "Ask \(store.peer)'s side"), text: $q, axis: .vertical)
+            TextField(store.t("Ask \(store.peer)'s side"), text: $q, axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: pt(13))).lineLimit(1...5).onSubmit(send)
             Button(action: send) {
                 Image(systemName: sending ? "ellipsis" : "arrow.up").font(.system(size: pt(12), weight: .bold))
                     .foregroundStyle(empty ? Color.secondary : Palette.onAccent).frame(width: ui(24), height: ui(24))
                     .background(Circle().fill(empty ? Palette.well : Palette.accent))
-            }.buttonStyle(.plain).disabled(empty || sending).accessibilityLabel(store.t("发送", "Send"))
+            }.buttonStyle(.plain).disabled(empty || sending).accessibilityLabel(store.t("Send"))
         }
         .padding(.leading, ui(12)).padding(.trailing, ui(7)).padding(.vertical, ui(7))
         .background(RoundedRectangle(cornerRadius: ui(12), style: .continuous).fill(Palette.card))
@@ -168,7 +165,7 @@ struct MainPage: View {
             if ok {
                 q = ""
                 store.poke()
-                let sent = store.t("已发出，回答到了会亮起圆点", "Sent. A dot appears when the answer arrives")
+                let sent = store.t("Sent. A dot appears when the answer arrives")
                 store.say(m.hasSuffix(".md") ? sent : m)  // otherwise it's waiting here for the network, and says so
             } else {
                 store.say(m)
@@ -178,13 +175,13 @@ struct MainPage: View {
     var modes: some View {
         Card(pad: 5) {
             VStack(spacing: ui(2)) {
-                opt("ask", "hand.raised", store.t("我问了才说", "Only when I ask"), store.t("平时不打扰", "Quiet otherwise"))
+                opt("ask", "hand.raised", store.t("Only when I ask"), store.t("Quiet otherwise"))
                 opt(
-                    "before", "bolt", store.t("我一发话就说", "As soon as I send"), store.t("和我的代理同时开工", "With my agent")
+                    "before", "bolt", store.t("As soon as I send"), store.t("With my agent")
                 )
                 opt(
-                    "after", "checkmark.bubble", store.t("等我的代理答完再说", "After my agent replies"),
-                    store.t("看完整一轮再评", "Full turn"))
+                    "after", "checkmark.bubble", store.t("After my agent replies"),
+                    store.t("Full turn"))
                 AccessLink(store: store) { page = .access(fromSettings: false) }.padding(.horizontal, ui(9))
             }
         }
@@ -213,9 +210,9 @@ struct MainPage: View {
     }
     var recentHead: some View {
         HStack {
-            SectionTitle(text: store.t("最近往来", "Recent"))
+            SectionTitle(text: store.t("Recent"))
             Spacer()
-            Button(store.t("全部", "See all")) { page = .all }.buttonStyle(.plain).font(.system(size: pt(11)))
+            Button(store.t("See all")) { page = .all }.buttonStyle(.plain).font(.system(size: pt(11)))
                 .foregroundStyle(Palette.onBase).padding(.trailing, ui(4))
         }
     }
@@ -231,10 +228,7 @@ struct MainPage: View {
     var foot: some View {
         HStack(spacing: ui(4)) {
             Text(
-                store.t(
-                    "今天替 \(store.peer) 答 \(store.used("answer"))/\(store.int("caps.answer", 40))，评 \(store.used("reflect"))/\(store.int("caps.reflect", 80))",
-                    "Today for \(store.peer): \(store.used("answer"))/\(store.int("caps.answer", 40)) answers, \(store.used("reflect"))/\(store.int("caps.reflect", 80)) comments"
-                )
+                store.t("Today for \(store.peer): \(store.used("answer"))/\(store.int("caps.answer", 40)) answers, \(store.used("reflect"))/\(store.int("caps.reflect", 80)) comments")
             )
             .font(.system(size: pt(11)).monospacedDigit()).foregroundStyle(Palette.onBase)
             Spacer()
@@ -249,7 +243,7 @@ struct MainPage: View {
                         Circle().fill(Palette.signal).frame(width: ui(7), height: ui(7)).offset(x: -3, y: 3)
                     }
                 }
-            }.buttonStyle(HoverButtonStyle()).accessibilityLabel(store.t("设置", "Settings"))
+            }.buttonStyle(HoverButtonStyle()).accessibilityLabel(store.t("Settings"))
         }.padding(.leading, ui(4))
     }
 }
@@ -262,7 +256,7 @@ struct AccessLink: View {
         let (summary, needsAttention) = store.accessSummary
         Button(action: open) {
             HStack {
-                Text(store.t("开放范围", "What's open")).font(.system(size: pt(13)))
+                Text(store.t("What's open")).font(.system(size: pt(13)))
                 Spacer()
                 Text(summary).font(.system(size: pt(12))).foregroundStyle(
                     needsAttention ? Palette.signalText : .secondary)
@@ -309,15 +303,15 @@ struct ConversationRow: View {
         if t.out {
             return t.kind == "reflect"
                 ? (t.answered
-                    ? store.t("\(store.peer) 那一侧的评论", "Comment from \(store.peer)'s side")
-                    : store.t("送去旁听", "Shared with \(store.peer)"))
+                    ? store.t("Comment from \(store.peer)'s side")
+                    : store.t("Shared with \(store.peer)"))
                 : (t.answered
-                    ? store.t("\(store.peer) 那一侧的回答", "Answer from \(store.peer)'s side")
-                    : store.t("我问的，还没回", "I asked, no answer yet"))
+                    ? store.t("Answer from \(store.peer)'s side")
+                    : store.t("I asked, no answer yet"))
         }
         return t.kind == "reflect"
-            ? store.t("我方评了 \(store.peer) 一条", "My side commented for \(store.peer)")
-            : store.t("\(store.peer) 问我方", "\(store.peer) asked my side")
+            ? store.t("My side commented for \(store.peer)")
+            : store.t("\(store.peer) asked my side")
     }
     var snippet: String {
         let src = t.answered && t.out ? t.reply : (t.ask.isEmpty ? t.title : t.ask)

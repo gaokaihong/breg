@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Installs BREG. Each person runs this once on their own Mac; later updates are one click in settings.
+# Installs BREG on macOS. Each side runs this once on its own computer; later updates are one click in settings.
 #
 #   ./install.sh --me Ann --peer Bob --mailbox git@host:mailbox.git --agent claude --workdir ~/work
 #   ./install.sh --update      switch to the version already fetched (what the Update button runs)
@@ -23,7 +23,7 @@ while (( $# )); do
     --agent) agent=$2; shift 2 ;;
     --workdir) workdir="${2:A}"; shift 2 ;;
     --update) update=1; shift ;;
-    *) echo "不认识的参数：$1"; exit 1 ;;
+    *) echo "Unknown option: $1"; exit 1 ;;
   esac
 done
 
@@ -37,10 +37,10 @@ if [[ -z "$update" ]]; then
   [[ -d "$home_dir/box/.git" ]] || git clone -q "$mailbox" "$home_dir/box"
   git -C "$home_dir/box" config user.name "$me"
   git -C "$home_dir/box" config user.email "${me:l}@breg.local"
-  # An empty repo has no main branch, so seed it with an empty commit. If the peer got there first, the next
-  # rebase sorts it out
+  # An empty repo has no main branch, so seed it with an empty commit. If the peer got there first, the daemon takes
+  # theirs on its first check
   if [[ -z "$(git ls-remote "$mailbox" refs/heads/main)" ]]; then
-    git -C "$home_dir/box" commit -q --allow-empty -m "建信箱"
+    git -C "$home_dir/box" commit -q --allow-empty -m "Set up the mailbox"
     git -C "$home_dir/box" push -q origin HEAD:main || true
   fi
   # Keep a separate source checkout; settings uses it to look for updates
@@ -120,7 +120,7 @@ if [[ -n "$update" && -d "$previous/core" && -d "$previous/BREG.app" ]] && ! is_
   mv "$previous/BREG.app" "$HOME/Applications/"
   print -r -- "{\"news\": [], \"at\": $(date +%s), \"failed\": \"${version:-?}\"}" > "$home_dir/run/update.json"
   start_all
-  echo "新版本没有起来，已经退回原来的版本。"
+  echo "The new version didn't start, so the previous one was put back."
   exit 1
 fi
-echo "装好了。屏幕右上角会出现 BREG 的图标，以后开机自己起来。"
+echo "Done. The BREG icon is in the menu bar now, and will be there every time you log in."
