@@ -163,6 +163,7 @@ def _collect_comments(config, session):
     """Comments on this conversation that have arrived but our agent hasn't seen yet."""
     path = run_path("given.json")
     given, comments = set(read_json(path, [])), []
+    used = 0
     for name, owner in read_json(run_path("sent.json"), {}).items():
         if owner != session or name in given:
             continue
@@ -172,9 +173,10 @@ def _collect_comments(config, session):
         record, reply = split_record(text)
         # Only what an agent actually said. "Couldn't comment" or "hit the daily cap" is for the app, not our agent
         if record.get("model") and not is_quiet(record, reply):
-            if comments and len(BETWEEN.join([*comments, reply])) > MAX_COMMENTS_CHARS:
+            if comments and used + len(reply) > MAX_COMMENTS_CHARS:
                 break  # the rest comes with the next turn
             comments.append(reply)
+            used += len(reply) + len(BETWEEN)  # reserve the separator before the next comment
         given.add(name)
     write_json(path, sorted(given)[-KEEP_RECORDS:])
     return shorten(BETWEEN.join(comments), MAX_COMMENTS_CHARS)[0]
