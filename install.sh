@@ -34,14 +34,31 @@ if [[ -z "$update" ]]; then
     sed -n '2,10p' "$0" | cut -c3-
     exit 1
   fi
-  [[ -d "$home_dir/box/.git" ]] || git clone -q "$mailbox" "$home_dir/box"
-  git -C "$home_dir/box" config user.name "$me"
-  git -C "$home_dir/box" config user.email "${me:l}@breg.local"
-  # An empty repo has no main branch, so seed it with an empty commit. If the peer got there first, the daemon takes
-  # theirs on its first check
-  if [[ -z "$(git ls-remote "$mailbox" refs/heads/main)" ]]; then
-    git -C "$home_dir/box" commit -q --allow-empty -m "Set up the mailbox"
-    git -C "$home_dir/box" push -q origin HEAD:main || true
+  box="$home_dir/box"
+  # A repair keeps its settings and its mailbox. Never change the alias or push local commits from it.
+  if [[ ! -d "$box/.git" || ! -f "$home_dir/config.json" ]]; then
+    if [[ -d "$box/.git" ]]; then
+      # An interrupted first install can leave a clone but no settings. Don't silently pair it with another box.
+      address=$(git -C "$box" config --get remote.origin.url)
+      if [[ "$address" != "$mailbox" && ( ! -e "$mailbox" || "$address" != "${mailbox:A}" ) ]]; then
+        echo "A different mailbox is already here. Check the address before installing." >&2
+        exit 1
+      fi
+    else
+      git clone -q -- "$mailbox" "$box"
+    fi
+    git -C "$box" config user.name "$me"
+    git -C "$box" config user.email "${me:l}@breg.local"
+    main=$(git -C "$box" ls-remote origin refs/heads/main)
+    if [[ -z "$main" ]]; then
+      # An existing checkout might contain unpublished work. Only seed an empty tree.
+      tree=$(git -C "$box" mktree </dev/null)
+      first=$(git -C "$box" commit-tree "$tree" -m "Set up the mailbox")
+      git -C "$box" rev-parse --verify -q HEAD >/dev/null || git -C "$box" update-ref HEAD "$first" ""
+      # A racing peer can win. A failed push without a main branch leaves a mailbox nobody can poll.
+      git -C "$box" push -q origin "${first}:refs/heads/main" ||
+        git -C "$box" ls-remote --exit-code origin refs/heads/main >/dev/null
+    fi
   fi
   # Keep a separate source checkout; settings uses it to look for updates
   origin=$(git -C "$source_dir" remote get-url origin)
