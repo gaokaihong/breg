@@ -132,8 +132,11 @@ def _take_servers_version():
         path = os.path.join(box, ".git", name)
         shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else _remove(path)
     git("fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
-    _take_over_from_before_the_outbox()
-    behind = git("rev-parse", "HEAD").stdout != git("rev-parse", "origin/main").stdout
+    # A clone may have no first commit locally when the server's default branch isn't main.
+    head = git("rev-parse", "--verify", "-q", "HEAD", check=False)
+    behind = head.stdout != git("rev-parse", "origin/main").stdout
+    if behind and head.returncode == 0:
+        _take_over_from_before_the_outbox(head.stdout.strip())
     if behind or git("status", "--porcelain", "--untracked-files=no").stdout:
         git("reset", "-q", "--hard", "origin/main")
     # Half-written files would count as answers
@@ -160,20 +163,41 @@ def _with_row(path, row):
     return table if row in table.split("\n") else table + "\n" + row
 
 
-def _take_over_from_before_the_outbox():
-    """Until 1.7 a message was committed first and pushed later, so there may be questions here that never went out, and
-    taking the server's version would drop them. Looked for once per copy. Questions only: answers are given afresh,
-    under whatever is open by now, and shared turns are old news.
+def _take_over_from_before_the_outbox(head):
+    """1.6 can leave local commits, even after a downgrade. Keep our unsent questions and milestone rows.
+    Answer again under today's permission instead of replaying old replies. Shared turns are old news.
     """
-    if git("config", "breg.outbox", check=False).returncode == 0:
+    common = git("merge-base", "origin/main", head, check=False)
+    if common.returncode not in (0, 1):
+        raise RuntimeError(_git_failure(common.stderr))
+    # Both sides can seed an empty mailbox independently. In that case compare their trees directly.
+    start = common.stdout.strip() or "origin/main"
+    if start == head:
         return
-    # Compared directly, not from where the two parted: if both sides set up an empty mailbox at once, they never met
-    for path in git("diff", "--name-only", "-z", "--diff-filter=A", "origin/main", "HEAD").stdout.split("\0"):
-        if path.startswith("q/"):
-            text = git("show", "HEAD:" + path).stdout
+    config = load_config()
+    folder = "q/" + config["peer"] + "/"
+    pending = outbox.items().values()
+
+    def added_since(base):
+        # Comparing only with the server would also repost questions it has deliberately removed.
+        paths = git("diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", base, head, "--", folder)
+        return set(paths.stdout.split("\0")) - {""}
+
+    added = added_since(start)
+    if added and start != "origin/main":
+        added &= added_since("origin/main")
+    for path in sorted(added):
+        if not any(path in item["files"] for item in pending):
+            text = git("show", head + ":" + path).stdout
             outbox.put({path: text}, "ask: " + title_of(os.path.basename(path)))
             log("Asked before the update but never sent, so it goes out now: %s" % path)
-    git("config", "breg.outbox", "1")
+
+    changes = git("diff", "--no-color", "--unified=0", start, head, "--", MILESTONES)
+    for line in changes.stdout.splitlines():
+        if line.startswith("+| ") and line.split(" | ", 2)[1:2] == [config["side"]]:
+            row = line[1:]
+            if not any(item["files"].get(MILESTONES) == row for item in pending):
+                outbox.put({MILESTONES: row}, "milestone: " + row.split(" | ", 2)[-1][:40])
 
 
 def _is_sound():

@@ -759,6 +759,56 @@ class BregTest(unittest.TestCase):
                 self.bob.respond()
                 self.assertEqual(len(self.ann.files("a/bob")), i)
 
+    def test_upgrading_again_recovers_only_local_work_from_the_older_version(self):
+        """A downgrade can leave new local commits in a copy the newer version has already handled."""
+        self.ann.python(self.DELIVER)
+        git = ["git", "-C", self.ann.box]
+        for file, text in (
+            ("q/bob/20261221-101010_again.md", "written after downgrading"),
+            ("milestones.md", "# Milestones\n\n| 2026-12-21 | ann | the new row |"),
+        ):
+            path = os.path.join(self.ann.box, file)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text + "\n")
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-qm", "local only"], check=True)
+        self.bob.run("milestone", "meanwhile")
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.files("q/bob"), ["20261221-101010_again.md"])
+        table = self.bob.read(".")
+        self.assertIn("meanwhile", table)
+        self.assertEqual(table.count("the new row"), 1)
+
+    def test_upgrade_keeps_a_milestone_that_never_reached_the_server(self):
+        self.ann.python("""
+from breglib import mailbox as m
+m._write(m.load_config()["box"] + "/milestones.md", "| 2026-12-21 | ann | still here |")
+m.git("add", "milestones.md")
+m.git("commit", "-qm", "offline")
+m.deliver()
+""")
+        self.assertIn("milestones.md", self.bob.files("."))
+        self.assertIn("still here", self.bob.read("."))
+
+    def test_upgrade_does_not_repost_a_deleted_question(self):
+        self.bob.run("ask", "This was delivered")
+        self.assertEqual(len(self.ann.files("q/ann")), 1)
+        git = ["git", "-C", self.bob.box]
+        subprocess.run([*git, "rm", "-qr", "q/ann"], check=True)
+        subprocess.run([*git, "commit", "-qm", "removed"], check=True)
+        subprocess.run([*git, "push", "-q", "origin", "HEAD:main"], check=True)
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.files("q/ann"), [])
+
+    def test_a_mailbox_whose_default_branch_is_unborn(self):
+        remote = os.path.join(self.temp.name, "mailbox.git")
+        subprocess.run(["git", "-C", remote, "symbolic-ref", "HEAD", "refs/heads/other"], check=True)
+        fresh = Side(self.temp.name, "fresh", "bob", remote)
+        self.assertEqual(fresh.python(self.CHECK), "ok")
+        self.assertEqual(fresh.run("ask", "From a fresh mailbox").returncode, 0)
+        self.assertEqual(len(self.bob.files("q/bob")), 1)
+
     def test_a_question_left_over_from_before_the_outbox_still_goes_out(self):
         """1.6.1 committed first and pushed later. Updating while offline must not lose what was asked."""
         for path in ("q/bob/20260101-010000_old.md", "a/ann/20260101-010000_answer.md"):
