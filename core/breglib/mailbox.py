@@ -266,12 +266,30 @@ def deliver():
             # Nothing to commit means an earlier push got through and we just never heard back
             if git("diff", "--cached", "--quiet", check=False).returncode != 0:
                 git("commit", "-q", "-m", "\n".join(item["message"] for item in items.values()))
+                withdrawn = outbox.drop_what_is_no_longer_allowed()
+                withdrawn.intersection_update(path for item in items.values() for path in item["files"])
+                if withdrawn:
+                    # This could be the last attempt. Restore just these paths while the commit still
+                    # tracks them, or the abandoned draft would hide the question until the next fetch.
+                    try:
+                        git(
+                            "--literal-pathspecs",
+                            "restore",
+                            "--source=origin/main",
+                            "--staged",
+                            "--worktree",
+                            "--",
+                            *withdrawn,
+                        )
+                    finally:
+                        git("reset", "-q", "--mixed", "origin/main")
+                    continue
                 result = git("push", "-q", "origin", "HEAD:main", check=False)
             if not result or result.returncode == 0:
                 for name in items:
                     outbox.remove(name)
                 return
-        raise RuntimeError(_git_failure(result.stderr) or "The mailbox server didn't accept it")
+        raise RuntimeError((_git_failure(result.stderr) if result else "") or "The mailbox server didn't accept it")
 
 
 def remote_refs(peer):
