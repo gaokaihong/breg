@@ -1508,11 +1508,14 @@ assert sorted((row["id"], row["place"], row["shared"]) for row in rows) == sorte
             self.prompt(self.ann, text)
             payload = {"session_id": "s1", "last_assistant_message": "Re: " + text[:6], "transcript_path": transcript}
             self.ann.run("hook-stop-send", payload=payload)
-            time.sleep(1)  # filenames have one-second resolution
         names = self.ann.files("r/bob")
         self.assertEqual(len(names), 2, names)
-        self.assertNotIn("internal note", self.ann.read("r/bob"))
-        self.assertIn("I typed this", self.ann.read("r/bob"))
+        # Same-second suffixes need not sort in delivery order. Check both copies of the typed prompt.
+        for name in names:
+            with open(os.path.join(self.ann.box, "r/bob", name), encoding="utf-8") as file:
+                shared = file.read()
+            self.assertNotIn("internal note", shared)
+            self.assertIn("I typed this", shared)
 
     def test_time_limits_hold_when_the_agent_is_behind_a_launcher(self):
         launcher = os.path.join(self.bob.home, "launcher")
