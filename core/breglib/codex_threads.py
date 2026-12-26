@@ -37,10 +37,15 @@ class AppServer:
         self._timer.daemon = True
 
     def __enter__(self):
-        self._timer.start()
-        self.call("initialize", clientInfo={"name": "breg", "version": "1"})
-        self._write({"method": "initialized"})
-        return self
+        try:
+            self._timer.start()
+            self.call("initialize", clientInfo={"name": "breg", "version": "1"})
+            self._write({"method": "initialized"})
+            return self
+        except BaseException:
+            # A failed __enter__ gets no automatic __exit__. Don't leave the helper until its timer fires.
+            self.__exit__()
+            raise
 
     def __exit__(self, *_):
         self._timer.cancel()

@@ -813,6 +813,34 @@ print(agent.ask_agent(kind, "turn", 1, load_config(), lambda: True)[0])
             self.assertIn(said, self.bob.python(ASK_AND_SAY_WHY), version)
         self.assertEqual(self.bob.calls(), [])
 
+    def _check_index_client(self, fail):
+        self.bob.python(
+            """
+from unittest.mock import Mock
+from breglib import codex_threads as c
+child, timer, fail = Mock(), Mock(), %r
+c.process.start = Mock(return_value=child)
+c.process.stop = Mock()
+c.threading.Timer = Mock(return_value=timer)
+child.stdout = ['{"id": 1, "error": "unavailable"}' if fail else '{"id": 1, "result": {}}']
+try:
+    with c.AppServer("/unused", 5):
+        assert not fail
+except RuntimeError as failure:
+    assert fail and "unavailable" in str(failure)
+timer.start.assert_called_once()
+timer.cancel.assert_called_once()
+c.process.stop.assert_called_once_with(child)
+"""
+            % fail
+        )
+
+    def test_codex_index_client_closes_after_its_reply(self):
+        self._check_index_client(False)
+
+    def test_codex_index_client_closes_if_initialization_fails(self):
+        self._check_index_client(True)
+
     def test_codex_exports_hold_only_what_is_open_now(self):
         """The lock works per folder, so an export that stays behind would still be readable."""
         ours, other = self.bob.item(CHINESE[:2]), self.bob.item(CHINESE[2:4], on=False)
