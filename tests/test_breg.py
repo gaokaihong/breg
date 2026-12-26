@@ -608,7 +608,7 @@ hooks.on_stop(json.loads(saved))
         closed = [".git/objects/ab/cdef", "inside/.git/objects/pack/x.pack", ".git/modules/sub/objects/ab/cdef"]
         closed += [".git/HEAD", ".git/index", ".git/logs/HEAD", ".git/config", ".git/lfs/objects/ab/cd/abcd"]
         closed += ["old.git/config", "old.git/objects/ab/cdef", ".bare/packed-refs", "any/objects/pack/x.pack"]
-        closed += [".hg/store/data", ".svn/pristine/ab/x", ".jj/repo/store/x"]
+        closed += [".hg/store/data", ".svn/pristine/ab/x", ".jj/repo/store/x", ".git/fixture.key"]
         plain = ["git/a.txt", "git.md", "digit/a.txt", "objects/a.txt", "objects/face/a.txt", ".gitignore"]
         for name in closed + plain:
             path = os.path.join(self.bob.work, name)
@@ -620,6 +620,7 @@ hooks.on_stop(json.loads(saved))
     def test_git_history_is_closed(self):
         """Or a closed folder and a deleted .env could be dug out with "git show"."""
         closed, plain = self.versions()
+        self.bob.set(unlocked=[closed[-1]])  # even if an older release listed the key
         self.assertEqual(self.read_as_agent(*closed), [False] * len(closed))
         self.assertEqual(self.read_as_agent(*plain), [True] * len(plain))
 
@@ -1244,6 +1245,30 @@ assert redact(token + " " + password + " cross-boundary", c) == "[redacted] [red
         self.assertEqual(
             self.bob.python(code % text), "production uses [redacted], the cache is redis://app:[redacted]@cache"
         )
+
+    def test_key_exceptions_do_not_reopen_version_storage(self):
+        result = self.bob.python("""
+from pathlib import Path
+from breglib import keyfiles as k
+from breglib.access import reach
+from breglib.config import load_config, run_path, write_json
+c = load_config()
+root = c["access"][0]["path"]
+names = ["src/.env", "src/objects/face/a.key", ".git/private.key", "old.git/auth.json",
+         ".bare/.env", "other/objects/pack/a.key", "other/objects/0a/b.key"]
+paths = [Path(root, name) for name in names]
+for path in paths:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("only a fixture")
+c["unlocked"] = list(map(str, paths))
+write_json(run_path("keyfiles.json"), {root: {"files": c["unlocked"], "at": 0}})
+expected = sorted(c["unlocked"][:2])
+print(k.key_files(root) == expected)
+k.scan(c, [root])
+print(k.key_files(root) == expected)
+print(k.unlocked_files(c, reach(c)) == expected)
+""")
+        self.assertEqual(result.splitlines(), ["True"] * 3)
 
     def test_the_list_of_key_files_covers_worktrees_and_keeps_up(self):
         repo, tree = self.bob.folder("repo"), os.path.join(os.path.realpath(self.bob.home), "tree")

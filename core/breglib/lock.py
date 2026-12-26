@@ -23,7 +23,7 @@ import tempfile
 
 from breglib import process
 from breglib.config import read_json, run_path
-from breglib.keyfiles import NAMES
+from breglib.keyfiles import NAMES, VERSIONS
 
 SANDBOX = "/usr/bin/sandbox-exec"
 SYSTEM_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -46,12 +46,6 @@ RENEWAL = {
 
 # Where macOS keeps each user's caches. Checking a server's certificate writes there
 CACHES = "/private/var/folders"
-
-# Git keeps every version of every file, so with its folder readable a closed folder or a deleted .env can still be dug
-# out with "git show". File names, commit titles and server addresses are in there as well, so all of it is closed. The
-# last two are what Git's storage looks like from the inside, for wherever it isn't called .git: bare repositories, or
-# large files kept apart. Which branch we're on is the one thing worth knowing, and BREG tells the agent that itself.
-VERSIONS = ["*.git", ".bare", ".hg", ".svn", ".jj", "objects/pack", "objects/[0-9a-f][0-9a-f]"]
 
 # Codex features that bypass the sandbox or pull in outside content
 CODEX_OFF = ["apps", "plugins", "memories", "computer_use", "browser_use", "browser_use_external", "in_app_browser"]
