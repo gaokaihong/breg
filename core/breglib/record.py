@@ -82,13 +82,17 @@ def split_reply(text):
 
 def describe_turn(payload, harness):
     """From the hook payload, work out which conversation, project and model this turn belongs to."""
-    tail = _transcript_tail(payload.get("transcript_path"))
-    models = re.findall(r'"model":\s*"([^"<]+)"', tail)
+    model = payload.get("model")
+    tail = None
+    if not model:
+        tail = _transcript_tail(payload.get("transcript_path"))
+        models = re.findall(r'"model":\s*"([^"<]+)"', tail)
+        model = models[-1] if models else ""
     return {
         "conversation": conversation_title(payload, harness, tail),
         "project": os.path.basename((payload.get("cwd") or "").rstrip("/")),
         "agent": harness,
-        "model": payload.get("model") or (models[-1] if models else ""),
+        "model": model,
         "session": str(payload.get("session_id") or ""),
         "turn": str(payload.get("turn_id") or payload.get("prompt_id") or ""),
     }
@@ -98,10 +102,12 @@ def was_automatic(payload, prompt):
     """Whether this prompt came from a schedule or another session. It reads like the user's own words, but Claude
     Code marks the source in the transcript."""
     start = json.dumps(prompt[:40], ensure_ascii=False)[1:-1]
-    lines = _transcript_tail(payload.get("transcript_path")).splitlines()
-    sources = [re.search(r'"promptSource":\s*"(\w+)"', line) for line in lines if start in line]
-    found = [source.group(1) for source in sources if source]
-    return bool(found) and found[-1] == "system"
+    for line in reversed(_transcript_tail(payload.get("transcript_path")).splitlines()):
+        if start in line:
+            source = re.search(r'"promptSource":\s*"(\w+)"', line)
+            if source:
+                return source.group(1) == "system"
+    return False
 
 
 def conversation_title(payload, harness, tail=None):

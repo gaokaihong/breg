@@ -28,8 +28,14 @@ def put(files, message, allowed=None, until=None):
 
 def items():
     """{id: item}, oldest first."""
-    names = sorted(name[:-5] for name in os.listdir(_folder()) if name.endswith(".json"))
-    return {name: item for name, item in ((name, read_json(_path(name), None)) for name in names) if item}
+    folder = _folder()
+    files = ((name[:-5], name) for name in os.listdir(folder) if name.endswith(".json"))
+    waiting = {}
+    for item_id, name in sorted(files):
+        item = read_json(os.path.join(folder, name), None)
+        if item:
+            waiting[item_id] = item
+    return waiting
 
 
 def paths():

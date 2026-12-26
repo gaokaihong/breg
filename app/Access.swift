@@ -8,14 +8,14 @@ struct Place {
         var name: String { (path as NSString).lastPathComponent }
         var shortPath: String { (path as NSString).abbreviatingWithTildeInPath }
     }
-    let path, url, note, tags: String
+    let path, url, tags: String
     let isOn, isRepository: Bool
     let worktrees: [Worktree]
     let warning: String?
 
     var isCloud: Bool { !url.isEmpty }
     var name: String { (path as NSString).lastPathComponent }
-    var shortPath: String { (path as NSString).abbreviatingWithTildeInPath }
+    var note: String { isCloud ? url : (path as NSString).abbreviatingWithTildeInPath }
     var icon: String { isCloud ? "cloud" : isRepository ? "arrow.triangle.branch" : "folder" }
 }
 
@@ -32,16 +32,21 @@ extension Store {
     /// deeper.
     var topPlaces: [Place] {
         let described = state["access"] as? JSON ?? [:]
-        return items.filter { !isInnerClosed($0) }.map { item in
+        let entries = items
+        let prefixes = entries.map { path($0) + "/" }
+        let worktrees = described.values.flatMap { ($0 as? JSON)?["worktrees"] as? [JSON] ?? [] }
+        let linked = Set(worktrees.compactMap { $0["path"] as? String })
+        return entries.compactMap { item in
             let path = path(item)
+            if !flag(item, "on"), linked.contains(path) || prefixes.contains(where: { path.hasPrefix($0) }) {
+                return nil
+            }
             let info = described[path] as? JSON ?? [:]
             let trees = (info["worktrees"] as? [JSON] ?? []).map {
                 Place.Worktree(path: $0["path"] as? String ?? "", branch: $0["branch"] as? String ?? "")
             }
-            let url = item["url"] as? String ?? ""
             return Place(
-                path: path, url: url, note: url.isEmpty ? (path as NSString).abbreviatingWithTildeInPath : url,
-                tags: tags(item, trees.count), isOn: flag(item, "on"),
+                path: path, url: item["url"] as? String ?? "", tags: tags(item, trees.count), isOn: flag(item, "on"),
                 isRepository: flag(info, "repo"), worktrees: trees, warning: warning(item, info))
         }
     }
@@ -63,21 +68,14 @@ extension Store {
         }
         return flag(info, "broad") ? t("Very broad: includes all your files") : nil
     }
-    private func isInnerClosed(_ item: JSON) -> Bool {
-        if flag(item, "on") { return false }
-        let mine = path(item)
-        let trees = (state["access"] as? JSON ?? [:]).values.flatMap { ($0 as? JSON)?["worktrees"] as? [JSON] ?? [] }
-        return items.contains { mine.hasPrefix(path($0) + "/") } || trees.contains { $0["path"] as? String == mine }
-    }
 
     var recentPlaces: [Place] {
         let chosen = Set(items.map(path))
         return (state["places"] as? [JSON] ?? []).compactMap { row in
             guard let path = row["path"] as? String, !chosen.contains(path) else { return nil }
             let at = Date(timeIntervalSince1970: num(row["at"]) ?? 0)
-            let short = (path as NSString).abbreviatingWithTildeInPath
             return Place(
-                path: path, url: "", note: short, tags: ago(at), isOn: false,
+                path: path, url: "", tags: ago(at), isOn: false,
                 isRepository: flag(row, "repo"), worktrees: [], warning: nil)
         }
     }
@@ -206,10 +204,11 @@ extension Store {
 
     /// One-line summary for the main and settings pages. The second value is true when it needs the user's attention.
     var accessSummary: (String, Bool) {
-        let open = topPlaces.filter(\.isOn).count
+        // The list hides only closed entries. Counting open ones needs no display rows or worktrees.
+        let enabled = items.filter { flag($0, "on") }
+        let open = enabled.count
         if open == 0 { return (t("None yet. Choose"), true) }
-        let hears =
-            items.contains { flag($0, "on") && flag($0, "listen") } || !(value("sessions") as? [String] ?? []).isEmpty
+        let hears = enabled.contains { flag($0, "listen") } || !(value("sessions") as? [String] ?? []).isEmpty
         if mode != "ask" && !hears { return (t("\(open) open, none shared"), true) }
         return (t("\(open) open"), false)
     }

@@ -235,10 +235,6 @@ class Daemon:
         is_past = time.strftime("%H:%M") >= daily["time"]
         return daily["on"] and is_past and today_usage()["daily"] != time.strftime("%Y-%m-%d")
 
-    @staticmethod
-    def _still_running():
-        return STILL_RUNNING if process.still_running() else ""
-
     def _quietly(self, target, *args):
         """Some of these run every few seconds, so the same failure goes into the log once, not once per try."""
         name, problem = target.__name__, None
@@ -270,7 +266,7 @@ class Daemon:
             "access": describe_items(config),
             "places": self.places,
             "problem": progress["problem"],
-            "leftover": self._still_running(),
+            "leftover": STILL_RUNNING if process.still_running() else "",
             "hooks": hooks_installed(),
             "update": update_status(),
         }

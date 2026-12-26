@@ -111,8 +111,9 @@ class Side:
             file.write(FAKE_CLAUDE)
         os.chmod(agent, 0o755)
         self.config = {"side": side, "peer": peer, "me_name": side, "peer_name": peer, "box": self.box}
-        self.work = self.folder("work")
-        self.config.update(bin=agent, access=[self.item("work")])
+        project = self.item("work")
+        self.work = project["path"]
+        self.config.update(bin=agent, access=[project])
         self.set()
 
     def folder(self, name):
@@ -220,6 +221,28 @@ class BregTest(unittest.TestCase):
         (call,) = self.bob.calls()
         self.assertEqual(call["args"][call["args"].index("--tools") + 1], "Read,Grep,Glob")
         self.assertEqual(call["mark"], "1", "the answering agent must be marked, or it would trigger sharing itself")
+
+    def test_the_session_list_follows_the_most_specific_folder_and_the_users_choices(self):
+        self.ann.set(
+            access=[
+                self.ann.item("work"),
+                self.ann.item("work/sub", listen=False),
+                self.ann.item("work/private", on=False),
+            ],
+            sessions=["picked", "closed"],
+            muted=["muted"],
+        )
+        self.ann.python("""
+from breglib import hooks
+c = hooks.load_config()
+work, sub, private = [item["path"] for item in c["access"]]
+choices = [("open", work, True), ("muted", work, False), ("picked", sub, True),
+           ("unpicked", sub, False), ("closed", private, False), ("unknown", "", False)]
+for session, place, _ in choices:
+    hooks._remember_session(session, session, "prompt", place)
+rows = hooks.recent_sessions(c)
+assert sorted((row["id"], row["place"], row["shared"]) for row in rows) == sorted(choices), rows
+""")
 
     def test_only_picked_conversations_are_shared(self):
         self.ann.set(mode="after", access=[self.ann.item("work", listen=False)], sessions=["s1"])
@@ -2797,19 +2820,23 @@ assert not _says_nothing("Nothing to add. 42")
 
     def test_quiet_comments_work_with_versions_that_know_only_the_old_phrase(self):
         old = "\u6ca1\u6709\u8865\u5145"  # "nothing to add", what 1.6 and earlier look for
-        quiet = "from breglib.mailbox import pull, conversations; from breglib.config import load_config; pull(); print([(i['quiet'], i['reply']) for i in conversations(load_config())[0]], conversations(load_config())[1])"
+        quiet = """
+from breglib.mailbox import pull, conversations
+from breglib.config import load_config
+pull()
+rows, unread = conversations(load_config())
+print([(row["quiet"], row["reply"]) for row in rows], unread)
+"""
         for i, (version, said) in enumerate(
             (("1.7.0", "Nothing to add."), ("1.10.2", "Nothing to add."), ("1.6.1", old), ("", old))
         ):
             text = '---\nkind: "after"\nsent_at: "%s"\nbreg: "%s"\n---\n\n(dull) %s'
             name = "r/bob/20990101-00000%d_turn.md" % i
-            files = {name: text % (time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), version, LONG_PROMPT)}
             path = os.path.join(self.ann.box, name)
-            self.ann.python(self.DELIVER)
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            for body in files.values():  # by hand: publishing would stamp it with our own version
-                with open(path, "w") as file:
-                    file.write(body)
+            # Write an older peer's exact header without going through our own sender.
+            with open(path, "w") as file:
+                file.write(text % (time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), version, LONG_PROMPT))
             git = ["git", "-C", self.ann.box]
             subprocess.run([*git, "add", "-A"], check=True)
             subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
@@ -2834,11 +2861,14 @@ assert not _says_nothing("Nothing to add. 42")
             self.prompt(self.ann, text)
             payload = {"session_id": "s1", "last_assistant_message": "Re: " + text[:6], "transcript_path": transcript}
             self.ann.run("hook-stop-send", payload=payload)
-            time.sleep(1)  # filenames have one-second resolution
         names = self.ann.files("r/bob")
         self.assertEqual(len(names), 2, names)
-        self.assertNotIn("internal note", self.ann.read("r/bob"))
-        self.assertIn("I typed this", self.ann.read("r/bob"))
+        # Same-second suffixes need not sort in delivery order. Check both copies of the typed prompt.
+        for name in names:
+            with open(os.path.join(self.ann.box, "r/bob", name), encoding="utf-8") as file:
+                shared = file.read()
+            self.assertNotIn("internal note", shared)
+            self.assertIn("I typed this", shared)
 
     def test_time_limits_hold_when_the_agent_is_behind_a_launcher(self):
         launcher = os.path.join(self.bob.home, "launcher")

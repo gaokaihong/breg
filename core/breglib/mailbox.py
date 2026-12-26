@@ -530,9 +530,11 @@ def earlier_exchanges(config, name, asked, channel, scan=60):
     older = []
     for source in channels:
         for path in _inbox_files(config, source, config["side"]):
-            if os.path.basename(path) < name:  # all named by the peer's clock, so the order holds
-                older.append((os.path.basename(path), path, source))
-    for old_name, path, source in sorted(older, reverse=True)[:scan]:
+            old_name = os.path.basename(path)
+            if old_name < name:  # all named by the peer's clock, so the order holds
+                older.append((old_name, path, source))
+    older.sort(reverse=True)
+    for old_name, path, source in older[:scan]:
         record, ask = split_record(read_text(path))
         age = sent - sent_time(record, old_name)
         if age > recall_window(config) or len(found) >= config["recall"]["turns"]:
@@ -627,13 +629,19 @@ def conversations(config, limit=30, scan=200):
     items, unread = [], 0
     for at, name, direction, owner, channel, ask_record, ask in dated:
         key = "%s/%s/%s" % (channel.outbox, owner, name)
+        # Beyond the visible rows only unread replies to us can still affect the badge.
+        if len(items) >= limit and (direction == "in" or key in seen):
+            continue
         reply_text = read_text(os.path.join(config["box"], key))
         reply_record, reply = split_reply(reply_text) if reply_text else ({}, None)
         quiet = is_quiet(reply_record, reply)
-        reply = NOTHING_TO_ADD if _in_old_words(reply_record, reply) else reply and shorten(reply, MAX_SHOWN_CHARS)[0]
         is_new = direction == "out" and bool(reply) and not quiet and key not in seen
         unread += is_new
         if len(items) < limit:
+            if quiet and _in_old_words(reply_record, reply):
+                reply = NOTHING_TO_ADD
+            elif reply:
+                reply, _ = shorten(reply, MAX_SHOWN_CHARS)
             items.append(
                 {
                     "id": key,

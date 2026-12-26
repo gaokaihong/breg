@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from breglib.access import find_item, is_conversation_shared, permission
+from breglib.access import describe_sessions, is_conversation_shared, permission
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
 from breglib.mailbox import SENT, is_quiet, read_text, send, shorten, visible_text, wait_for_reply
@@ -137,11 +137,7 @@ def context_output(comments, peer_name):
 def recent_sessions(config, limit=40):
     """Recently active conversations, each with its access entry and whether it's shared right now."""
     rows = sorted(read_json(run_path("sessions.json"), {}).values(), key=lambda row: -row["at"])[:limit]
-    for row in rows:
-        item = find_item(config, row["cwd"]) if row["cwd"] else None
-        row["place"] = item["path"] if item else ""
-        row["shared"] = is_conversation_shared(config, row["id"], row["cwd"])
-    return rows
+    return describe_sessions(config, rows)
 
 
 def _share_permission(config, session, folder):
@@ -209,9 +205,10 @@ def _remember_session(session, title, prompt, folder):
     with FileLock("sessions"):
         path, now = run_path("sessions.json"), int(time.time())
         sessions = read_json(path, {})
-        first_words = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", prompt)).strip()[:40]
         known = sessions.get(session, {})
-        title = title or known.get("title") or first_words  # untitled: use the opening words
+        title = title or known.get("title")
+        if not title:  # untitled: use the opening words
+            title = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", prompt)).strip()[:40]
         folder = folder or known.get("cwd", "")  # hooks don't always say
         sessions[session] = {"id": session, "at": now, "cwd": folder, "title": title}
         oldest = now - KEEP_SESSIONS_DAYS * 86400
@@ -235,6 +232,7 @@ def _collect_comments(config, session):
     with FileLock("given"):
         path = run_path("given.json")
         given, comments = set(read_json(path, [])), []
+        used = 0
         for name, owner in read_json(run_path("sent.json"), {}).items():
             if owner != session or name in given:
                 continue
@@ -244,9 +242,10 @@ def _collect_comments(config, session):
             record, reply = split_reply(text)
             # Only what an agent actually said. "Couldn't comment" or "hit the daily cap" is for the app, not our agent
             if record.get("model") and not is_quiet(record, reply):
-                if comments and len(BETWEEN.join([*comments, reply])) > MAX_COMMENTS_CHARS:
+                if comments and used + len(reply) > MAX_COMMENTS_CHARS:
                     break  # the rest comes with the next turn
                 comments.append(reply)
+                used += len(reply) + len(BETWEEN)  # reserve the separator before the next comment
             given.add(name)
         write_json(path, sorted(given)[-KEEP_RECORDS:])
         return shorten(BETWEEN.join(comments), MAX_COMMENTS_CHARS)[0]

@@ -45,7 +45,7 @@ enum Logo {
         }
         for (index, strand) in strands.enumerated() {
             let start = index == 0 ? 0 : splitAt
-            let windows = windows(along: strand, from: start, showing: range, isFirst: index == 0)
+            let windows = windows(along: strand, from: start, showing: range)
             if windows.isEmpty { continue }
             context.saveGState()
             context.clip(to: windows)
@@ -155,7 +155,7 @@ enum Logo {
     /// outside of the corner and the next one picks up from the inside. That keeps corners at constant speed,
     /// with no sudden jump.
     private static func windows(
-        along line: [CGPoint], from start: CGFloat, showing range: ClosedRange<CGFloat>, isFirst: Bool
+        along line: [CGPoint], from start: CGFloat, showing range: ClosedRange<CGFloat>
     ) -> [CGRect] {
         var rects: [CGRect] = []
         var at = start
@@ -168,7 +168,7 @@ enum Logo {
             // half width
             let head = i == 1 ? 0 : half
             let tail = isLast ? length : length + half
-            let from = max(head, range.lowerBound - at + (range.lowerBound <= at ? head : 0))
+            let from = max(head, range.lowerBound - at)
             let to = min(tail, range.upperBound - at)
             rects.append(contentsOf: box(a, d, from, to, side: half))
             // Inner fillets stick out past the pipe. Widen only within the straight run, or the next run leaks in

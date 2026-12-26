@@ -21,21 +21,23 @@ struct AccessPage: View {
                 .foregroundStyle(Palette.signalText).fixedSize(horizontal: false, vertical: true).padding(
                     .horizontal, ui(4))
         }
-        section(store.t("Chosen")) {
-            if store.topPlaces.isEmpty {
+        let chosen = store.topPlaces
+        titledCard(store.t("Chosen"), spacing: 0) {
+            if chosen.isEmpty {
                 Text(store.t("Nothing yet. Pick one below or add a folder.")).font(
                     .system(size: pt(12))
                 ).foregroundStyle(.secondary)
             }
-            rows(store.topPlaces) { place in
+            rows(chosen) { place in
                 PlaceRow(store: store, place: place, isOn: store.bindPlace(place.path, "on")) {
                     page = .place(place.path, fromSettings: fromSettings)
                 }
             }
         }
-        if !store.recentPlaces.isEmpty {
-            section(store.t("Recently used")) {
-                rows(store.recentPlaces) { place in
+        let recent = store.recentPlaces
+        if !recent.isEmpty {
+            titledCard(store.t("Recently used"), spacing: 0) {
+                rows(recent) { place in
                     PlaceRow(
                         store: store, place: place,
                         isOn: Binding(get: { false }, set: { if $0 { store.addPlace(place.path) } }), open: nil)
@@ -73,12 +75,6 @@ struct AccessPage: View {
         guard store.addRepository(address) else { return }
         address = ""
         isAddingRepository = false
-    }
-    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: ui(6)) {
-            SectionTitle(text: title)
-            Card { VStack(alignment: .leading, spacing: 0) { content() } }
-        }
     }
     private func rows<Row: View>(_ places: [Place], @ViewBuilder _ row: @escaping (Place) -> Row) -> some View {
         ForEach(Array(places.enumerated()), id: \.element.path) { index, place in
@@ -140,27 +136,29 @@ struct PlacePage: View {
     var body: some View {
         if let place = store.topPlaces.first(where: { $0.path == path }) {
             VStack(alignment: .leading, spacing: ui(6)) {
-                Text(place.isCloud ? place.url : place.shortPath).font(.system(size: pt(11))).foregroundStyle(
+                Text(place.note).font(.system(size: pt(11))).foregroundStyle(
                     Palette.onBase
                 ).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.leading, ui(4))
-                stack {
-                    SettingRow(
-                        title: store.t("\(store.peer)'s side can ask about it"),
-                        note: store.t("My agent can read it when replying")
-                    ) { SwitchControl(l: store.t("Can be asked about"), on: store.bindPlace(path, "on")) }
-                    if !place.isCloud {
-                        Separator()
+                Card {
+                    VStack(alignment: .leading, spacing: 0) {
                         SettingRow(
-                            title: store.t("Include past conversations and memory"),
-                            note: store.t("Conversations started in this folder")
-                        ) {
-                            SwitchControl(
-                                l: store.t("Past conversations"), on: store.bindPlace(path, "history"))
-                        }.disabled(!place.isOn)
-                        Separator()
-                        SettingRow(title: store.t("Share conversations here"), note: listenNote) {
-                            SwitchControl(l: store.t("Share conversations"), on: store.bindPlace(path, "listen"))
-                        }.disabled(!place.isOn)
+                            title: store.t("\(store.peer)'s side can ask about it"),
+                            note: store.t("My agent can read it when replying")
+                        ) { SwitchControl(l: store.t("Can be asked about"), on: store.bindPlace(path, "on")) }
+                        if !place.isCloud {
+                            Separator()
+                            SettingRow(
+                                title: store.t("Include past conversations and memory"),
+                                note: store.t("Conversations started in this folder")
+                            ) {
+                                SwitchControl(
+                                    l: store.t("Past conversations"), on: store.bindPlace(path, "history"))
+                            }.disabled(!place.isOn)
+                            Separator()
+                            SettingRow(title: store.t("Share conversations here"), note: listenNote) {
+                                SwitchControl(l: store.t("Share conversations"), on: store.bindPlace(path, "listen"))
+                            }.disabled(!place.isOn)
+                        }
                     }
                 }
             }
@@ -176,25 +174,19 @@ struct PlacePage: View {
             }.controlSize(.small).padding(.leading, ui(4))
         }
     }
-    private func stack<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        Card { VStack(alignment: .leading, spacing: 0) { content() } }
-    }
     private var listenNote: String {
         store.mode == "ask"
             ? store.t("Not used now: set to “Only when I ask”")
             : store.t("New conversations here are included")
     }
     private func worktrees(_ place: Place) -> some View {
-        VStack(alignment: .leading, spacing: ui(6)) {
-            SectionTitle(text: "Worktree")
-            stack {
-                ForEach(Array(place.worktrees.enumerated()), id: \.element.path) { index, tree in
-                    if index > 0 { Separator() }
-                    SettingRow(title: tree.branch.isEmpty ? tree.name : tree.branch, note: tree.shortPath) {
-                        SwitchControl(
-                            l: tree.name,
-                            on: Binding(get: { !store.isClosed(tree.path) }, set: { store.setClosed(tree.path, !$0) }))
-                    }
+        titledCard("Worktree", spacing: 0) {
+            ForEach(Array(place.worktrees.enumerated()), id: \.element.path) { index, tree in
+                if index > 0 { Separator() }
+                SettingRow(title: tree.branch.isEmpty ? tree.name : tree.branch, note: tree.shortPath) {
+                    SwitchControl(
+                        l: tree.name,
+                        on: Binding(get: { !store.isClosed(tree.path) }, set: { store.setClosed(tree.path, !$0) }))
                 }
             }
         }
@@ -202,17 +194,15 @@ struct PlacePage: View {
     @ViewBuilder private var conversations: some View {
         let sessions = store.sessions.filter { $0.place == path }
         if !sessions.isEmpty {
-            VStack(alignment: .leading, spacing: ui(6)) {
-                SectionTitle(
-                    text: store.t("Recent conversations · Turning one off here also hides it from search. Turning off folder sharing alone doesn't."))
-                stack {
-                    ForEach(Array(sessions.prefix(12).enumerated()), id: \.element.id) { index, session in
-                        if index > 0 { Separator() }
-                        SettingRow(
-                            title: session.title.isEmpty ? store.t("Untitled") : session.title,
-                            note: store.ago(session.at)
-                        ) { SwitchControl(l: session.title, on: store.bindConversation(session)) }
-                    }
+            titledCard(
+                store.t("Recent conversations · Turning one off here also hides it from search. Turning off folder sharing alone doesn't."), spacing: 0
+            ) {
+                ForEach(Array(sessions.prefix(12).enumerated()), id: \.element.id) { index, session in
+                    if index > 0 { Separator() }
+                    SettingRow(
+                        title: session.title.isEmpty ? store.t("Untitled") : session.title,
+                        note: store.ago(session.at)
+                    ) { SwitchControl(l: session.title, on: store.bindConversation(session)) }
                 }
             }
         }
