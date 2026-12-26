@@ -55,7 +55,9 @@ class Daemon:
         last_turn = time.time()
         while True:
             if time.time() - last_turn > ASLEEP:  # don't sit out the rest of the interval with yesterday's news
-                self.last_check, self.presence_sent = None, (None, 0.0)
+                self.last_check = None
+                if self.link["link"] != "off":
+                    self.presence_sent = (None, 0.0)
             last_turn = time.time()
             try:
                 self.step(load_config())
@@ -141,13 +143,17 @@ class Daemon:
             # A crash can leave half an answer or a missing file without moving either commit.
             if not self.link["checked"] or refs.get("refs/heads/main") != ours.stdout.strip():
                 pull()
+            if not load_config()["connected"]:  # a slow poll may finish after the switch was turned off
+                return
             sha = refs.get("refs/presence/" + config["peer"])
             if sha and sha != self.peer_presence_sha:
                 self.link["presence"], self.peer_presence_sha = read_presence(config["peer"]), sha
             self._report_presence(config)
-            self.link.update(link="ok", error="", checked=int(time.time()))
+            if load_config()["connected"]:
+                self.link.update(link="ok", error="", checked=int(time.time()))
         except RuntimeError as error:
-            self.link.update(link="error", error=str(error))
+            if load_config()["connected"]:
+                self.link.update(link="error", error=str(error))
 
     def _report_presence(self, config):
         status = (config["connected"], config["accept"])
@@ -158,11 +164,18 @@ class Daemon:
 
     def _stay_offline(self, config):
         """Tell the peer once that we're offline, then stay off the network."""
-        if self.presence_sent[0] is None or self.presence_sent[0][0]:
-            self._quietly(self._report_presence, config)
-            self.presence_sent = ((False, config["accept"]), time.monotonic())
         self.peer_presence_sha, self.last_check = None, None
         self.link.update(link="off", error="", presence=None)
+        if self.presence_sent[0] is None or self.presence_sent[0][0]:
+            # Share the poll's slot. A late heartbeat must finish first, without blocking state updates.
+            self._do_chore("mailbox", self._report_offline, config)
+
+    def _report_offline(self, config):
+        try:
+            self._report_presence(config)
+        finally:
+            # Even a failed goodbye is the last network attempt until the owner reconnects.
+            self.presence_sent = ((False, config["accept"]), time.monotonic())
 
     # ---------- Replying ----------
 
