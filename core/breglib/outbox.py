@@ -46,18 +46,19 @@ def remove(item):
         pass
 
 
-def drop_what_is_no_longer_allowed():
-    """Returns the paths that must not go out any more."""
-    gone = set()
-    for name, item in items().items():
+def drop_what_is_no_longer_allowed(batch):
+    """Drop revoked entries from this batch and the queue. Another entry can still own the same path."""
+    changed = False
+    for name, item in list(batch.items()):
         is_late = item.get("until") and time.time() > item["until"]
         if is_late or (item["under"] and not Permission.load(item["under"])()):
             why = "This couldn't go out in time" if is_late else "Permission was taken back before this went out"
             log("%s, so it won't: %s" % (why, name))
             _dropped.add(name)
             remove(name)
-            gone.update(item["files"])
-    return gone
+            del batch[name]
+            changed = True
+    return changed
 
 
 def was_dropped(item):

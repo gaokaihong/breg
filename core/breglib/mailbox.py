@@ -118,12 +118,12 @@ def pull():
 def _sync():
     """Make our copy match the server's, whatever state it's in. Call with the lock held."""
     try:
-        _take_servers_version()
+        return _take_servers_version()
     except RuntimeError:
         if _is_sound():
             raise  # the network, or the server said no
         _start_over()
-        _take_servers_version()
+        return _take_servers_version()
 
 
 def _take_servers_version():
@@ -137,15 +137,18 @@ def _take_servers_version():
     if behind or git("status", "--porcelain", "--untracked-files=no").stdout:
         git("reset", "-q", "--hard", "origin/main")
     # Half-written files would count as answers
-    waiting = outbox.items().values()
+    # A writer can enqueue another row even while we hold the box lock. Acknowledge only this snapshot.
+    waiting = outbox.items()
+    outbox.drop_what_is_no_longer_allowed(waiting)
     for path in git("ls-files", "--others", "-z").stdout.split("\0"):
-        if path and not any(path in item["files"] for item in waiting):
+        if path and not any(path in item["files"] for item in waiting.values()):
             _remove(os.path.join(box, path))
     # What's still waiting to go out stays visible. Whatever is there already gets replaced, not trusted: it may have
     # been cut short, or be what the server has, like this morning's summary when there's a new one
-    for item in waiting:
+    for item in waiting.values():
         for path, text in item["files"].items():
             _write(os.path.join(box, path), _with_row(os.path.join(box, path), text) if path == MILESTONES else text)
+    return waiting
 
 
 def _with_row(path, row):
@@ -253,25 +256,36 @@ def _hand_over(item, keep=True):
 def deliver():
     """Send everything in the outbox in a single push."""
     with FileLock("box"):
+        failure = ""
         for _ in range(PUSH_ATTEMPTS):
-            _sync()  # first, since that's the slow part and the owner may change their mind during it
-            for path in outbox.drop_what_is_no_longer_allowed():
-                _remove(os.path.join(load_config()["box"], path))
-            items = outbox.items()
+            items = _sync()
             if not items:
                 return
             _connected()  # what was waiting from before goes on waiting
             git("add", "--", *sorted({path for item in items.values() for path in item["files"]}))
-            result = None
             # Nothing to commit means an earlier push got through and we just never heard back
             if git("diff", "--cached", "--quiet", check=False).returncode != 0:
-                git("commit", "-q", "-m", "\n".join(item["message"] for item in items.values()))
-                result = git("push", "-q", "origin", "HEAD:main", check=False)
-            if not result or result.returncode == 0:
-                for name in items:
-                    outbox.remove(name)
-                return
-        raise RuntimeError(_git_failure(result.stderr) or "The mailbox server didn't accept it")
+                sent = False
+                try:
+                    git("commit", "-q", "-m", "\n".join(item["message"] for item in items.values()))
+                    # Even a local commit can take time. If a single entry expired, rebuild the whole tree.
+                    if outbox.drop_what_is_no_longer_allowed(items):
+                        continue
+                    _connected()
+                    result = git("push", "-q", "origin", "HEAD:main", check=False)
+                    if result.returncode:
+                        failure = _git_failure(result.stderr)
+                        continue
+                    sent = True
+                finally:
+                    if not sent:
+                        # A downgrade to 1.6 pushes HEAD without checking the outbox. Leave unsent files
+                        # visible locally but keep them out of both the branch and the index.
+                        git("reset", "-q", "--mixed", "origin/main")
+            for name in items:
+                outbox.remove(name)
+            return
+        raise RuntimeError(failure or "The mailbox server didn't accept it")
 
 
 def remote_refs(peer):

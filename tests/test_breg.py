@@ -1682,6 +1682,77 @@ class BregTest(unittest.TestCase):
         )
         self.assertEqual((left["model"], left["hooks"]), ("x", {}))
 
+    def test_only_acknowledge_the_milestones_in_this_push(self):
+        """A second writer need not wait for the box lock to put its row in the outbox."""
+        self.ann.python("""
+from breglib import mailbox as m, outbox
+write = m._write
+def while_writing(path, text):
+    write(path, text)
+    m._write = write
+    outbox.put({m.MILESTONES: "| today | ann | second |"}, "second")
+m._write = while_writing
+m.add_milestone("first")
+m.deliver()
+""")
+        rows = self.bob.read(".")
+        for text in ("first", "second"):
+            self.assertEqual(rows.count(text), 1)
+        self.assertEqual(self.ann.python(self.PENDING), "0")
+
+    def test_dropping_a_summary_keeps_an_allowed_replacement(self):
+        """A page that was published earlier is tracked. Staging a missing file would publish a deletion."""
+        self.ann.python("""
+from breglib import mailbox as m, outbox
+from breglib.access import permission
+from breglib.config import load_config
+page = "daily/2026-12-26_ann.md"
+m.publish({page: "this morning"}, "first")
+outbox.put({page: "automatic"}, "off", permission(load_config(), "connected", "daily.on"))
+outbox.put({page: "by hand"}, "new", permission(load_config(), "connected"))
+m.deliver()
+""")
+        self.assertEqual(self.bob.files("daily"), ["2026-12-26_ann.md"])
+        self.assertEqual(self.bob.read("daily"), "by hand\n")
+        self.assertEqual(self.ann.python(self.PENDING), "0")
+
+    def test_an_answer_can_be_taken_back_until_push_starts(self):
+        outcome = self.ann.python("""
+from breglib import config as c, mailbox as m
+from breglib.access import permission
+git = m.git
+def before_push(*args, **kwargs):
+    result = git(*args, **kwargs)
+    if args[0] in ("commit", "commit-tree"):
+        c.write_json(c.CONFIG_PATH, dict(c.load_config(), accept=False))
+    return result
+m.git = before_push
+allowed = permission(c.load_config(), "connected", "accept")
+print(m.publish({"a/ann/reply.md": "not sent"}, "reply", allowed).state)
+""")
+        self.assertEqual(self.bob.files("a/ann"), [])
+        self.assertEqual(outcome, "refused")
+        self.assertEqual(self.ann.python(self.PENDING), "0")
+
+    def test_a_rejected_answer_is_not_on_the_branch_an_older_version_pushes(self):
+        self.refuse_pushes(True)
+        self.ann.python("""
+from breglib import mailbox as m
+from breglib.access import permission
+from breglib.config import load_config
+allowed = permission(load_config(), "connected", "accept")
+m.publish({"a/ann/reply.md": "unsent"}, "reply", allowed)
+""")
+        self.ann.set(accept=False)
+        self.refuse_pushes(False)
+        # Version 1.6 pulls with rebase and pushes HEAD, without consulting the outbox.
+        git = ["git", "-C", self.ann.box]
+        subprocess.run([*git, "pull", "-q", "--rebase", "origin", "main"], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "another question"], check=True)
+        subprocess.run([*git, "push", "-q", "origin", "HEAD:main"], check=True)
+        self.assertEqual(self.bob.files("a/ann"), [])
+        self.assertEqual(self.ann.python(self.PENDING), "1")
+
     def test_every_milestone_and_summary_arrives(self):
         """They go into files that are there already, unlike everything else."""
         self.ann.run("milestone", "The first one")
