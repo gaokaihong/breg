@@ -1182,6 +1182,16 @@ m.deliver()
         with open(os.path.join(self.bob.home, "reads.txt")) as file:
             self.assertIn("this is origin", file.read())
 
+    def test_permissions_require_readable_settings(self):
+        result = self.ann.python("""
+from breglib import access, config
+allow = access.permission(config.load_config(), "connected", "accept")
+print(allow())
+config.write_json(config.CONFIG_PATH, None)
+print(allow())
+""")
+        self.assertEqual(result.splitlines(), ["True", "False"])
+
     def test_old_settings_move_over_without_sharing_more(self):
         path = os.path.join(self.ann.home, "config.json")
         with open(path, "w") as file:
@@ -1730,6 +1740,26 @@ print(m.earlier_exchanges(m.load_config(), "20260101-020000_b.md",
         remote = os.path.join(self.temp.name, "mailbox.git")
         os.rename(remote, remote + ".moved")
         self.assertIn("has no such repository", self.ann.run("ask", "Hello?").stdout)
+
+    def test_unreadable_settings_cannot_restore_the_connection(self):
+        self.ann.python("from breglib import outbox; outbox.put({'q/bob/old.md': 'waiting'}, 'ask')")
+        self.ann.set(connected=False)
+        for damaged in ("{", "null", "[]"):
+            with self.subTest(damaged):
+                with open(os.path.join(self.ann.home, "config.json"), "w") as file:
+                    file.write(damaged)
+                self.ann.python("""
+from breglib.mailbox import deliver
+try:
+    deliver()
+except RuntimeError:
+    pass
+""")
+                self.assertEqual(self.bob.files("q/bob"), [])
+                self.assertEqual(self.ann.python(self.PENDING), "1")
+        self.ann.set(connected=True)
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.files("q/bob"), ["old.md"])
 
     def test_disconnected_side_sends_nothing(self):
         self.refuse_pushes(True)

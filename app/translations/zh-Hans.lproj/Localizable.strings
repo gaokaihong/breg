@@ -214,6 +214,7 @@
 "Can't reach the mailbox. The network is down, the server is off, or it didn't let this computer in" = "连不上信箱：网络不通、那台机器没开，或者没让这台电脑进";
 "The mailbox server took too long to respond" = "信箱所在的机器太久没有回应";
 "BREG is switched off. Turn the connection on first" = "现在是断开的，先打开连接";
+"Can't read config.json. Check the settings file before reconnecting" = "读不到 config.json。请先检查设置文件，再重新连接";
 "It's saved on this computer and goes out once the connection is back. No need to ask again." = "先存在这台电脑上了，连上以后自动发，不用再问一遍。";
 
 /* Why our own agent didn't answer (core/breglib/agent.py, lock.py, process.py, daemon.py, access.py) */

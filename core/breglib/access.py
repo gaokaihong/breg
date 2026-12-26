@@ -153,7 +153,10 @@ class Permission:
         except OSError:
             return False
         if seen != self._seen:
-            now = load_config()
+            try:
+                now = load_config()
+            except RuntimeError:
+                return False
             stands = all(_is_on(now, name) for name in self._switches) and _still_covers(_opened(now), self._opened)
             self._seen, self._allowed = seen, stands
         return self._allowed
@@ -307,7 +310,7 @@ def migrate():
     """Up to 1.2 there was a single answer folder and sharing was per conversation. Keep what was readable,
     never widen sharing."""
     raw = read_json(CONFIG_PATH, None)
-    if raw is None or "access" in raw:
+    if not isinstance(raw, dict) or "access" in raw:
         return
     write_json(CONFIG_PATH + ".bak_before_access", raw)
     folders = [raw.pop("workdir", None)] + raw.pop("add_dirs", [])

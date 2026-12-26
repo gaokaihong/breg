@@ -14,7 +14,7 @@ CORE = os.path.join(ROOT, "core")
 CHINESE = os.path.join("app", "translations", "zh-Hans.lproj", "Localizable.strings")
 # CJK characters and their punctuation, full-width forms included
 FOREIGN = re.compile("[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]")
-SAID_IN = ("agent.py", "daemon.py", "lock.py", "mailbox.py", "process.py", "responder.py", "updates.py")
+SAID_IN = ("agent.py", "config.py", "daemon.py", "lock.py", "mailbox.py", "process.py", "responder.py", "updates.py")
 
 
 def read(path):

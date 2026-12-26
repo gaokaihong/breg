@@ -51,8 +51,12 @@ DEFAULTS = {
 
 def load_config():
     """Loads the config with defaults filled in, so settings added by a new version don't break an old file."""
+    saved = read_json(CONFIG_PATH, None)
+    if not isinstance(saved, dict):
+        # Defaults include an open connection. Never use them in place of a lost or unreadable master switch.
+        raise RuntimeError("Can't read config.json. Check the settings file before reconnecting")
     config = copy.deepcopy(DEFAULTS)
-    for key, value in read_json(CONFIG_PATH, {}).items():
+    for key, value in saved.items():
         if isinstance(value, dict) and isinstance(config.get(key), dict):
             config[key].update(value)
         else:
