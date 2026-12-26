@@ -250,14 +250,18 @@ def send_daily_summary(by_hand=False):
 
 def _recent_notes(config, hours=24, max_depth=5, limit=40):
     newer_than, found, scope = time.time() - hours * 3600, [], reach(config)
+    denied = set(scope["deny"])
     for base in scope["read"]:
         for folder, subfolders, names in os.walk(base):
             if folder[len(base) :].count(os.sep) >= max_depth:
                 subfolders[:] = []
-            closed = [d for d in subfolders if os.path.join(folder, d) in scope["deny"]]
-            subfolders[:] = [d for d in subfolders if not d.startswith(SKIP_DIRS) and d not in closed]
+            subfolders[:] = [
+                d for d in subfolders if not d.startswith(SKIP_DIRS) and os.path.join(folder, d) not in denied
+            ]
             for name in names:
+                if not name.endswith(".md"):
+                    continue
                 path = os.path.join(folder, name)
-                if name.endswith(".md") and path not in scope["deny"] and os.path.getmtime(path) > newer_than:
+                if path not in denied and os.path.getmtime(path) > newer_than:
                     found.append(path)
     return sorted(set(found), key=os.path.getmtime, reverse=True)[:limit]
