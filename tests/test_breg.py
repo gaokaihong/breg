@@ -829,6 +829,21 @@ m.deliver()
         "for _ in range(2): d._check_mailbox(load_config())\nprint(d.link['link'], d.link['error'])"
     )
 
+    def test_the_first_poll_repairs_files_even_if_the_commit_is_current(self):
+        name = self.ann.run("ask", "Still here?").stdout.strip()
+        self.assertEqual(self.bob.files("q/bob"), [name])
+        path = os.path.join(self.bob.box, "a", "bob", name)
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as file:
+            file.write("half written")
+        self.assertEqual(self.bob.python(self.CHECK), "ok")
+        self.assertFalse(os.path.exists(path), "a stray file would suppress the real answer")
+        self.bob.python("from breglib.mailbox import publish; publish({%r: 'done'}, 'answer')" % ("a/bob/" + name))
+        os.remove(path)
+        self.assertEqual(self.bob.python(self.CHECK), "ok")
+        with open(path) as file:
+            self.assertEqual(file.read(), "done\n", "a lost local copy must not cost a second run")
+
     def test_the_daemon_replaces_a_copy_that_cannot_even_be_asked(self):
         """After a power cut the branch file can be there and empty. Then asking what we have already fails."""
         self.ann.run("ask", "Hello?")

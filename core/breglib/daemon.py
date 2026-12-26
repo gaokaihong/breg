@@ -137,7 +137,8 @@ class Daemon:
             # When our copy is broken this is the first thing to fail. pull() then gets a new one
             ours = git("rev-parse", "--verify", "HEAD", check=False)
             refs = {} if ours.returncode else remote_refs(config["peer"])
-            if refs.get("refs/heads/main") != ours.stdout.strip():
+            # A crash can leave half an answer or a missing file without moving either commit.
+            if not self.link["checked"] or refs.get("refs/heads/main") != ours.stdout.strip():
                 pull()
             sha = refs.get("refs/presence/" + config["peer"])
             if sha and sha != self.peer_presence_sha:
