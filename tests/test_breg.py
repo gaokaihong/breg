@@ -742,6 +742,57 @@ print(agent._memory_index(scope, *access.claude_history(config, scope)))
         self.assertIn("[decided]", self.ann.read("a/bob"))
         self.assertIn("past conversations", self.bob.calls()[0]["args"][-1])
 
+    def test_the_requested_agent_runs_with_the_selected_task(self):
+        self.bob.python("""
+from breglib import agent
+from breglib.config import load_config
+calls = []
+def run(config, binary, choice, background, scope, text, *args):
+    calls.append(text)
+    return "Done", "fixture"
+agent._run_claude = run
+for kind in ["answer", "daily"]:
+    assert agent.ask_agent(kind, "turn", 1, load_config(), lambda: True) == ("Done", "fixture")
+assert len(calls) == 2 and "question" in calls[0] and "summary" in calls[1]
+""")
+
+    def test_manual_summary_and_answer_cannot_clear_each_others_work(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+
+        # Two entry points, two Python processes and a single shared run folder. Neither starts a model.
+        code = """
+import time
+from pathlib import Path
+from breglib import agent
+from breglib.config import load_config
+from breglib.lock import agent_temp
+kind = %r
+def run(*args):
+    folder = Path(agent_temp())
+    if kind == "answer":
+        marker = folder / "in-use"
+        marker.touch()
+        (Path.home() / "ready").touch()
+        end = time.monotonic() + 3
+        while not (Path.home() / "done").exists() and time.monotonic() < end:
+            time.sleep(0.01)
+        assert marker.exists(), "the second run erased the first one's files"
+    return "Done", "fixture"
+agent._run_claude = run
+print(agent.ask_agent(kind, "turn", 1, load_config(), lambda: True)[0])
+"""
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(self.bob.python, code % "answer")
+            ready, end = Path(self.bob.home, "ready"), time.monotonic() + 2
+            while not ready.exists() and time.monotonic() < end:
+                time.sleep(0.01)
+            self.assertTrue(ready.exists())
+            second = pool.submit(self.bob.python, code % "daily")
+            time.sleep(0.3)
+            Path(self.bob.home, "done").touch()
+            self.assertEqual((first.result(), second.result()), ("Done", "Done"))
+
     def test_no_answer_while_codex_keeps_a_skill_on(self):
         self.use_codex()
         open(self.bob.home + "/stuck", "w").close()
