@@ -54,13 +54,17 @@ def split_record(text):
 
 def describe_turn(payload, harness):
     """From the hook payload, work out which conversation, project and model this turn belongs to."""
-    tail = _transcript_tail(payload.get("transcript_path"))
-    models = re.findall(r'"model":\s*"([^"<]+)"', tail)
+    model = payload.get("model")
+    tail = None
+    if not model:
+        tail = _transcript_tail(payload.get("transcript_path"))
+        models = re.findall(r'"model":\s*"([^"<]+)"', tail)
+        model = models[-1] if models else ""
     return {
         "conversation": conversation_title(payload, harness, tail),
         "project": os.path.basename((payload.get("cwd") or "").rstrip("/")),
         "agent": harness,
-        "model": payload.get("model") or (models[-1] if models else ""),
+        "model": model,
         "session": str(payload.get("session_id") or ""),
         "turn": str(payload.get("turn_id") or payload.get("prompt_id") or ""),
     }
