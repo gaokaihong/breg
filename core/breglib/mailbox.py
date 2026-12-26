@@ -157,20 +157,31 @@ def _with_row(path, row):
     return table if row in table.split("\n") else table + "\n" + row
 
 
-def _take_over_from_before_the_outbox():
+def _take_over_from_before_the_outbox(head="HEAD", cwd=None):
     """Until 1.7 a message was committed first and pushed later, so there may be questions here that never went out, and
     taking the server's version would drop them. Looked for once per copy. Questions only: answers are given afresh,
     under whatever is open by now, and shared turns are old news.
     """
-    if git("config", "breg.outbox", check=False).returncode == 0:
+    if git("config", "breg.outbox", cwd=cwd, check=False).returncode == 0:
         return
     # Compared directly, not from where the two parted: if both sides set up an empty mailbox at once, they never met
-    for path in git("diff", "--name-only", "-z", "--diff-filter=A", "origin/main", "HEAD").stdout.split("\0"):
+    added = git("diff", "--name-only", "-z", "--diff-filter=A", "origin/main", head, cwd=cwd).stdout.split("\0")
+    if cwd:
+        # Only recover this side's own unpushed work from a damaged clone.
+        folder = "q/" + load_config()["peer"] + "/"
+        common = git("merge-base", "origin/main", head, cwd=cwd, check=False)
+        if common.returncode not in (0, 1):
+            raise RuntimeError(_git_failure(common.stderr))
+        if common.stdout:
+            new = git("diff", "--name-only", "-z", "--diff-filter=A", common.stdout.strip(), head, cwd=cwd)
+            added = set(added).intersection(new.stdout.split("\0"))
+        added = sorted(path for path in added if path.startswith(folder) and path not in outbox.paths())
+    for path in added:
         if path.startswith("q/"):
-            text = git("show", "HEAD:" + path).stdout
+            text = git("show", head + ":" + path, cwd=cwd).stdout
             outbox.put({path: text}, "ask: " + title_of(os.path.basename(path)))
             log("Asked before the update but never sent, so it goes out now: %s" % path)
-    git("config", "breg.outbox", "1")
+    git("config", "breg.outbox", "1", cwd=cwd)
 
 
 def _is_sound():
@@ -188,6 +199,11 @@ def _start_over():
     git("clone", "-q", settings.pop("remote.origin.url"), fresh, cwd=os.path.dirname(box))
     for key, value in settings.items():
         git("config", key, value, cwd=fresh)
+    # An unreadable index can stop the first fetch before we see 1.6's unsent mail. Ask just for
+    # its commit from the intact copy. Never put unconfirmed history on the branch we push.
+    saved = git("fetch", "-q", "--no-tags", "--", os.path.join(box, ".git"), "HEAD", cwd=fresh, check=False)
+    if saved.returncode == 0:
+        _take_over_from_before_the_outbox(git("rev-parse", "FETCH_HEAD", cwd=fresh).stdout.strip(), cwd=fresh)
     os.rename(box, broken)
     os.rename(fresh, box)
     log("Our copy of the mailbox was broken. Fetched a new one and kept the old one at %s" % broken)
