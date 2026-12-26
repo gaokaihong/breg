@@ -40,7 +40,7 @@ _survivors = set()  # what a sweep couldn't stop, see still_running
 
 
 class Failed(RuntimeError):
-    """A run that gave no answer. `reason` is a word the peer may see; the message is for our own log only, since raw
+    """A run that gave no answer. `reason` is a word the peer may see; the message is for this computer only, since raw
     output can carry paths and account names."""
 
     def __init__(self, reason, message):

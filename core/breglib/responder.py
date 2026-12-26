@@ -4,7 +4,7 @@ import os
 import re
 import time
 
-from breglib.access import permission, reach
+from breglib.access import permission, reach, refresh_repos
 from breglib.agent import ask_agent
 from breglib.config import FileLock, load_config, log, read_json, run_path, stale_after, write_json
 from breglib.mailbox import (
@@ -31,7 +31,7 @@ NO_PROGRESS = "No progress today"
 
 # What the asker sees when we couldn't reply: why, and what to do next, since nothing retries on its own. Fixed
 # sentences only, with nothing but the name filled in, so the app on the other side can show them in its own language.
-# The raw error stays in our log: it can carry paths and account names.
+# The raw error stays on this computer, in the log and in the app: it can carry paths and account names.
 FAILED = {
     "quota": ("{me}'s agent has used up its quota", "Ask again once it resets, or reach {me} directly if it's urgent"),
     "busy": ("the model behind {me}'s agent is overloaded", "Ask again in a few minutes"),
@@ -75,6 +75,7 @@ def respond(name, path, channel):
     """Reply to one item. Even a failure gets a reply, so the peer isn't left waiting."""
     kind, label, started = channel.kind, LABELS[channel.kind], time.time()
     config = load_config()
+    refresh_repos(config)  # before the next line: a repository that isn't here yet can't be taken back either
     allowed = permission(config, "connected", "accept")
     asked, text = split_record(read_text(path))
     earlier = earlier_exchanges(config, name, asked, channel)
@@ -100,7 +101,10 @@ def respond(name, path, channel):
         choice = config["reflect" if kind == "reflect" else "answer"]
         fields.update(agent=config["harness"], model=model, effort=choice["effort"], earlier=len(earlier))
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
-    publish({reply_path: with_record(fields, body, config)}, "%s: %s" % (label, title_of(name)), allowed)
+    reply = with_record(fields, body, config)
+    outcome = publish({reply_path: reply}, "%s: %s" % (label, title_of(name)), allowed)
+    if model:
+        log("Ran %s for the %s to %s. It was %s" % (model, label, name, outcome.state))
 
 
 def is_stale(config, name, path, channel):
@@ -121,7 +125,7 @@ def skip_stale(jobs):
         fields = {"kind": "comment", "reply_to": name[:-3], "from": config["me_name"], "to": config["peer_name"]}
         fields.update(answered_at=now(), skipped="stale", quiet=True)
         files["%s/%s/%s" % (channel.outbox, config["side"], name)] = with_record(fields, body, config)
-    publish(files, "skip: %d turns seen too late" % len(files))
+    publish(files, "skip: %d turns seen too late" % len(files), permission(config, "connected"))
     log("Skipped %d turns seen too late" % len(files))
 
 
@@ -136,7 +140,7 @@ def _with_context(asked, text):
 
 
 def _earlier_note(earlier):
-    """What was said before, cut short: the files are still there if the agent needs the details."""
+    """What was said before, cut short: enough to know what a follow-up is about."""
     if not earlier:
         return ""
     lines = []
@@ -195,11 +199,6 @@ def _compose(name, text, kind, earlier, config, allowed):
     today_usage(add=kind)
     progress["problem"] = ""
     progress["models"][kind] = model
-    log(
-        "Sent an %s to %s (%s)" % (label, name, model)
-        if kind == "answer"
-        else "Sent a %s on %s (%s)" % (label, name, model)
-    )
     answer = redact(answer, config)
     if left_out:
         answer += (
@@ -225,10 +224,12 @@ def _says_nothing(comment):
     return re.sub(r"[^a-z]", "", comment.lower()).startswith("nothingtoadd") or is_quiet({}, comment)
 
 
-def send_daily_summary():
-    """Summarize the notes changed in the last day. Sends nothing if there's no progress."""
+def send_daily_summary(by_hand=False):
+    """Summarize the notes changed in the last day. Sends nothing if there's no progress. By hand, it doesn't matter
+    whether the daily one is switched on."""
     config = load_config()
-    allowed = permission(config, "connected")
+    refresh_repos(config)
+    allowed = permission(config, "connected", *([] if by_hand else ["daily.on"]))
     files = _recent_notes(config)
     if not files:
         log("No notes changed today, so no summary")

@@ -66,6 +66,10 @@ struct MainPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ui(12)) {
             hero
+            if let warning = store.state["leftover"] as? String, !warning.isEmpty {
+                Text(store.said(warning)).font(.system(size: pt(11))).foregroundStyle(Palette.signalText)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, ui(4))
+            }
             Group {
                 ask
                 VStack(alignment: .leading, spacing: ui(6)) {
@@ -83,19 +87,14 @@ struct MainPage: View {
         }.padding(ui(12))
     }
     var hero: some View {
-        let (line, warn) = status
-        return Card(pad: 12) {
+        Card(pad: 12) {
             HStack(spacing: ui(12)) {
                 connectionIcon
                 VStack(alignment: .leading, spacing: ui(2)) {
-                    Text(
-                        store.on
-                            ? (warn ? store.t("Can't reach mailbox") : store.t("Connected"))
-                            : store.t("Disconnected")
-                    ).font(.system(size: pt(14), weight: .semibold))
+                    Text(headline).font(.system(size: pt(14), weight: .semibold))
                     HStack(alignment: .firstTextBaseline, spacing: ui(6)) {
                         if store.link == "ok" { PresenceDot(isOnline: store.peerStatus == .online) }
-                        Text(line).font(.system(size: pt(12))).foregroundStyle(.secondary).lineLimit(2)
+                        Text(status).font(.system(size: pt(12))).foregroundStyle(.secondary).lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -113,17 +112,26 @@ struct MainPage: View {
             .frame(width: ui(36), height: ui(36)).background(Circle().fill(Palette.well))
             .accessibilityHidden(true)
     }
-    var status: (String, Bool) {
+    var headline: String {
         switch store.link {
-        case "off": return (store.t("Nothing is sent, received or shared"), false)
-        case "stopped": return (store.t("The background service isn't running. Reopen the app"), true)
-        case "error": return (store.said(store.state["error"] as? String ?? ""), true)
-        case "connecting": return (store.t("Connecting…"), false)
+        case "off": return store.t("Disconnected")
+        case "stopped": return store.t("Not running")
+        case "error": return store.t("Can't reach mailbox")
+        case "connecting": return store.t("Connecting…")
+        default: return store.t("Connected")
+        }
+    }
+    var status: String {
+        switch store.link {
+        case "off": return store.t("Nothing is sent, received or shared")
+        case "stopped": return store.t("The background service isn't responding. Log out and back in")
+        case "error": return store.said(store.state["error"] as? String ?? "")
+        case "connecting": return store.t("This takes a few seconds")
         default:
             if let w = store.working, let t = w["title"] as? String {
-                return (store.t("Replying to \(store.peer): \(t)"), false)
+                return store.t("Replying to \(store.peer): \(t)")
             }
-            return (store.peerStatusText, false)
+            return store.peerStatusText
         }
     }
     /// Matches MAX_ASK_CHARS in core/breglib/mailbox.py. Counted in Unicode scalars, as Python counts them.
@@ -181,7 +189,7 @@ struct MainPage: View {
                 )
                 opt(
                     "after", "checkmark.bubble", store.t("After my agent replies"),
-                    store.t("Full turn"))
+                    store.t("Both what I said and the answer"))
                 AccessLink(store: store) { page = .access(fromSettings: false) }.padding(.horizontal, ui(9))
             }
         }
@@ -309,9 +317,9 @@ struct ConversationRow: View {
                     ? store.t("Answer from \(store.peer)'s side")
                     : store.t("I asked, no answer yet"))
         }
-        return t.kind == "reflect"
-            ? store.t("My side commented for \(store.peer)")
-            : store.t("\(store.peer) asked my side")
+        guard t.kind == "reflect" else { return store.t("\(store.peer) asked my side") }
+        return t.answered
+            ? store.t("My side commented for \(store.peer)") : store.t("\(store.peer) shared this with my side")
     }
     var snippet: String {
         let src = t.answered && t.out ? t.reply : (t.ask.isEmpty ? t.title : t.ask)

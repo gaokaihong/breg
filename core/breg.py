@@ -11,15 +11,13 @@ breg.py serve                      run the daemon (started by launchd)
 """
 
 import json
-import os
 import sys
-import time
 
 from breglib.config import load_config, log, run_path, write_json
-from breglib.redact import redact
 
 ASK_WAIT_SECONDS = 600
-KEPT = "It's saved on this computer and goes out once the connection is back. No need to ask again."
+SAVED = "It's saved on this computer and goes out once the connection is back."
+KEPT = SAVED + " No need to ask again."
 
 
 def ask(question, wait, from_menu):
@@ -46,18 +44,11 @@ def ask(question, wait, from_menu):
 
 
 def add_milestone(text):
-    from breglib.mailbox import publish, pull, read_text
+    from breglib.mailbox import WAITING, add_milestone
 
-    pull()
-    config = load_config()
-    rows = (
-        read_text(os.path.join(config["box"], "milestones.md"))
-        or "# Milestones\n\n| Date | Side | Milestone |\n|---|---|---|"
-    )
-    line = redact(text, config).replace("|", "/").replace("\n", " ")
-    row = "| %s | %s | %s |" % (time.strftime("%Y-%m-%d"), config["side"], line)
-    # Rewrites the whole table, so it can't wait around: the peer may add a row in the meantime
-    publish({"milestones.md": rows + "\n" + row}, "milestone: " + line[:40], keep=False)
+    outcome = add_milestone(text)
+    if outcome.state == WAITING:
+        print("Not sent yet. %s.\n%s" % (outcome.why, SAVED))
 
 
 def mark_seen():
@@ -100,7 +91,7 @@ def main(args):
     elif command == "daily":
         from breglib.responder import send_daily_summary
 
-        send_daily_summary()
+        send_daily_summary(by_hand=True)
     elif command == "seen":
         mark_seen()
     elif command.startswith("hook-"):

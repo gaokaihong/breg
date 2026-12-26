@@ -3,7 +3,8 @@
     q/<recipient>/  direct questions          a/<author>/  answers, same filename as the question
     r/<recipient>/  shared turns              c/<author>/  comments, same filename as the turn
 
-Only q and r wake an agent. a and c trigger nothing, so the two agents can't get into a loop.
+Of what arrives here, only q and r wake an agent. a and c trigger nothing, so the two agents can't get into a loop.
+Besides these there are daily/, a page a day for those who switch that on, and milestones.md, a table both sides add to.
 
 The folder on this machine is a copy of the server's, nothing more. A power cut can leave Git in a state it refuses to
 work with, and until 1.6.1 that meant no mail at all until someone cleaned up by hand. So anything we write goes to the
@@ -21,6 +22,7 @@ from collections import namedtuple
 from datetime import datetime
 
 from breglib import outbox
+from breglib.access import permission
 from breglib.config import FileLock, load_config, log, read_json, recall_window, run_path
 from breglib.record import now, split_record, with_record
 from breglib.redact import redact
@@ -33,6 +35,9 @@ GIT_ENV = {
 IN_FRONT = ("-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false")
 IN_FRONT += ("-c", "http.lowSpeedLimit=100", "-c", "http.lowSpeedTime=15")  # give up on a server that stops talking
 PUSH_ATTEMPTS = 4
+NOW = 60  # seconds that something may take to go out when it has to go out now
+MILESTONES = "milestones.md"
+MILESTONES_START = "# Milestones\n\n| Date | Side | Milestone |\n|---|---|---|"
 MAX_SHOWN_CHARS = 6000
 MAX_ASK_CHARS = 8000  # how much of a question the answering agent reads; past that, the middle is left out
 MAX_TITLE_CHARS = 48  # of a filename
@@ -131,14 +136,25 @@ def _take_servers_version():
     behind = git("rev-parse", "HEAD").stdout != git("rev-parse", "origin/main").stdout
     if behind or git("status", "--porcelain", "--untracked-files=no").stdout:
         git("reset", "-q", "--hard", "origin/main")
-    # Half-written files would count as answers. What's still waiting to go out stays visible
-    waiting = {path: text for item in outbox.items().values() for path, text in item["files"].items()}
+    # Half-written files would count as answers
+    waiting = outbox.items().values()
     for path in git("ls-files", "--others", "-z").stdout.split("\0"):
-        if path and path not in waiting:
+        if path and not any(path in item["files"] for item in waiting):
             _remove(os.path.join(box, path))
-    for path, text in waiting.items():
-        if not os.path.exists(os.path.join(box, path)):
-            _write(os.path.join(box, path), text)
+    # What's still waiting to go out stays visible. Whatever is there already gets replaced, not trusted: it may have
+    # been cut short, or be what the server has, like this morning's summary when there's a new one
+    for item in waiting:
+        for path, text in item["files"].items():
+            _write(os.path.join(box, path), _with_row(os.path.join(box, path), text) if path == MILESTONES else text)
+
+
+def _with_row(path, row):
+    """Both sides add to the milestones, so what waits is only our row, and it goes under whatever is there by now."""
+    table = MILESTONES_START
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as file:
+            table = file.read().rstrip("\n")
+    return table if row in table.split("\n") else table + "\n" + row
 
 
 def _take_over_from_before_the_outbox():
@@ -148,7 +164,8 @@ def _take_over_from_before_the_outbox():
     """
     if git("config", "breg.outbox", check=False).returncode == 0:
         return
-    for path in git("diff", "--name-only", "-z", "--diff-filter=A", "origin/main...HEAD").stdout.split("\0"):
+    # Compared directly, not from where the two parted: if both sides set up an empty mailbox at once, they never met
+    for path in git("diff", "--name-only", "-z", "--diff-filter=A", "origin/main", "HEAD").stdout.split("\0"):
         if path.startswith("q/"):
             text = git("show", "HEAD:" + path).stdout
             outbox.put({path: text}, "ask: " + title_of(os.path.basename(path)))
@@ -163,8 +180,10 @@ def _is_sound():
 def _start_over():
     """Clone next to the broken copy first, so that failing here leaves us no worse off."""
     box = load_config()["box"]
-    fresh, broken = box + ".new", "%s.broken-%d" % (box, time.time())
-    settings = {key: git("config", key).stdout.strip() for key in ("remote.origin.url", "user.name", "user.email")}
+    fresh, broken = box + ".new", "%s.broken-%d" % (box, time.time() * 1000)
+    asked = ["config", "--file", os.path.join(box, ".git", "config")]  # Git may not take it for a repository any more
+    keys = ("remote.origin.url", "user.name", "user.email")
+    settings = {key: git(*asked, key, cwd=os.path.dirname(box)).stdout.strip() for key in keys}
     shutil.rmtree(fresh, ignore_errors=True)
     git("clone", "-q", settings.pop("remote.origin.url"), fresh, cwd=os.path.dirname(box))
     for key, value in settings.items():
@@ -175,9 +194,11 @@ def _start_over():
 
 
 def _write(path, text):
+    """Renamed into place, so that a hook waiting for a comment never reads half of it."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as file:
+    with open(path + ".new", "w", encoding="utf-8") as file:
         file.write(text.rstrip("\n") + "\n")
+    os.replace(path + ".new", path)
 
 
 def _remove(path):
@@ -191,19 +212,36 @@ SENT, WAITING, REFUSED = "sent", "waiting", "refused"
 Outcome = namedtuple("Outcome", "state why")  # why: what kept it from going out, in words for the owner
 
 
-def publish(files, message, allowed=None, keep=True):
+def publish(files, message, allowed=None):
     """Hand files ({path in the mailbox: content}) to the peer.
 
     SENT means the server has them, REFUSED that the owner has taken back what `allowed` stands for. If it doesn't work
-    out right now they're WAITING, and the daemon keeps trying; with keep=False it raises and forgets about them.
+    out right now they're WAITING, and the daemon keeps trying.
     """
-    return _hand_over(outbox.put(files, message, allowed), keep)
+    return _hand_over(outbox.put(files, message, allowed))
 
 
-def _hand_over(item, keep):
+def add_milestone(text):
+    config = _connected()
+    line = redact(text, config).replace("|", "/").replace("\n", " ")
+    row = "| %s | %s | %s |" % (time.strftime("%Y-%m-%d"), config["side"], line)
+    return publish({MILESTONES: row}, "milestone: " + line[:40])
+
+
+def _connected():
+    """The config, for whatever is about to send something."""
+    config = load_config()
+    if not config["connected"]:
+        raise RuntimeError("BREG is switched off. Turn the connection on first")
+    return config
+
+
+def _hand_over(item, keep=True):
     try:
         deliver()
     except RuntimeError as error:
+        if outbox.was_dropped(item):
+            return Outcome(REFUSED, "")
         if keep:
             log("Kept here until the connection is back: %s (%s)" % (item, error))
             return Outcome(WAITING, str(error))
@@ -222,6 +260,7 @@ def deliver():
             items = outbox.items()
             if not items:
                 return
+            _connected()  # what was waiting from before goes on waiting
             git("add", "--", *sorted({path for item in items.values() for path in item["files"]}))
             result = None
             # Nothing to commit means an earlier push got through and we just never heard back
@@ -315,17 +354,16 @@ def _time_in_name(name):
 
 def send(inbox, title, body, kind, about=None, keep=True):
     """Drop a file in the peer's inbox. Returns its name and the Outcome. `about` says where it came from, e.g. which
-    conversation."""
-    config = load_config()
-    if not config["connected"]:
-        raise RuntimeError("BREG is switched off. Turn the connection on first")
+    conversation. With keep=False it goes out now, under what's open now, or not at all: then it raises."""
+    config = _connected()
     label = "ask" if inbox == "q" else "share"
     fields = {"kind": kind, "from": config["me_name"], "to": config["peer_name"], "sent_at": now(), **(about or {})}
     folder = "%s/%s" % (inbox, config["peer"])
     with FileLock("names"):
         name = _free_name(redact(title, config), folder)  # redacted before it's cut short, or half a key gets through
         files = {"%s/%s" % (folder, name): with_record(fields, body, config)}
-        item = outbox.put(files, "%s: %s" % (label, title_of(name)))
+        now_or_never = {} if keep else {"allowed": permission(config, "connected"), "until": time.time() + NOW}
+        item = outbox.put(files, "%s: %s" % (label, title_of(name)), **now_or_never)
     return name, _hand_over(item, keep)
 
 
@@ -402,7 +440,7 @@ def shorten(text, limit):
     return "%s\n\n[... %d characters left out here ...]\n\n%s" % (text[:head], left_out, text[-tail:]), left_out
 
 
-def read_text(path, limit=None):
+def read_text(path):
     """File content, or None if the file is missing. HTML comments are taken out, since they don't show in rendered
     Markdown and could tell the agent things its owner never sees. Say so, or the sender wonders where they went."""
 
@@ -411,7 +449,7 @@ def read_text(path, limit=None):
 
     try:
         with open(path, encoding="utf-8", errors="ignore") as file:
-            return re.sub(r"<!--(.*?)-->", note, file.read(), flags=re.S).strip()[:limit]
+            return re.sub(r"<!--(.*?)-->", note, file.read(), flags=re.S).strip()
     except OSError:
         return None
 
@@ -447,17 +485,18 @@ def conversations(config, limit=30, scan=200):
     entries = sorted(entries, key=lambda entry: entry[:2], reverse=True)[:scan]
     dated = []
     for _, name, direction, owner, channel, path in entries:
-        ask_record, ask = split_record(read_text(path, MAX_SHOWN_CHARS))
-        dated.append((sent_time(ask_record, name), name, direction, owner, channel, ask_record, ask))
+        ask_record, ask = split_record(read_text(path))
+        shown, _ = shorten(ask, MAX_SHOWN_CHARS)
+        dated.append((sent_time(ask_record, name), name, direction, owner, channel, ask_record, shown))
     dated.sort(key=lambda entry: entry[:2], reverse=True)
 
     items, unread = [], 0
     for at, name, direction, owner, channel, ask_record, ask in dated:
         key = "%s/%s/%s" % (channel.outbox, owner, name)
-        reply_text = read_text(os.path.join(config["box"], key), MAX_SHOWN_CHARS)
+        reply_text = read_text(os.path.join(config["box"], key))
         reply_record, reply = split_record(reply_text) if reply_text else ({}, None)
         quiet = is_quiet(reply_record, reply)
-        reply = NOTHING_TO_ADD if _in_old_words(reply) else reply
+        reply = NOTHING_TO_ADD if _in_old_words(reply) else reply and shorten(reply, MAX_SHOWN_CHARS)[0]
         is_new = direction == "out" and bool(reply) and not quiet and key not in seen
         unread += is_new
         if len(items) < limit:

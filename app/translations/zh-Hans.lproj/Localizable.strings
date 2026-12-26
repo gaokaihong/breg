@@ -24,7 +24,7 @@
 "Add folder…" = "加文件夹…";
 "Add cloud repo…" = "加云端仓库…";
 "Add" = "加上";
-"Keeps a read-only copy on this computer and refreshes it now and then, using the Git sign-in you already have." = "会在本机留一份只读副本，隔一阵更新。用你电脑上现有的 Git 登录。";
+"Keeps a copy on this computer and refreshes it before answering, using the Git sign-in you already have." = "会在本机留一份副本，回答之前更新。用你电脑上现有的 Git 登录。";
 "That doesn't look like a repository address" = "这不像一个仓库地址";
 "%@'s side can ask about it" = "%@ 那一侧问得到";
 "My agent can read it when replying" = "我的代理回答时能读这里";
@@ -72,14 +72,17 @@
 "Settings" = "设置";
 "What's open" = "开放范围";
 "History" = "往来记录";
+"These are the latest 30. The mailbox folder has all of them; you can open it from Settings." = "这里是最近 30 条。全部都在信箱文件夹里，从设置里可以打开。";
 "When %@'s agent speaks up" = "%@ 的代理什么时候开口";
 "Can't reach mailbox" = "连不上信箱";
 "Connected" = "已连接";
 "Disconnected" = "已断开";
 "Connection" = "连接";
 "Nothing is sent, received or shared" = "不收、不发、不旁听";
-"The background service isn't running. Reopen the app" = "后台程序没在跑，请重新打开挂件";
+"Not running" = "没在运行";
+"The background service isn't responding. Log out and back in" = "后台程序没有动静，请注销再登录一次";
 "Connecting…" = "正在连接…";
+"This takes a few seconds" = "几秒钟就好";
 "Replying to %@: %@" = "正在回 %@：%@";
 "%lld characters, over %lld: %@'s agent won't see all of it. Shorten it if you can." = "有 %lld 字，超过 %lld 字，%@ 那边的代理看不全。最好删短再发。";
 "Ask %@'s side" = "问 %@ 那一侧一句";
@@ -90,7 +93,7 @@
 "As soon as I send" = "我一发话就说";
 "With my agent" = "和我的代理同时开工";
 "After my agent replies" = "等我的代理答完再说";
-"Full turn" = "看完整一轮再评";
+"Both what I said and the answer" = "连同代理的回答一起送";
 "Recent" = "最近往来";
 "See all" = "全部";
 "Today for %@: %lld/%lld answers, %lld/%lld comments" = "今天替 %@ 答 %lld/%lld，评 %lld/%lld";
@@ -99,6 +102,7 @@
 "Answer from %@'s side" = "%@ 那一侧的回答";
 "I asked, no answer yet" = "我问的，还没回";
 "My side commented for %@" = "我方评了 %@ 一条";
+"%@ shared this with my side" = "%@ 送来给我方旁听";
 "%@ asked my side" = "%@ 问我方";
 
 /* app/SettingsPage.swift */
@@ -125,7 +129,7 @@
 "Older than" = "超过";
 "Stale after" = "超过多久算过期";
 "Follow up on earlier exchanges" = "接着上文答";
-"Includes recent exchanges, so %@ can ask follow-ups" = "带上同一话题最近几次往来，%@ 可以追问";
+"Includes recent exchanges, so %@ can ask follow-ups" = "带上最近几次往来，%@ 可以追问";
 "Follow up" = "接着上文答";
 "How many" = "最多带几次";
 "Not older than" = "只带多久以内的";
@@ -145,8 +149,8 @@
 "hr" = "小时";
 "day" = "天";
 "Check now" = "现在看";
-"Checked" = "看过了";
-"Checking costs nothing; slower just means later." = "看一眼不花额度，调慢只是晚一点收到。";
+"Looking now" = "正在看";
+"Checking costs no quota. Past 20 minutes, %@ may see me as offline." = "看一眼不花额度。隔 20 分钟以上，%@ 那边可能显示我离线。";
 "General" = "通用";
 "Version" = "版本";
 "Check" = "检查更新";
@@ -217,7 +221,8 @@
 "The agent came back with nothing" = "代理没有给出内容";
 "The agent didn't finish in time" = "代理没有在规定时间内答完";
 "The agent can't read the open folders. It may be out of date; please update it" = "代理读不到开放的文件夹，可能版本太旧，请更新";
-"The agent could read outside what's open, so it wasn't used" = "代理没有锁在开放范围里，所以没有用它来答";
+"The agent could read what isn't open, so it wasn't used" = "没开放的东西代理也读得到，所以没有用它来答";
+"Couldn't keep this computer's Codex skills out of the answer, so it wasn't used" = "关不掉这台电脑上 Codex 的技能，所以没有用它来答";
 "The agent could change files in the open folders, so it wasn't used" = "代理改得了开放文件夹里的文件，所以没有用它来答";
 "This computer has no sandbox-exec to lock the agent in with, so it wasn't used" = "这台电脑上没有 sandbox-exec，锁不住代理，所以没有用它来答";
 "Some programs the agent started didn't stop. Restarting this computer will stop them" = "代理起的程序有几个没停下来，重启这台电脑就会停";

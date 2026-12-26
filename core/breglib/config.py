@@ -1,6 +1,7 @@
 """Config, state files and cross-process locks.
 
-The UI only writes config.json and only reads state.json. The daemon does all the work; the two never talk directly.
+The UI writes config.json and reads state.json. The daemon works from the one and keeps the other current; the two never
+talk directly. The UI leaves a note in run/ when something can't wait, and runs breg.py for what the user clicks.
 """
 
 import copy
@@ -32,7 +33,7 @@ DEFAULTS = {
     "connected": True,  # master switch: off means no receiving, sending or sharing
     "accept": True,  # let the peer ask us
     "mode": "ask",  # ask: only when asked; before: as soon as I send; after: once my agent has replied
-    "sessions": [],  # conversations switched on one by one, even if their folder isn't shared
+    "sessions": [],  # conversations switched on one by one, in an open folder that doesn't share the others
     "muted": [],  # conversations switched off one by one: not shared, not searchable
     "inject": True,  # feed incoming comments to our own agent too
     "interval": {"value": 5, "unit": "s"},  # mailbox polling interval
@@ -70,7 +71,7 @@ def stale_after(config):
 
 
 def recall_window(config):
-    """How far back an earlier exchange still counts as the same topic, in seconds."""
+    """How long before a question an earlier exchange may have been and still go along with it, in seconds."""
     return _seconds(config["recall"])
 
 

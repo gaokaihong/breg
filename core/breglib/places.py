@@ -1,13 +1,14 @@
 """Lists places the user might open up: folders their agent worked in recently. Names and times only, never
 content."""
 
+import glob
 import os
 import re
 import subprocess
 
-from breglib.access import CLAUDE_PROJECTS, claude_slug, find_item, is_inside, is_readable, real, repo_status, worktrees
+from breglib.access import CLAUDE_PROJECTS, find_item, is_inside, is_readable, real, repo_status, started_in, worktrees
 from breglib.codex_threads import AppServer, recent_threads
-from breglib.config import HOME, log, read_json
+from breglib.config import HOME, log
 from breglib.keyfiles import key_files
 
 MAX_PLACES = 12
@@ -64,12 +65,12 @@ def _repository(folder):
 
 
 def _claude_folders():
+    """Asks the conversations themselves. The list of projects in ~/.claude.json isn't always there."""
     folders = {}
-    for folder in read_json(os.path.expanduser("~/.claude.json"), {}).get("projects", {}):
-        try:
-            folders[folder] = os.path.getmtime(os.path.join(CLAUDE_PROJECTS, claude_slug(folder)))
-        except OSError:
-            continue  # no transcripts left, probably ancient
+    for transcript in glob.glob(glob.escape(CLAUDE_PROJECTS) + "/*/*.jsonl"):
+        folder = started_in(transcript)
+        if folder:
+            folders[folder] = max(os.path.getmtime(transcript), folders.get(folder, 0))
     return folders
 
 

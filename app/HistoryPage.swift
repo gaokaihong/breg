@@ -40,6 +40,13 @@ struct HistoryPage: View {
                 ForEach(store.threads) { t in ConversationRow(store: store, t: t) { page = .thread(t.id) } }
             }
         }
+        if store.threads.count >= 30 {  // as many as the daemon passes on
+            Text(store.t("These are the latest 30. The mailbox folder has all of them; you can open it from Settings."))
+                .font(.system(size: pt(11))).foregroundStyle(Palette.onBase).fixedSize(
+                    horizontal: false, vertical: true
+                )
+                .padding(.horizontal, ui(4))
+        }
     }
 }
 

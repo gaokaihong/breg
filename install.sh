@@ -107,20 +107,26 @@ rm -rf "$previous"
 mkdir -p "$previous"
 [[ ! -d "$home_dir/core" ]] || mv "$home_dir/core" "$previous/"
 [[ ! -d "$HOME/Applications/BREG.app" ]] || mv "$HOME/Applications/BREG.app" "$previous/"
-cp -R "$source_dir/core" "$home_dir/core"
-ditto -x -k "$source_dir/dist/BREG.zip" "$HOME/Applications"
-start_all
+put_in_place() {
+  cp -R "$source_dir/core" "$home_dir/core" && ditto -x -k "$source_dir/dist/BREG.zip" "$HOME/Applications"
+}
 
-# An update may install with nobody watching, so a version that doesn't start must not leave them without one
-if [[ -n "$update" && -d "$previous/core" && -d "$previous/BREG.app" ]] && ! is_up; then
-  version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$home_dir/core/breglib/__init__.py")
-  stop_all
-  rm -rf "$home_dir/core" "$HOME/Applications/BREG.app"
-  mv "$previous/core" "$home_dir/"
-  mv "$previous/BREG.app" "$HOME/Applications/"
-  print -r -- "{\"news\": [], \"at\": $(date +%s), \"failed\": \"${version:-?}\"}" > "$home_dir/run/update.json"
+if [[ -n "$update" && -d "$previous/core" && -d "$previous/BREG.app" ]]; then
+  # An update may install with nobody watching. Whatever goes wrong, a full disk as much as a version that doesn't
+  # start, must not leave them without one. "set -e" is off inside an if, so every step has to be chained to the next
+  if ! { put_in_place && start_all && is_up }; then
+    version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$source_dir/core/breglib/__init__.py")
+    stop_all
+    rm -rf "$home_dir/core" "$HOME/Applications/BREG.app"
+    mv "$previous/core" "$home_dir/"
+    mv "$previous/BREG.app" "$HOME/Applications/"
+    print -r -- "{\"news\": [], \"at\": $(date +%s), \"failed\": \"${version:-?}\"}" > "$home_dir/run/update.json" || true
+    start_all
+    echo "The new version didn't start, so the previous one was put back."
+    exit 1
+  fi
+else
+  put_in_place
   start_all
-  echo "The new version didn't start, so the previous one was put back."
-  exit 1
 fi
 echo "Done. The BREG icon is in the menu bar now, and will be there every time you log in."

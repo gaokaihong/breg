@@ -32,9 +32,9 @@ struct SettingsPage: View {
             Separator()
             AccessLink(store: store) { page = .access(fromSettings: true) }
             Separator()
-            agent("answer", store.t("Answers"), store.t("Needs thorough lookup"), 40)
+            agent("answer", store.t("Answers"), store.t("Needs thorough lookup"), effort: "medium", 40)
             Separator()
-            agent("reflect", store.t("Comments"), store.t("Frequent, so keep effort low"), 80)
+            agent("reflect", store.t("Comments"), store.t("Frequent, so keep effort low"), effort: "low", 80)
             SettingRow(
                 title: store.t("Skip stale turns"),
                 note: store.t("Piled up while offline. Direct questions still get answers")
@@ -87,7 +87,8 @@ struct SettingsPage: View {
             SettingRow(title: store.t("Every")) {
                 HStack(spacing: ui(6)) {
                     NumberField(
-                        v: store.bind("interval.value", 5, 1...999), range: 1...999, label: store.t("Interval"))
+                        v: store.bind("interval.value", 5, shortest...999), range: shortest...999,
+                        label: store.t("Interval"))
                     Picker("", selection: store.bind("interval.unit", "s")) {
                         Text(store.t("sec")).tag("s")
                         Text(store.t("min")).tag("m")
@@ -96,11 +97,11 @@ struct SettingsPage: View {
                     }.labelsHidden().frame(width: ui(76)).controlSize(.small)
                     Button(store.t("Check now")) {
                         store.poke()
-                        store.say(store.t("Checked"))
+                        store.say(store.t("Looking now"))
                     }.controlSize(.small)
                 }
             }
-            Text(store.t("Checking costs nothing; slower just means later.")).font(
+            Text(store.t("Checking costs no quota. Past 20 minutes, \(store.peer) may see me as offline.")).font(
                 .system(size: pt(11))
             ).foregroundStyle(.secondary)
         }
@@ -132,13 +133,15 @@ struct SettingsPage: View {
             Separator()
             HStack {
                 Button(store.t("Open mailbox folder")) {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: store.str("box")))
+                    NSWorkspace.shared.open(URL(fileURLWithPath: store.str("box", home + "/box")))
                 }
                 Spacer()
                 Button(store.t("Quit")) { NSApp.terminate(nil) }
             }.controlSize(.small).padding(.top, ui(3))
         }
     }
+    /// The daemon never checks more often than every two seconds.
+    var shortest: Int { store.str("interval.unit", "s") == "s" ? 2 : 1 }
     var updateNote: String {
         switch store.str("update", "notify") {
         case "off": return store.t("Only when you click Check")
@@ -171,13 +174,12 @@ struct SettingsPage: View {
         default: return id
         }
     }
-    func agent(_ k: String, _ title: String, _ note: String, _ cap: Int) -> some View {
+    func agent(_ k: String, _ title: String, _ note: String, effort: String, _ cap: Int) -> some View {
         let cur = store.str("\(k).model")
         let list = store.models
         let efs = list.first { $0.id == cur }?.efforts ?? ["low", "medium", "high"]
         return VStack(alignment: .leading, spacing: ui(5)) {
-            SettingRow(title: title, note: store.actual(k).map { store.t("Last used \($0)") } ?? note)
-            { EmptyView() }
+            SettingRow(title: title, note: store.actual(k).map { store.t("Last used \($0)") } ?? note) { EmptyView() }
             HStack(spacing: ui(6)) {
                 Picker(store.t("Model"), selection: store.bind("\(k).model", "opus")) {
                     ForEach(list) { Text($0.name).tag($0.id) }
@@ -185,7 +187,7 @@ struct SettingsPage: View {
                         Text(cur.isEmpty ? store.t("Default") : cur).tag(cur)
                     }
                 }.labelsHidden()
-                Picker(store.t("Effort"), selection: store.bind("\(k).effort", "medium")) {
+                Picker(store.t("Effort"), selection: store.bind("\(k).effort", effort)) {
                     ForEach(efs, id: \.self) { Text(effortName($0)).tag($0) }
                 }.labelsHidden().frame(width: ui(92), alignment: .leading)
                 Spacer(minLength: 0)

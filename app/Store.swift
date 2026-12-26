@@ -25,7 +25,8 @@ struct Session: Identifiable {
     let at: Date
 }
 
-/// The UI does two things: write config.json and read state.json. Mailbox I/O and agent calls all live in the daemon.
+/// The UI writes config.json and reads state.json. It never touches the mailbox or an agent itself: the daemon does that,
+/// or breg.py for what the user clicks.
 final class Store: ObservableObject {
     @Published var conf: JSON = [:]
     @Published var state: JSON = [:]

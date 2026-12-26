@@ -1,7 +1,7 @@
 """Access scope: what the peer can ask about, and which conversations they can follow.
 
-The config holds a list of entries, one per place: a folder, a repo, a single worktree, or a local read-only
-copy of a cloud repo. The most specific path wins, so you can open a whole project and close one folder in it.
+The config holds a list of entries, one per place: a folder, a repo, a single worktree, or our own copy of
+a cloud repo. The most specific path wins, so you can open a whole project and close one folder in it.
 Anything not covered by an entry is off limits.
 
     {"path": "/Users/ann/web", "on": true, "listen": true, "history": true}
@@ -11,6 +11,7 @@ listen   conversations started here are shared with the peer
 history  past conversations and memory from here can be searched
 """
 
+import glob
 import json
 import os
 import re
@@ -19,12 +20,15 @@ import time
 
 from breglib.config import CONFIG_PATH, HOME, load_config, log, read_json, write_json
 
-CLAUDE_PROJECTS = os.path.expanduser("~/.claude/projects")
+# The real path: the lock goes by those, and ~/.claude may well be a symlink to a bigger drive
+CLAUDE_PROJECTS = os.path.realpath(os.path.expanduser("~/.claude/projects"))
+TRANSCRIPT_START = 200_000  # bytes. The first message says where it was started, and can be a long one
 REPOS_DIR = os.path.join(HOME, "repos")
 WORKTREE_CACHE_SECONDS = 60
 REPO_REFRESH_SECONDS = 600
 
 _worktree_cache = {}
+_started_in = {}  # {transcript: folder}; never changes, and there can be thousands of them
 repo_status = {}  # {copy path: error}, surfaced in the UI
 
 
@@ -89,13 +93,12 @@ def find_item(config, folder):
 
 
 def is_conversation_shared(config, session, folder):
-    """Should this conversation be shared? A per-conversation override beats its folder."""
-    if session in config["muted"]:
-        return False
-    if session in config["sessions"]:
-        return True
+    """Should this conversation be shared? Its own switch beats what its folder says about sharing. But a folder that
+    was closed or taken off the list beats both: whoever does that expects everything in it to stop."""
     item = find_item(config, folder) if folder else None
-    return bool(item and item.get("on") and item.get("listen"))
+    if session in config["muted"] or not (item and item.get("on")):
+        return False
+    return session in config["sessions"] or bool(item.get("listen"))
 
 
 def reach(config):
@@ -132,8 +135,9 @@ def allows(scope, folder):
 
 
 class Permission:
-    """What the owner allowed when a run started: which switches were on, and what was open. Call it to ask whether all of
-    that still stands. We ask every second while an agent runs, and once more before its answer goes out.
+    """What the owner allowed when a run started: which switches were on ("daily.on" is the one inside "daily"), and
+    what was open. Call it to ask whether all of that still stands. We ask every second while an agent runs, and once
+    more before its answer goes out.
 
     Asking only once at the start isn't enough. The answer already holds what the agent has read, so closing a folder
     halfway has to stop that answer as well. Opening more doesn't.
@@ -150,7 +154,7 @@ class Permission:
             return False
         if seen != self._seen:
             now = load_config()
-            stands = all(now[name] for name in self._switches) and _still_covers(_opened(now), self._opened)
+            stands = all(_is_on(now, name) for name in self._switches) and _still_covers(_opened(now), self._opened)
             self._seen, self._allowed = seen, stands
         return self._allowed
 
@@ -164,6 +168,12 @@ class Permission:
 
 def permission(config, *switches):
     return Permission(switches, _opened(config))
+
+
+def _is_on(config, switch):
+    for key in switch.split("."):
+        config = config[key]
+    return bool(config)
 
 
 def _opened(config):
@@ -182,55 +192,80 @@ def _still_covers(now, before):
     return all(set(before[key]) <= set(now[key]) for key in ("history", "unlocked"))
 
 
+def branch(folder):
+    """The Git branch this folder is on, or an empty string."""
+    try:
+        command = ["git", "-C", folder, "branch", "--show-current"]
+        return subprocess.run(command, capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
 def claude_slug(path):
     """Claude Code keeps conversations and memory per folder; the directory name is the path with every symbol
-    replaced by a dash."""
+    replaced by a dash.
+
+    That can't be reversed, and it isn't unique either: /a/b-c and /a/b/c share a directory, and so do any two folders
+    side by side whose Chinese names have the same length. To tell what's from where, ask started_in.
+    """
     return re.sub(r"[^A-Za-z0-9]", "-", path)
 
 
+def started_in(transcript):
+    """The folder this Claude conversation was started in, or None if it doesn't say."""
+    if transcript not in _started_in:
+        name = os.path.basename(os.path.dirname(transcript))
+        try:
+            with open(transcript, "rb") as file:
+                start = file.read(TRANSCRIPT_START)
+            folders = [json.loads(found) for found in re.findall(rb'"cwd":\s*("(?:[^"\\]|\\.)*")', start)]
+        except (OSError, ValueError):  # gone since it was listed, or not what we take it for
+            return None
+        folder = next((folder for folder in folders if claude_slug(folder) == name), None)
+        if folder is None:  # it may have gone elsewhere afterwards, but it's filed under where it started
+            return None
+        _started_in[transcript] = folder
+    return _started_in[transcript]
+
+
 def claude_history(config, scope):
-    """Claude's conversation folders for the open places, plus the individually muted conversations in them."""
-    try:
-        names = os.listdir(CLAUDE_PROJECTS)
-    except OSError:
-        return [], []
+    """Claude's conversation folders for the open places, and what has to stay closed in them: muted conversations,
+    those from a place that isn't open, and whatever we can't tell. Returns (folders, closed paths)."""
+
+    def is_open(place):
+        item = find_item(config, place)
+        return bool(item and item.get("on") and item.get("history") and allows(scope, place))
+
     slugs = {claude_slug(path): path for path in scope["read"]}
-    folders = []
-    for name in names:
-        folder = slugs.get(name)
-        if folder is None and any(name.startswith(slug + "-") for slug in slugs):
-            folder = _recorded_folder(os.path.join(CLAUDE_PROJECTS, name))
-        item = find_item(config, folder) if folder else None
-        if item and item.get("on") and item.get("history") and allows(scope, folder):
-            folders.append(os.path.join(CLAUDE_PROJECTS, name))
-    hidden = [
-        os.path.join(folder, session + suffix)
-        for folder in folders
-        for session in config["muted"]
-        for suffix in (".jsonl", "")
-    ]
-    return sorted(folders), [path for path in hidden if os.path.exists(path)]
+    folders, closed = [], []
+    for folder in sorted(glob.glob(glob.escape(CLAUDE_PROJECTS) + "/*/")):
+        folder = folder.rstrip("/")
+        name = os.path.basename(folder)
+        if not any(name == slug or name.startswith(slug + "-") for slug in slugs):
+            continue
+        entries = os.listdir(folder)
+        started = {entry[:-6]: started_in(os.path.join(folder, entry)) for entry in entries if entry.endswith(".jsonl")}
+        places = set(filter(None, started.values()))
+        if not places and name in slugs:  # nothing but memory
+            places = {slugs[name]}
+        opened = {place for place in places if is_open(place)}
+        if not opened:
+            continue
+        folders.append(folder)
+        fine = {session for session, place in started.items() if place in opened} - set(config["muted"])
+        if places == opened:
+            fine.add("memory")  # all of them share one, so it's open only if they all are
+        # The rest isn't always a conversation: some versions keep an index with the opening words of every one
+        closed += [os.path.join(folder, entry) for entry in entries if entry.split(".")[0] not in fine]
+    return folders, closed
 
 
-def _recorded_folder(directory):
-    """The slug can't be reversed (a dash could be any symbol), so read the path from the start of a transcript."""
-    for name in sorted(os.listdir(directory)):
-        if name.endswith(".jsonl"):
-            with open(os.path.join(directory, name), "rb") as file:
-                found = re.search(rb'"cwd":\s*("(?:[^"\\]|\\.)*")', file.read(200_000))
-            if found:
-                folder = json.loads(found.group(1))
-                if claude_slug(folder) == os.path.basename(directory):
-                    return folder
-    return None
-
-
-# ---------- Cloud repos: keep a local read-only copy ----------
+# ---------- Cloud repos: keep a local copy ----------
 
 
 def refresh_repos(config):
     """A cloud repo lives on someone else's server, out of reach for a local agent. Clone it once, then refresh
-    now and then."""
+    before a reply, every ten minutes at most."""
     for item in config["access"]:
         if not (item.get("url") and item.get("on")):
             continue

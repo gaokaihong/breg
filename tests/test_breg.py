@@ -39,6 +39,29 @@ answer = "Nothing to add." if "(dull)" in text else "[decided] We settled this. 
 print(json.dumps({"result": answer, "modelUsage": {"fake-model-1": {"outputTokens": 5}}}))
 """
 
+# Fake Codex: lists the conversations and skills it's given, locks nothing but says it does, and records what it was told
+FAKE_CODEX = """#!/usr/bin/env python3
+import json, os, sys
+home, args = os.environ["BREG_HOME"], sys.argv[1:]
+if args[0] == "app-server":
+    with open(home + "/threads.json") as file:
+        threads = json.load(file)
+    results = {"thread/list": {"data": threads}, "skills/list": {"data": [{"skills": [{"path": "/skills/mine/SKILL.md"}]}]}}
+    for call in map(json.loads, sys.stdin):
+        if call["method"] == "thread/read":
+            said = [{"type": "agentMessage", "text": "said in " + call["params"]["threadId"]}]
+            results["thread/read"] = {"thread": {"cwd": "/", "turns": [{"items": said}]}}
+        if "id" in call:
+            print(json.dumps({"id": call["id"], "result": results.get(call["method"], {})}), flush=True)
+elif args[0] == "sandbox":
+    print("open" if "/bin/cat" in args else "")
+else:
+    with open(home + "/calls.jsonl", "a") as file:
+        file.write(json.dumps({"args": args}) + "\\n")
+    with open(args[args.index("-o") + 1], "w") as file:
+        file.write("[decided] We settled this.")
+"""
+
 # Stands in for launchd: really runs the daemon, only pretends to run the app
 FAKE_LAUNCHCTL = """#!/usr/bin/env python3
 import os, plistlib, signal, subprocess, sys
@@ -46,7 +69,10 @@ verb, target, pid_file = sys.argv[1], sys.argv[-1], os.environ["HOME"] + "/serve
 if verb == "print":
     print("state = running")
 elif verb == "bootout" and target.endswith("serve") and os.path.exists(pid_file):
-    os.kill(int(open(pid_file).read()), signal.SIGKILL)
+    pid = open(pid_file).read()
+    seen = subprocess.run(["ps", "-o", "command=", "-p", pid], capture_output=True, text=True).stdout
+    if os.environ["HOME"] in seen:  # numbers get used again, so look before killing
+        os.kill(int(pid), signal.SIGKILL)
     os.remove(pid_file)
 elif verb == "bootstrap" and target.endswith("serve.plist"):
     command = plistlib.load(open(target, "rb"))["ProgramArguments"]
@@ -298,6 +324,36 @@ class BregTest(unittest.TestCase):
         self.assertEqual(len(sent), 1, sent)
         self.assertIn("inside", self.ann.read("r/bob"))
 
+    def share(self, text, session="s1", folder=None):
+        """One whole turn in "after my agent has replied" mode."""
+        payload = {"session_id": session, "last_assistant_message": "All done."}
+        payload.update({"cwd": folder} if folder else {})
+        self.ann.run("hook-prompt", payload={**payload, "prompt": text})
+        self.ann.run("hook-stop-send", payload=payload)
+
+    def test_a_closed_folder_beats_a_conversation_picked_in_it(self):
+        for access in ([self.ann.item("work", on=False)], []):
+            self.ann.set(mode="after", access=access, sessions=["s1"])
+            self.share(LONG_PROMPT, folder=self.ann.work)
+        self.assertEqual(self.ann.files("r/bob"), [])
+
+    def test_a_hook_that_names_no_folder_goes_by_the_last_one(self):
+        self.ann.set(mode="after")
+        self.share("OK", folder=self.ann.work)
+        self.share(LONG_PROMPT)
+        self.assertEqual(len(self.ann.files("r/bob")), 1)
+
+    def test_what_was_said_while_switched_off_is_never_shared(self):
+        """Nor may the reply to it go out under whatever was said before."""
+        self.ann.set(mode="after")
+        for off, on in (({"connected": False}, {"connected": True}), ({"muted": ["s1"]}, {"muted": []})):
+            self.prompt(self.ann, "Said openly. " + LONG_PROMPT)
+            self.ann.set(**off)
+            self.prompt(self.ann, "Between us. " + LONG_PROMPT)
+            self.ann.set(**on)
+            self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "A private reply."})
+        self.assertEqual(self.ann.files("r/bob"), [])
+
     def test_worktrees_follow_their_repository(self):
         repo, tree = self.ann.folder("repo"), os.path.join(os.path.realpath(self.ann.home), "elsewhere")
         git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -376,15 +432,127 @@ class BregTest(unittest.TestCase):
                     file.write("{}")
             self.assertEqual(self.read_as_agent(*closed), [False] * len(closed))
 
-    def test_git_history_is_closed(self):
-        """Or a closed folder and a deleted .env could be dug out with "git show"."""
-        paths = [self.bob.work + "/.git/objects/ab/cdef", self.bob.work + "/inside/.git/objects/pack/x.pack"]
-        plain = [self.bob.work + "/.git/HEAD", self.bob.work + "/git/objects/a.txt"]
-        for path in paths + plain:
+    def versions(self):
+        """Everywhere Git keeps old versions, and some names that only look like it. Returns (closed, plain)."""
+        closed = [".git/objects/ab/cdef", "inside/.git/objects/pack/x.pack", ".git/modules/sub/objects/ab/cdef"]
+        closed += [".git/HEAD", ".git/index", ".git/logs/HEAD", ".git/config", ".git/lfs/objects/ab/cd/abcd"]
+        closed += ["old.git/config", "old.git/objects/ab/cdef", ".bare/packed-refs", "any/objects/pack/x.pack"]
+        closed += [".hg/store/data", ".svn/pristine/ab/x", ".jj/repo/store/x"]
+        plain = ["git/a.txt", "git.md", "digit/a.txt", "objects/a.txt", "objects/face/a.txt", ".gitignore"]
+        for name in closed + plain:
+            path = os.path.join(self.bob.work, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as file:
                 file.write("x")
-        self.assertEqual(self.read_as_agent(*paths, *plain), [False, False, True, True])
+        return [[os.path.join(self.bob.work, name) for name in names] for names in (closed, plain)]
+
+    def test_git_history_is_closed(self):
+        """Or a closed folder and a deleted .env could be dug out with "git show"."""
+        closed, plain = self.versions()
+        self.assertEqual(self.read_as_agent(*closed), [False] * len(closed))
+        self.assertEqual(self.read_as_agent(*plain), [True] * len(plain))
+
+    @unittest.skipUnless(shutil.which("codex"), "Codex isn't installed here")
+    def test_the_real_codex_keeps_the_same_things_closed(self):
+        """Codex reads patterns its own way, so what we hand it is only worth something once its own lock was asked."""
+        closed, plain = self.versions()
+        closed += [self.bob.work + "/deploy/.env.local", self.bob.folder("work/private") + "/note.txt"]
+        closed += [self.bob.folder("outside") + "/note.txt"]
+        os.makedirs(self.bob.work + "/deploy")
+        with open(self.bob.work + "/deploy/.env.local", "w") as file:
+            file.write("x")
+        self.bob.set(access=[self.bob.item("work"), {"path": self.bob.work + "/private", "on": False}])
+        code = (
+            "import subprocess\nfrom breglib import lock\nfrom breglib.access import reach\n"
+            "from breglib.config import load_config\n%s\n"
+            "rules = lock.codex_permissions(reach(load_config()), [], {})\n"
+            "prefix = [%r, 'sandbox', *rules, '-P', lock.PROFILE]\n"
+            "print([path for path in %r if subprocess.run([*prefix, '/bin/cat', path], capture_output=True).stdout])\n"
+            "try: lock.check_lock(prefix); print('holds')\nexcept RuntimeError as error: print(error)"
+        )
+        codex = os.path.realpath(shutil.which("codex"))
+        seen, verdict = self.bob.python(code % ("", codex, closed + plain)).splitlines()
+        self.assertEqual((seen, verdict), (str(plain), "holds"))
+        without = self.bob.python(code % ("lock.VERSIONS = ['nothing']", codex, [])).splitlines()[1]
+        self.assertIn("could read what isn't open", without, "and checking the lock would have noticed")
+
+    def test_the_agent_hears_which_branch_it_is_on(self):
+        subprocess.run(["git", "init", "-q", "-b", "new-login", self.bob.work], check=True)
+        self.ann.run("ask", "Where does this stand?")
+        self.bob.respond()
+        args = self.bob.calls()[0]["args"]
+        self.assertIn("(on Git branch new-login)", args[args.index("--append-system-prompt") + 1])
+
+    # ---------- Past conversations ----------
+
+    def conversation(self, folder, name, cwd):
+        """A Claude conversation, filed where Claude Code would."""
+        path = "%s/.claude/projects/%s/%s" % (os.path.realpath(self.bob.home), folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as file:
+            file.write(json.dumps({"cwd": cwd}) + "\n" if name.endswith(".jsonl") else "what is in " + name)
+        return path
+
+    def test_folders_that_look_the_same_to_claude_code_stay_apart(self):
+        """It replaces every symbol in the path, so two Chinese names of the same length share one folder."""
+        ours, other = self.bob.item(CHINESE[:2]), self.bob.item(CHINESE[2:4], on=False)
+        folder = re.sub(r"[^A-Za-z0-9]", "-", ours["path"])
+        self.bob.set(access=[ours, self.bob.item("work", history=False)])
+        mine = self.conversation(folder, "mine.jsonl", ours["path"])
+        memory = self.conversation(folder, "memory/MEMORY.md", None)
+        index = self.conversation(folder, "sessions-index.json", None)
+        gone = self.conversation(folder, "gone/output.txt", None)
+        read = self.read_as_agent(mine, memory, index, gone)
+        self.assertEqual(read, [True, True, False, False], "the index names muted ones too, and gone could be anyone's")
+        theirs = self.conversation(folder, "theirs.jsonl", other["path"])
+        output = self.conversation(folder, "theirs/output.txt", None)
+        unknown = self.conversation(folder, "unknown.jsonl", None)
+        self.assertEqual(self.read_as_agent(mine, theirs, output, unknown, memory), [True] + [False] * 4)
+        prompts = [call["args"][call["args"].index("--append-system-prompt") + 1] for call in self.bob.calls()]
+        self.assertEqual(["what is in memory" in prompt for prompt in prompts], [True, False])
+        self.bob.set(access=[self.bob.item("work", history=False)])
+        self.assertEqual(self.read_as_agent(mine, memory), [False, False])
+
+    def use_codex(self, threads=()):
+        with open(self.bob.config["bin"], "w") as file:
+            file.write(FAKE_CODEX)
+        with open(self.bob.home + "/threads.json", "w") as file:
+            json.dump([{"id": name, "cwd": cwd, "updatedAt": 1} for name, cwd in threads], file)
+        self.bob.set(harness="codex")
+
+    def test_codex_answers_without_its_owners_skills(self):
+        self.use_codex()
+        self.ann.run("ask", "What does $mine say?")
+        self.bob.respond()
+        self.assertIn("[decided]", self.ann.read("a/bob"))
+        args = self.bob.calls()[0]["args"]
+        self.assertIn('skills.config=[{path="/skills/mine/SKILL.md",enabled=false}]', args)
+        self.assertIn("project_root_markers=[]", args)
+        self.assertIn("Never repeat what they say", args[-1])
+
+    def test_codex_exports_hold_only_what_is_open_now(self):
+        """The lock works per folder, so an export that stays behind would still be readable."""
+        ours, other = self.bob.item(CHINESE[:2]), self.bob.item(CHINESE[2:4], on=False)
+        code = (
+            "import glob, os\nfrom breglib.access import reach\nfrom breglib.codex_threads import HISTORY_DIR, sync_history\n"
+            "from breglib.config import load_config\nconfig = load_config()\n"
+            "open_now = sync_history(config, reach(config), config['bin'])\n"
+            "print(sorted(os.path.basename(p)[:-3] for f in open_now for p in glob.glob(f + '/*.md')), "
+            "len(glob.glob(HISTORY_DIR + '/*/*.md')))"
+        )
+        threads = [("one", ours["path"]), ("two", ours["path"]), ("three", other["path"]), ("four", self.bob.work)]
+        self.use_codex(threads)
+        self.bob.set(access=[ours, {**other, "on": True}, self.bob.item("work")])
+        self.assertEqual(self.bob.python(code), "['four', 'one', 'three', 'two'] 4")
+        self.bob.set(access=[ours, other, self.bob.item("work")])
+        self.assertEqual(self.bob.python(code), "['four', 'one', 'two'] 3", "closed")
+        self.bob.set(muted=["one"])
+        self.assertEqual(self.bob.python(code), "['four', 'two'] 2", "muted")
+        self.use_codex(threads[:1] + threads[2:])
+        self.assertEqual(self.bob.python(code), "['four'] 1", "gone from Codex's list, or too far back in it")
+        self.use_codex(threads)
+        self.bob.set(access=[ours, {**other, "on": True}], muted=[])
+        self.assertEqual(self.bob.python(code), "['one', 'three', 'two'] 3", "and back once it's open again")
 
     def test_the_agents_program_never_opens_the_whole_disk(self):
         code = (
@@ -561,6 +729,51 @@ class BregTest(unittest.TestCase):
         self.assertEqual(self.bob.files("a/ann"), [], "answers are given afresh, under whatever is open now")
         self.assertEqual(self.ann.python(self.PENDING), "0")
 
+    CHECK = (
+        "from breglib.daemon import Daemon; from breglib.config import load_config; d = Daemon()\n"
+        "for _ in range(2): d._check_mailbox(load_config())\nprint(d.link['link'], d.link['error'])"
+    )
+
+    def test_the_daemon_replaces_a_copy_that_cannot_even_be_asked(self):
+        """After a power cut the branch file can be there and empty. Then asking what we have already fails."""
+        self.ann.run("ask", "Hello?")
+        for name in ("refs/heads/main", "HEAD"):
+            with self.subTest(name):
+                open(os.path.join(self.bob.box, ".git", name), "w").close()
+                self.assertEqual(self.bob.python(self.CHECK), "ok")
+                self.assertEqual(len(self.bob.files("q/bob")), 1)
+
+    def test_a_message_cut_short_by_a_power_cut_is_written_again(self):
+        path = "q/bob/20260101-010000_x.md"
+        self.ann.python("from breglib import outbox; outbox.put({%r: 'all of it'}, 'x')" % path)
+        os.makedirs(os.path.join(self.ann.box, "q/bob"))
+        with open(os.path.join(self.ann.box, path), "w") as file:
+            file.write("all o")
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.read("q/bob"), "all of it\n")
+
+    def test_both_sides_may_set_up_the_same_empty_mailbox_at_once(self):
+        """Each starts with an empty commit of its own, and only one gets there. The two have nothing in common."""
+        git = ["git", "-C", self.bob.box]
+        subprocess.run([*git, "checkout", "-q", "--orphan", "other"], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "Set up the mailbox"], check=True)
+        subprocess.run([*git, "branch", "-M", "main"], check=True)
+        self.ann.run("ask", "Hello?")
+        self.assertEqual(self.bob.python(self.CHECK), "ok")
+        self.bob.respond()
+        self.assertEqual(len(self.ann.files("a/bob")), 1)
+
+    def test_a_shared_turn_never_goes_out_late(self):
+        """If the hook is killed before it can clean up after itself, the daemon must not send it hours later."""
+        put = "from breglib import outbox; outbox.put({'r/bob/20260101-010000_x.md': 'said'}, 'x', until=%s)"
+        self.ann.python(put % 1)
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.files("r/bob"), [])
+        self.assertEqual(self.ann.python(self.PENDING), "0")
+        self.ann.python(put % "9e9")
+        self.ann.python(self.DELIVER)
+        self.assertEqual(len(self.bob.files("r/bob")), 1)
+
     def test_the_same_failure_is_logged_once(self):
         code = (
             "from breglib.daemon import Daemon\nd = Daemon()\ndef deliver(): raise RuntimeError(why)\n"
@@ -656,9 +869,9 @@ class BregTest(unittest.TestCase):
             "try: ask_agent('answer', 'x', 30, load_config(), lambda: True)\nexcept RuntimeError as error: print(error)"
         )
         self.assertIn("no sandbox-exec", self.bob.python(code % "lock.SANDBOX = '/nowhere'"))
-        self.assertIn(
-            "outside what's open", self.bob.python(code % "lock.NAMES = ['nothing']"), "key files must be covered too"
-        )
+        for rule in ("NAMES", "VERSIONS"):  # a rule that does nothing has to show, whichever it is
+            said = self.bob.python(code % ("lock.%s = ['nothing']" % rule))
+            self.assertIn("could read what isn't open", said, rule)
         no_wall = "lock.NO_HANDING_OFF = [*lock.NO_HANDING_OFF, '(allow file-write* (subpath \"/\"))']"
         self.assertIn("could change files", self.bob.python(code % no_wall))
         self.assertEqual(self.bob.calls(), [])
@@ -714,6 +927,28 @@ class BregTest(unittest.TestCase):
                 self.assertEqual(
                     len(self.ann.files("a/bob")), waiting + 1, "left unanswered, so answered once reopened"
                 )
+
+    def test_a_repository_fetched_for_this_very_answer_can_be_taken_back(self):
+        cloud = self.cloud_repository()
+        self.bob.set(access=[cloud])
+        closed = {**cloud, "on": False}
+        self.assertEqual(self._while_answering(lambda: self.bob.set(access=[closed])), (0, False))
+
+    def test_switching_the_daily_summary_off_stops_the_one_being_written(self):
+        with open(self.bob.work + "/today.md", "w") as file:
+            file.write("x")
+        code = (
+            "from breglib import responder\nfrom breglib.config import CONFIG_PATH, load_config, write_json\n"
+            "def ask_agent(kind, prompt, timeout, config, allowed):\n"
+            "    write_json(CONFIG_PATH, {**config, 'daily': {'on': False, 'time': '19:30'}})\n"
+            "    return 'What we did', 'model'\n"
+            "responder.ask_agent = ask_agent\nresponder.send_daily_summary(%s)"
+        )
+        self.bob.set(daily={"on": True, "time": "19:30"})
+        self.bob.python(code % "")
+        self.assertEqual(self.ann.files("daily"), [])
+        self.bob.python(code % "by_hand=True")
+        self.assertEqual(len(self.ann.files("daily")), 1, "asked for by hand, it doesn't depend on that switch")
 
     def test_opening_more_does_not_stop_the_run(self):
         more = [*self.bob.config["access"], self.bob.item("another")]
@@ -820,15 +1055,19 @@ class BregTest(unittest.TestCase):
         self.assertIn("hasn't opened any folder", self.ann.read("a/bob"))
         self.assertFalse(os.path.exists(os.path.join(self.bob.home, "calls.jsonl")))
 
-    def test_cloud_repository_gets_a_local_copy(self):
+    def cloud_repository(self):
         origin = self.bob.folder("origin")
         git = ["git", "-C", origin, "-c", "user.name=t", "-c", "user.email=t@t"]
         subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
         subprocess.run([*git, "add", "-A"], check=True)
         subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
         copy = os.path.join(os.path.realpath(self.bob.home), "repos", "origin")
-        self.bob.set(access=[{"url": "file://" + origin, "path": copy, "on": True}])
-        self.ann.run("ask", "OPEN " + copy + "/note.txt")
+        return {"url": "file://" + origin, "path": copy, "on": True}
+
+    def test_cloud_repository_gets_a_local_copy(self):
+        cloud = self.cloud_repository()
+        self.bob.set(access=[cloud])
+        self.ann.run("ask", "OPEN " + cloud["path"] + "/note.txt")
         self.bob.respond()
         with open(os.path.join(self.bob.home, "reads.txt")) as file:
             self.assertIn("this is origin", file.read())
@@ -1005,13 +1244,22 @@ class BregTest(unittest.TestCase):
                 json.dump(config, file)
             check_updates()
             wait(lambda: state("state.json").get("version") == "9.0.1")
-            release("9.0.2", "import nothing_like_this\n")
+            app = os.path.join(origin, "dist", "BREG.zip")
+            shutil.copy2(app, root + "/BREG.zip")
+            with open(app, "wb") as file:  # can't be unpacked, as if the disk were full
+                file.write(b"cut short")
+            release("9.0.2")
             check_updates()
             wait(lambda: state("run/update.json").get("failed") == "9.0.2")
             wait(lambda: state("state.json").get("version") == "9.0.1")
+            shutil.copy2(root + "/BREG.zip", app)
+            release("9.0.3", "import nothing_like_this\n")
+            check_updates()
+            wait(lambda: state("run/update.json").get("failed") == "9.0.3")
+            wait(lambda: state("state.json").get("version") == "9.0.1")
             check_updates()
             self.assertEqual(state("run/update.json")["news"], [], "the broken version is not tried again")
-            self.assertEqual(state("run/update.json")["failed"], "9.0.2")
+            self.assertEqual(state("run/update.json")["failed"], "9.0.3")
         finally:
             subprocess.run(["launchctl", "bootout", "x/app.breg.serve"], env=env)
 
@@ -1129,6 +1377,18 @@ class BregTest(unittest.TestCase):
             self.prompt(self.ann, "OK", session="s2").stdout, "", "must not leak into another conversation"
         )
         self.assertIn("[decided]", self.prompt(self.ann, "OK").stdout)
+
+    def test_comments_that_do_not_fit_come_with_the_next_turn(self):
+        names = ["20260101-01000%d_x.md" % i for i in range(3)]
+        os.makedirs(os.path.join(self.ann.box, "c/bob"))
+        for name in names:
+            with open(os.path.join(self.ann.box, "c/bob", name), "w") as file:
+                file.write('---\nmodel: "m"\n---\n\nabout %s %s' % (name, "word " * 800))
+        code = "from breglib.config import run_path, write_json; write_json(run_path('sent.json'), %r)"
+        self.ann.python(code % {name: "s1" for name in names})
+        self.ann.set(mode="after")
+        given = [self.prompt(self.ann, "OK").stdout for _ in range(3)]
+        self.assertEqual([[name in text for name in names] for text in given], [[1, 1, 0], [0, 0, 1], [0, 0, 0]])
 
     def test_short_prompts_agents_and_quiet_comments(self):
         self.ann.set(mode="after")
@@ -1335,10 +1595,20 @@ class BregTest(unittest.TestCase):
         self.assertIn("has no such repository", self.ann.run("ask", "Hello?").stdout)
 
     def test_disconnected_side_sends_nothing(self):
+        self.refuse_pushes(True)
+        self.ann.run("ask", "Asked while the server was down?")
+        self.refuse_pushes(False)
         self.ann.set(connected=False, mode="after")
         self.assertEqual(self.ann.run("ask", "Must not go out").returncode, 1)
         self.prompt(self.ann, LONG_PROMPT)
-        self.assertEqual(self.ann.files("q/bob") + self.ann.files("r/bob"), [])
+        # A reply that was under way when we switched off gets this far, and must not take along what was waiting
+        late = "from breglib import access, config, mailbox; now = config.load_config(); now['connected'] = True; "
+        late += "print(mailbox.publish({'a/ann/x.md': 'x'}, 'x', access.permission(now, 'connected')).state)"
+        self.assertEqual(self.ann.python(late), "refused")
+        self.assertEqual(self.bob.files("q/bob") + self.bob.files("r/bob") + self.bob.files("a/ann"), [])
+        self.ann.set(connected=True)
+        self.ann.python(self.DELIVER)
+        self.assertEqual(len(self.bob.files("q/bob")), 1)
 
     def test_hooks_keep_other_settings(self):
         path = os.path.join(self.ann.home, ".claude", "settings.json")
@@ -1355,9 +1625,38 @@ class BregTest(unittest.TestCase):
         )
         self.assertTrue(hooks["UserPromptSubmit"][0]["hooks"][0]["async"], "the prompt hook must not slow the agent")
         self.assertNotIn("async", hooks["Stop"][1]["hooks"][0], "an async stop hook would start too late")
+        neighbour = {"type": "command", "command": "echo next to it"}
+        hooks["Stop"][1]["hooks"].append(neighbour)
+        with open(path, "w") as file:
+            json.dump({"model": "x", "hooks": hooks}, file)
         self.ann.run("hooks", "remove")
         with open(path) as file:
-            self.assertEqual(json.load(file), original)
+            left = json.load(file)
+        self.assertEqual(
+            left["hooks"].pop("Stop")[1:], [{"hooks": [neighbour]}], "someone may have put theirs with ours"
+        )
+        self.assertEqual((left["model"], left["hooks"]), ("x", {}))
+
+    def test_every_milestone_and_summary_arrives(self):
+        """They go into files that are there already, unlike everything else."""
+        self.ann.run("milestone", "The first one")
+        self.ann.run("milestone", "The second one")
+        self.refuse_pushes(True)
+        self.assertEqual(self.ann.run("milestone", "Said offline").returncode, 0)
+        self.refuse_pushes(False)
+        self.bob.run("milestone", "Meanwhile on the other side")
+        for _ in range(2):
+            self.ann.python(self.DELIVER)
+        self.ann.set(connected=False)
+        self.assertEqual(self.ann.run("milestone", "While switched off").returncode, 1)
+        rows = [line.split(" | ")[2][:-2] for line in self.bob.read(".").splitlines() if line.startswith("| 2")]
+        self.assertEqual(
+            sorted(rows), ["Meanwhile on the other side", "Said offline", "The first one", "The second one"]
+        )
+        for page in ("this morning", "this evening"):
+            code = "from breglib.mailbox import publish; print(publish({'daily/2026-12-26_bob.md': %r}, 'x').state)"
+            self.assertEqual(self.bob.python(code % page), "sent")
+        self.assertIn("this evening", self.ann.read("daily"))
 
     def test_milestone_and_unread(self):
         self.ann.run("milestone", "The first version works")

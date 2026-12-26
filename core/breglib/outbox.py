@@ -1,8 +1,8 @@
 """What we've written but the mailbox server doesn't have yet. One file per item, kept until the server confirms it.
 
-Goal: nothing gets lost, sent twice or answered twice, whatever comes in between: no network, a crash, a power cut, the
-lid closed halfway through a push. The mailbox folder is only a copy of the server's and can be thrown away at any time.
-This folder can't.
+Goal: once something is in here it doesn't get lost, sent twice or answered twice, whatever comes in between: no network,
+a crash, a power cut, the lid closed halfway through a push. The mailbox folder is only a copy of the server's and can be
+thrown away at any time. This folder can't.
 
 An item that carries an answer also carries the permission it was made under, and is dropped if the owner has taken
 that back by the time it can go out.
@@ -17,11 +17,14 @@ from breglib.config import log, read_json, run_path, write_json
 _dropped = set()
 
 
-def put(files, message, allowed=None):
-    """files is {path in the mailbox: content}. Returns the item's id."""
+def put(files, message, allowed=None, until=None):
+    """files is {path in the mailbox: content}. Returns the item's id. `until` is for what must go out now or not at all:
+    past that time it's dropped, even if whoever put it here was killed before cleaning up."""
     item = "%d-%d-%s" % (time.time_ns(), os.getpid(), os.path.basename(next(iter(files)))[:60])
     under = allowed.save() if allowed else None
-    write_json(_path(item), {"files": files, "message": message, "under": under, "at": int(time.time())})
+    write_json(
+        _path(item), {"files": files, "message": message, "under": under, "until": until, "at": int(time.time())}
+    )
     return item
 
 
@@ -47,8 +50,10 @@ def drop_what_is_no_longer_allowed():
     """Returns the paths that must not go out any more."""
     gone = set()
     for name, item in items().items():
-        if item["under"] and not Permission.load(item["under"])():
-            log("Permission was taken back before this went out, so it won't: %s" % name)
+        is_late = item.get("until") and time.time() > item["until"]
+        if is_late or (item["under"] and not Permission.load(item["under"])()):
+            why = "This couldn't go out in time" if is_late else "Permission was taken back before this went out"
+            log("%s, so it won't: %s" % (why, name))
             _dropped.add(name)
             remove(name)
             gone.update(item["files"])

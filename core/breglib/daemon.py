@@ -134,8 +134,10 @@ class Daemon:
     def _check_mailbox(self, config):
         self.last_check = time.time()
         try:
-            refs = remote_refs(config["peer"])
-            if refs.get("refs/heads/main") != git("rev-parse", "HEAD").stdout.strip():
+            # When our copy is broken this is the first thing to fail. pull() then gets a new one
+            ours = git("rev-parse", "--verify", "HEAD", check=False)
+            refs = {} if ours.returncode else remote_refs(config["peer"])
+            if refs.get("refs/heads/main") != ours.stdout.strip():
                 pull()
             sha = refs.get("refs/presence/" + config["peer"])
             if sha and sha != self.peer_presence_sha:
@@ -239,7 +241,8 @@ class Daemon:
             "sessions": recent_sessions(config),
             "access": describe_items(config),
             "places": self.places,
-            "problem": progress["problem"] or self._still_running(),
+            "problem": progress["problem"],
+            "leftover": self._still_running(),
             "hooks": hooks_installed(),
             "update": update_status(),
         }

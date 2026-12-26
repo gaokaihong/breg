@@ -64,7 +64,7 @@ struct AccessPage: View {
                     Button(store.t("Add"), action: addRepository).controlSize(.small).disabled(address.isEmpty)
                 }
                 Text(
-                    store.t("Keeps a read-only copy on this computer and refreshes it now and then, using the Git sign-in you already have.")
+                    store.t("Keeps a copy on this computer and refreshes it before answering, using the Git sign-in you already have.")
                 ).font(.system(size: pt(11))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

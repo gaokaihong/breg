@@ -5,8 +5,8 @@ cd "${0:A:h}"
 
 # SDK 27 turned @State into a macro, but the Command Line Tools ship without that plugin. Fall back to SDK 26 when
 # Xcode isn't installed.
-sdk=$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.[0-9]*.sdk(N) | tail -1)
-[[ -n "$sdk" ]] || sdk=$(xcrun --show-sdk-path)
+sdks=(/Library/Developer/CommandLineTools/SDKs/MacOSX26.[0-9]*.sdk(N))
+sdk=${sdks[-1]:-$(xcrun --show-sdk-path)}
 version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' core/breglib/__init__.py)
 
 work=$(mktemp -d)

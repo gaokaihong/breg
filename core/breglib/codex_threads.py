@@ -5,6 +5,8 @@ Instead we go through the official API (codex app-server), export only what's in
 per folder under ~/.breg/history. Just the user's messages and the agent's replies, no intermediate steps.
 """
 
+import glob
+import hashlib
 import json
 import os
 import re
@@ -16,7 +18,7 @@ from breglib import process
 from breglib.access import allows, claude_slug, find_item
 from breglib.config import HOME, read_json, run_path, write_json
 
-HISTORY_DIR = os.path.join(HOME, "history")
+HISTORY_DIR = os.path.join(os.path.realpath(HOME), "history")
 MAX_THREADS = 200
 SYNC_SECONDS = 45
 MAX_MESSAGE_CHARS = 6000
@@ -58,6 +60,13 @@ class AppServer:
         raise RuntimeError("Codex didn't respond")
 
 
+def installed_skills(binary, folder):
+    """Where the skills are that Codex would offer in this folder. The user's own ones are always among them."""
+    with AppServer(binary, SYNC_SECONDS) as server:
+        found = server.call("skills/list", cwds=[folder])["data"]
+    return [skill["path"] for place in found for skill in place["skills"]]
+
+
 def recent_threads(server):
     """Recent conversations, newest first. Interactive ones only, no automated runs."""
     found, cursor = [], None
@@ -71,31 +80,40 @@ def recent_threads(server):
 
 
 def sync_history(config, scope, binary):
-    """Export in-scope conversations that changed since last time. Returns the folders readable for this reply."""
+    """Export in-scope conversations that changed since last time. Returns the folders readable for this reply.
+
+    Every other export is thrown out: muted since, its place closed, gone from Codex's list. The lock goes by folder, so
+    a file that stayed behind would still be readable.
+    """
     index_path = run_path("codex_history.json")
     index, deadline = read_json(index_path, {}), time.time() + SYNC_SECONDS - 5
-    folders = set()
+    exports = {}
     with AppServer(binary, SYNC_SECONDS) as server:
         for thread in recent_threads(server):
-            item = find_item(config, thread["cwd"])
-            if not (item and item.get("on") and item.get("history") and allows(scope, thread["cwd"])):
+            name, place = thread["id"], thread["cwd"]
+            item = find_item(config, place)
+            is_open = item and item.get("on") and item.get("history") and allows(scope, place)
+            if name in config["muted"] or not is_open:
                 continue
-            folder = os.path.join(HISTORY_DIR, claude_slug(thread["cwd"]))
-            path = os.path.join(folder, thread["id"] + ".md")
-            if thread["id"] in config["muted"]:
-                if os.path.exists(path):
-                    os.remove(path)
-                index.pop(thread["id"], None)
-                continue
-            folders.add(folder)
-            if index.get(thread["id"]) != thread["updatedAt"] and time.time() < deadline:
-                full = server.call("thread/read", threadId=thread["id"], includeTurns=True)["thread"]
-                os.makedirs(folder, exist_ok=True)
+            path = os.path.join(HISTORY_DIR, _folder_name(place), name + ".md")
+            exports[path] = name
+            is_current = index.get(name) == thread["updatedAt"] and os.path.exists(path)
+            if not is_current and time.time() < deadline:
+                full = server.call("thread/read", threadId=name, includeTurns=True)["thread"]
+                os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w", encoding="utf-8") as file:
                     file.write(_as_text(full))
-                index[thread["id"]] = thread["updatedAt"]
-    write_json(index_path, index)
-    return sorted(folder for folder in folders if os.path.isdir(folder))
+                index[name] = thread["updatedAt"]
+    for path in glob.glob(glob.escape(HISTORY_DIR) + "/*/*.md"):
+        if path not in exports:
+            os.remove(path)
+    write_json(index_path, {name: index[name] for name in exports.values() if name in index})
+    return sorted({os.path.dirname(path) for path in exports if os.path.exists(path)})
+
+
+def _folder_name(place):
+    """Readable, and unlike claude_slug by itself never the same for two places."""
+    return "%s-%s" % (claude_slug(place), hashlib.sha256(place.encode()).hexdigest()[:8])
 
 
 def _as_text(thread):

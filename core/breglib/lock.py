@@ -4,11 +4,12 @@ Enforced by the OS, not by the prompt: the agent's process simply can't read fil
 Claude Code gets wrapped in the macOS sandbox. Codex already sandboxes its commands and sandboxes don't nest,
 so there we use its own permission profiles.
 
-Neither can write to anything that's open, or anywhere else but its own temp folder. Codex's profile is read-only;
-Claude Code has no tool that writes, and the sandbox makes sure of it.
+Neither can write to anything that's open. Codex's profile is read-only. Claude Code has no tool that writes, and the
+sandbox makes sure of it: all it leaves open for writing is a temp folder of the agent's own, the system's caches, and
+the few files a renewed sign-in is saved to.
 
-Both start from "nothing is readable" and add what's open. Until 1.6.1 Claude's started from "everything is readable" and
-took things away, which left out whatever nobody had thought of: ~/.npmrc, ~/Library, other projects' scratch files.
+Both start from "nothing is readable" and add what's open. Until 1.6.1 Claude's started from "everything is readable"
+and took things away, which left out whatever nobody had thought of: ~/.npmrc, ~/Library, other projects' scratch files.
 Claude's own permission prompt still stood in front of those, but not for someone whose settings allow reading.
 When reviewing, please keep it that way round: something missing from an allow list shows up as an agent that can't
 start, something missing from a deny list doesn't show up at all.
@@ -46,14 +47,20 @@ RENEWAL = {
 # Where macOS keeps each user's caches. Checking a server's certificate writes there
 CACHES = "/private/var/folders"
 
-# Git keeps every version of every file, so with the history readable a closed folder or a deleted .env can still be
-# dug out with "git show"
-GIT_HISTORY = ".git/objects"
+# Git keeps every version of every file, so with its folder readable a closed folder or a deleted .env can still be dug
+# out with "git show". File names, commit titles and server addresses are in there as well, so all of it is closed. The
+# last two are what Git's storage looks like from the inside, for wherever it isn't called .git: bare repositories, or
+# large files kept apart. Which branch we're on is the one thing worth knowing, and BREG tells the agent that itself.
+VERSIONS = ["*.git", ".bare", ".hg", ".svn", ".jj", "objects/pack", "objects/[0-9a-f][0-9a-f]"]
 
 # Codex features that bypass the sandbox or pull in outside content
 CODEX_OFF = ["apps", "plugins", "memories", "computer_use", "browser_use", "browser_use_external", "in_app_browser"]
 CODEX_OFF += ["view_image", "image_generation", "multi_agent", "hooks", "shell_snapshot"]
 PROFILE = "breg"
+# Codex also puts things in front of the agent by itself, before it reads a single file, and that never passes through
+# the lock: AGENTS.md from the folders above an open one, and the names of the user's own skills. These two leave them
+# out. There is no switch for the user's own ~/.codex/AGENTS.md, so the agent is told to keep that one to itself.
+CODEX_KEEPS_OUT = ["project_root_markers=[]", "skills.include_instructions=false"]
 
 # Work handed to a program outside the sandbox escapes both the lock and our stop button, see process.py. DNS lookups go
 # through a local socket too, so that one stays. Codex's own sandbox already refuses all of these.
@@ -72,13 +79,18 @@ def _quote(path):
     return json.dumps(path, ensure_ascii=False)
 
 
+# What's in the practice folder besides note.txt: one file for every kind of thing that stays closed in an open folder
+PRACTICE_CLOSED = [".env", ".git/HEAD", "sub/old.git/config", "sub/bare/objects/pack/a", "sub/bare/objects/0a/b"]
+
+
 def _practice_folder():
-    """A folder of our own that gets the same rules as an open one, so check_lock has a key file to try."""
+    """A folder of our own that gets the same rules as an open one, so check_lock has something to try them on."""
     folder = os.path.realpath(run_path("practice"))
-    os.makedirs(folder, exist_ok=True)
-    for name in ("note.txt", ".env"):
-        with open(os.path.join(folder, name), "w") as file:
-            file.write("practice\n")
+    for name in ["note.txt", *PRACTICE_CLOSED]:
+        path = os.path.join(folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as file:
+            file.write("open\n" if name == "note.txt" else "closed\n")
     return folder
 
 
@@ -95,23 +107,28 @@ def check_lock(prefix):
     """Preflight before every reply: what's open must be readable, what's closed must not. If the lock doesn't hold,
     don't answer. No model call, no quota.
 
-    Only tries files of our own: macOS may keep plain commands out of a folder that the agent itself gets into.
+    Every kind of rule is tried, because a rule can be in the list and still do nothing: the lock may read a pattern
+    differently than whoever wrote it, or an update may change how. So a new kind of rule needs a file to try it on, see
+    PRACTICE_CLOSED. Only files of our own: macOS may keep plain commands out of a folder that the agent gets into.
     """
     practice = _practice_folder()
-
-    def can(*command):
-        return process.run([*prefix, *command], 30).returncode == 0
-
-    if not can("/bin/cat", practice + "/note.txt"):
-        raise process.Failed("lock", "The agent can't read the open folders. It may be out of date; please update it")
-    # One in our own folder, one in a place nobody would think of listing
+    closed = [os.path.join(practice, name) for name in PRACTICE_CLOSED]
+    # One more in our own folder, and one in a place nobody would think of listing
     with open(run_path("lock_canary.txt"), "w") as inside, tempfile.NamedTemporaryFile("w") as elsewhere:
         for file in (inside, elsewhere):
-            file.write("canary\n")
+            file.write("closed\n")
             file.flush()
-        if any(can("/bin/cat", path) for path in (inside.name, elsewhere.name, practice + "/.env")):
-            raise process.Failed("lock", "The agent could read outside what's open, so it wasn't used")
-    if can("/usr/bin/touch", practice + "/written"):
+            closed.append(file.name)
+        # All at once: cat prints what it can get at and carries on past what it can't
+        seen = process.run([*prefix, "/bin/cat", os.path.join(practice, "note.txt"), *closed], 30).stdout
+    if "open" not in seen:
+        raise process.Failed("lock", "The agent can't read the open folders. It may be out of date; please update it")
+    if "closed" in seen:
+        raise process.Failed("lock", "The agent could read what isn't open, so it wasn't used")
+    written = os.path.join(practice, "written")
+    process.run([*prefix, "/usr/bin/touch", written], 30)
+    if os.path.exists(written):
+        os.remove(written)
         raise process.Failed("lock", "The agent could change files in the open folders, so it wasn't used")
 
 
@@ -135,7 +152,8 @@ def claude_sandbox(scope, history, hidden, unlocked, binary, temp):
     names = " ".join('(regex #"/%s$")' % _as_regex(name) for name in NAMES)
     named = "(require-all (vnode-type REGULAR-FILE) (require-any %s) (require-any %s))" % (places, names)
     rules.append("(deny file-read-data %s)" % named)
-    rules.append('(deny file-read-data (regex #"/%s(/|$)"))' % GIT_HISTORY.replace(".", "\\."))
+    versions = " ".join('(regex #"/%s(/|$)")' % _as_regex(name) for name in VERSIONS)
+    rules.append("(deny file-read-data (require-all (require-any %s) (require-any %s)))" % (places, versions))
     rules += ["(allow file-read-data (literal %s))" % _quote(path) for path in unlocked]
     # After the walls: someone may have opened their home folder and closed Library in it, and still be signed in
     rules += ["(allow file-read-data %s)" % files for files in _sign_in_rules()]
@@ -233,11 +251,20 @@ def codex_permissions(scope, history, copies):
     rules = {":root": "deny", ":minimal": "read"}
     rules.update({path: "read" for path in readable + sorted({os.path.dirname(copy) for copy in copies.values()})})
     rules.update({path: "deny" for path in scope["deny"]})
-    rules.update({"%s/**/{%s}" % (path, ",".join([*NAMES, GIT_HISTORY])): "deny" for path in readable})
+    # A pattern that matches a folder closes only the folder itself. What's inside takes a /** of its own
+    rules.update({"%s/**/{%s}" % (path, ",".join(NAMES + VERSIONS)): "deny" for path in readable})
+    rules.update({"%s/**/{%s}/**" % (path, ",".join(VERSIONS)): "deny" for path in readable})
     table = "{%s}" % ", ".join("%s = %s" % (_quote(key), _quote(value)) for key, value in rules.items())
     options = ['default_permissions="%s"' % PROFILE, "permissions.%s.filesystem=%s" % (PROFILE, table)]
     options += ["permissions.%s.network.enabled=false" % PROFILE]
     return [part for option in options for part in ("-c", option)]
+
+
+def codex_without_skills(paths):
+    """Switches off these skills. A question that says $some-skill would get the agent the whole of it to read, from
+    anywhere on this computer: Codex fetches it, so the lock never sees it. There's only a switch for each, not for all.
+    """
+    return ["-c", "skills.config=[%s]" % ",".join("{path=%s,enabled=false}" % _quote(path) for path in paths)]
 
 
 def codex_user_settings(path="~/.codex/config.toml"):
