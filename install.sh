@@ -9,6 +9,9 @@
 #   --agent         your agent: claude or codex
 #   --workdir       first folder to open up to the peer; optional, edit later under "What's open" in settings
 set -e
+# Like breg.py, keep an invoking project's checkout and index out of our own Git operations.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_SHALLOW_FILE
 source_dir="${0:A:h}"
 home_dir="$HOME/.breg"
 agents_dir="$HOME/Library/LaunchAgents"

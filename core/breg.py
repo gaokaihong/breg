@@ -11,6 +11,7 @@ breg.py serve                      run the daemon (started by launchd)
 """
 
 import json
+import os
 import sys
 
 from breglib.config import load_config, log, run_path, write_json
@@ -79,6 +80,19 @@ def run_hook(command):
 
 
 def main(args):
+    # A Git hook may call us from a project. Its explicit checkout and index override even git -C.
+    # Clear only repository paths, keeping the user's transport and sign-in settings.
+    for key in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_GRAFT_FILE",
+        "GIT_SHALLOW_FILE",
+    ):
+        os.environ.pop(key, None)
     command = args[0] if args else ""
     if command == "serve":
         from breglib.daemon import serve
