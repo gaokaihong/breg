@@ -112,31 +112,37 @@ def respond(name, path, channel):
 
 def is_stale(config, name, path, channel):
     """Only shared turns go stale. A direct question is always answered, however late."""
+    return _stale_record(config, name, path, channel) is not None
+
+
+def _stale_record(config, name, path, channel):
     limit = stale_after(config)
     if limit is None or channel.kind != "reflect":
-        return False
+        return None
     raw = read_text(path)
     if raw is None:
-        return False
+        return None
     record, _ = split_record(raw)
-    return time.time() - sent_time(record, name) > limit
+    return record if time.time() - sent_time(record, name) > limit else None
 
 
 def skip_stale(jobs):
     """Close out stale turns in a single commit, without calling the agent, so the sender isn't left hanging."""
     config, files = load_config(), {}
+    if not config["connected"] or not config["accept"]:
+        return
     for name, path, channel in jobs:
-        raw = read_text(path)
-        if raw is None:
+        asked = _stale_record(config, name, path, channel)
+        if asked is None:
             continue
-        asked, _ = split_record(raw)
         body = quiet_reply(asked, _fill(SEEN_TOO_LATE, config))
         fields = {"kind": "comment", "reply_to": name[:-3], "from": config["me_name"], "to": config["peer_name"]}
         fields.update(answered_at=now(), skipped="stale", quiet=True)
         files["%s/%s/%s" % (channel.outbox, config["side"], name)] = with_record(fields, body, config, legacy=not asked)
     if not files:
         return
-    publish(files, "skip: %d turns seen too late" % len(files), permission(config, "connected"))
+    allowed = permission(config, "connected", "accept", "expire.on")
+    publish(files, "skip: %d turns seen too late" % len(files), allowed)
     log("Skipped %d turns seen too late" % len(files))
 
 
