@@ -862,6 +862,17 @@ class BregTest(unittest.TestCase):
         os.chmod(path, 0)
         self.assertEqual(self.bob.python(code), str([path]))
 
+    def test_secrets_after_the_first_million_characters_are_removed(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib.redact import redact
+path = Path.home() / "settings"
+token, password = "value" * 4, "other-value"
+path.write_text("x" * 999999 + "\\nlogin sample\\npassword cross-boundary\\nBearer " + token + "\\nPASSWORD=" + password)
+c = {"secret_files": [str(path)], "unlocked": [str(path)]}
+assert redact(token + " " + password + " cross-boundary", c) == "[redacted] [redacted] [redacted]"
+""")
+
     def test_secrets_in_unlocked_files_are_still_removed(self):
         path = self.bob.work + "/.env"
         with open(path, "w") as file:
