@@ -35,12 +35,13 @@ struct HistoryPage: View {
     @ObservedObject var store: Store
     @Binding var page: Page
     var body: some View {
+        let threads = store.threads
         Card(pad: 5) {
             VStack(spacing: ui(2)) {
-                ForEach(store.threads) { t in ConversationRow(store: store, t: t) { page = .thread(t.id) } }
+                ForEach(threads) { t in ConversationRow(store: store, t: t) { page = .thread(t.id) } }
             }
         }
-        if store.threads.count >= 30 {  // as many as the daemon passes on
+        if threads.count >= 30 {  // as many as the daemon passes on
             Text(store.t("These are the latest 30. The mailbox folder has all of them; you can open it from Settings."))
                 .font(.system(size: pt(11))).foregroundStyle(Palette.onBase).fixedSize(
                     horizontal: false, vertical: true

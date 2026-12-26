@@ -21,21 +21,23 @@ struct AccessPage: View {
                 .foregroundStyle(Palette.signalText).fixedSize(horizontal: false, vertical: true).padding(
                     .horizontal, ui(4))
         }
+        let chosen = store.topPlaces
         section(store.t("Chosen")) {
-            if store.topPlaces.isEmpty {
+            if chosen.isEmpty {
                 Text(store.t("Nothing yet. Pick one below or add a folder.")).font(
                     .system(size: pt(12))
                 ).foregroundStyle(.secondary)
             }
-            rows(store.topPlaces) { place in
+            rows(chosen) { place in
                 PlaceRow(store: store, place: place, isOn: store.bindPlace(place.path, "on")) {
                     page = .place(place.path, fromSettings: fromSettings)
                 }
             }
         }
-        if !store.recentPlaces.isEmpty {
+        let recent = store.recentPlaces
+        if !recent.isEmpty {
             section(store.t("Recently used")) {
-                rows(store.recentPlaces) { place in
+                rows(recent) { place in
                     PlaceRow(
                         store: store, place: place,
                         isOn: Binding(get: { false }, set: { if $0 { store.addPlace(place.path) } }), open: nil)
