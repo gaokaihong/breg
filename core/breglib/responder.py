@@ -4,7 +4,7 @@ import os
 import re
 import time
 
-from breglib.access import permission, reach, refresh_repos
+from breglib.access import permission, refresh_repos
 from breglib.agent import ask_agent
 from breglib.config import FileLock, load_config, log, read_json, run_path, stale_after, write_json
 from breglib.mailbox import (
@@ -248,7 +248,7 @@ def send_daily_summary(by_hand=False):
     config = load_config()
     refresh_repos(config)
     allowed = permission(config, "connected", *([] if by_hand else ["daily.on"]))
-    files = _recent_notes(config)
+    files = _recent_notes(allowed.scope)
     if not files:
         log("No notes changed today, so no summary")
         return
@@ -268,8 +268,8 @@ def send_daily_summary(by_hand=False):
             log("Sent the summary")
 
 
-def _recent_notes(config, hours=24, max_depth=5, limit=40):
-    newer_than, found, scope = time.time() - hours * 3600, [], reach(config)
+def _recent_notes(scope, hours=24, max_depth=5, limit=40):
+    newer_than, found = time.time() - hours * 3600, []
     for base in scope["read"]:
         for folder, subfolders, names in os.walk(base):
             if folder[len(base) :].count(os.sep) >= max_depth:

@@ -170,6 +170,11 @@ class Permission:
             self._seen, self._allowed = seen, stands
         return self._allowed
 
+    @property
+    def scope(self):
+        # A volume mounted after this snapshot was taken cannot be revoked through it. Wait for the next run.
+        return {key: self._opened[key] for key in ("read", "deny")}
+
     def save(self):
         return {"switches": list(self._switches), "opened": {key: list(paths) for key, paths in self._opened.items()}}
 

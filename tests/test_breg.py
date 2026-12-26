@@ -66,8 +66,11 @@ else:
         file.write("[decided] We settled this.")
 """
 
-ASK_AND_SAY_WHY = """from breglib import lock; from breglib.agent import ask_agent; from breglib.config import load_config
-try: print(ask_agent("answer", "x", 30, load_config(), lambda: True))
+ASK_AND_SAY_WHY = """
+from breglib.access import load_config, permission
+from breglib.agent import ask_agent
+config = load_config()
+try: print(ask_agent("answer", "x", 30, config, permission(config)))
 except RuntimeError as error: print(error)"""
 
 # Stands in for launchd: really runs the daemon, only pretends to run the app
@@ -745,14 +748,15 @@ print(agent._memory_index(scope, *access.claude_history(config, scope)))
     def test_the_requested_agent_runs_with_the_selected_task(self):
         self.bob.python("""
 from breglib import agent
-from breglib.config import load_config
+from breglib.access import load_config, permission
 calls = []
 def run(config, binary, choice, background, scope, text, *args):
     calls.append(text)
     return "Done", "fixture"
 agent._run_claude = run
+c = load_config()
 for kind in ["answer", "daily"]:
-    assert agent.ask_agent(kind, "turn", 1, load_config(), lambda: True) == ("Done", "fixture")
+    assert agent.ask_agent(kind, "turn", 1, c, permission(c)) == ("Done", "fixture")
 assert len(calls) == 2 and "question" in calls[0] and "summary" in calls[1]
 """)
 
@@ -765,7 +769,7 @@ assert len(calls) == 2 and "question" in calls[0] and "summary" in calls[1]
 import time
 from pathlib import Path
 from breglib import agent
-from breglib.config import load_config
+from breglib.access import load_config, permission
 from breglib.lock import agent_temp
 kind = %r
 def run(*args):
@@ -780,7 +784,8 @@ def run(*args):
         assert marker.exists(), "the second run erased the first one's files"
     return "Done", "fixture"
 agent._run_claude = run
-print(agent.ask_agent(kind, "turn", 1, load_config(), lambda: True)[0])
+c = load_config()
+print(agent.ask_agent(kind, "turn", 1, c, permission(c))[0])
 """
         with ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(self.bob.python, code % "answer")
@@ -1583,8 +1588,9 @@ print(k.unlocked_files(c, reach(c)) == expected)
 
     def test_no_answer_when_the_lock_does_not_hold(self):
         code = (
-            "from breglib import lock; from breglib.agent import ask_agent; from breglib.config import load_config; %s\n"
-            "try: ask_agent('answer', 'x', 30, load_config(), lambda: True)\nexcept RuntimeError as error: print(error)"
+            "from breglib import lock; from breglib.agent import ask_agent; from breglib.access import load_config, permission; %s\n"
+            "config = load_config()\ntry: ask_agent('answer', 'x', 30, config, permission(config))\n"
+            "except RuntimeError as error: print(error)"
         )
         self.assertIn("no sandbox-exec", self.bob.python(code % "lock.SANDBOX = '/nowhere'"))
         for rule in ("NAMES", "VERSIONS"):  # a rule that does nothing has to show, whichever it is
@@ -1689,6 +1695,47 @@ r.send_daily_summary(by_hand=True)
 
     def test_rotating_a_key_during_a_run_keeps_the_previous_value_hidden(self):
         self._answer_with_key(True)
+
+    def test_newly_available_folders_wait_for_the_next_run(self):
+        result = self.bob.python("""
+from pathlib import Path
+from breglib import access, agent, config
+c = config.load_config()
+mount = str(Path(c["box"]).parent / "drive")
+selected = dict(c, access=c["access"] + [dict(path=mount, on=True, history=False)])
+config.write_json(config.CONFIG_PATH, selected)
+allowed = access.permission(selected, "connected", "accept")
+Path(mount).mkdir()
+def run(settings, binary, choice, background, scope, *args):
+    config.write_json(config.CONFIG_PATH, c)  # the owner now removes the new drive
+    return ("late" if mount in scope["read"] else "original"), "fake"
+agent._run_claude = run
+answer, _ = agent.ask_agent("answer", "question", 1, selected, allowed)
+print(answer, allowed())
+""")
+        self.assertEqual(result, "original True")
+
+    def test_notes_and_agent_use_the_same_permission(self):
+        result = self.bob.python("""
+from pathlib import Path
+from breglib import config, responder as r
+c = config.load_config()
+drive = Path(c["box"]).parent / "drive"
+Path(c["access"][0]["path"], "today.md").touch()
+c["access"].append(dict(path=str(drive), on=True, history=False))
+config.write_json(config.CONFIG_PATH, c)
+scan = r._recent_notes
+def mount(*args):
+    drive.mkdir()
+    (drive / "later.md").touch()
+    return scan(*args)
+def answer(kind, prompt, *args):
+    print("today.md" in prompt, "later.md" in prompt)
+    return r.NO_PROGRESS, "fake"
+r._recent_notes, r.ask_agent = mount, answer
+r.send_daily_summary(by_hand=True)
+""")
+        self.assertEqual(result, "True False")
 
     def test_switching_the_daily_summary_off_stops_the_one_being_written(self):
         with open(self.bob.work + "/today.md", "w") as file:
