@@ -26,7 +26,7 @@ from breglib.redact import redact
 
 MAX_EARLIER_CHARS = 600  # per side of an earlier exchange; enough to know what was meant
 TIMEOUTS = {"answer": 900, "reflect": 300, "daily": 900}
-LABELS = {"answer": "answer", "reflect": "comment"}  # for commit messages and the log
+LABELS = {"answer": "answer", "reflect": "comment"}  # for the record, commit messages and log
 NO_PROGRESS = "No progress today"
 
 # What the asker sees when we couldn't reply: why, and what to do next, since nothing retries on its own. Fixed
@@ -88,7 +88,7 @@ def respond(name, path, channel):
     if quiet:
         body = quiet_reply(asked, body)
     fields = {
-        "kind": "comment" if kind == "reflect" else "answer",
+        "kind": label,
         "quiet": quiet,
         "reply_to": name[:-3],
         "from": config["me_name"],
@@ -98,8 +98,7 @@ def respond(name, path, channel):
         "failed": failed,
     }
     if model:  # absent when the cap was hit or the run failed, since no agent answered
-        choice = config["reflect" if kind == "reflect" else "answer"]
-        fields.update(agent=config["harness"], model=model, effort=choice["effort"], earlier=len(earlier))
+        fields.update(agent=config["harness"], model=model, effort=config[kind]["effort"], earlier=len(earlier))
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
     reply = with_record(fields, body, config)
     outcome = publish({reply_path: reply}, "%s: %s" % (label, title_of(name)), allowed)
