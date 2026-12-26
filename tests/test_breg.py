@@ -1505,6 +1505,76 @@ assert sorted(signals) == [10, 11] and (12, 1) in p._survivors, signals
         self.assertEqual(self.bob.python(code % few), "[11, 12] 0")
         self.assertEqual(self.bob.python(code % many), "[] 51", "that many means we misjudged, so hands off")
 
+    def test_finish_a_command_in_its_own_group(self):
+        self.bob.python("""
+from unittest.mock import Mock
+from breglib import process as p
+child = Mock(pid=10, returncode=0)
+child.communicate.return_value = ("ready", "")
+p.os.killpg = Mock()
+p.subprocess.Popen = Mock(return_value=child)
+assert p.run(["fixture"], 5).stdout == "ready"
+assert p.subprocess.Popen.call_args.kwargs["start_new_session"]
+p.os.killpg.assert_called_once_with(10, p.signal.SIGKILL)
+child.wait.assert_called_once()
+assert not p._running
+""")
+
+    def test_quit_in_the_middle_of_starting_a_group(self):
+        self.bob.python("""
+import threading
+from unittest.mock import Mock
+from breglib import process as p
+starting, release, finished = (threading.Event() for _ in range(3))
+p.os.killpg = Mock()
+def popen(*args, **kwargs):
+    starting.set()
+    release.wait(3)
+    child = Mock(pid=11)
+    child.communicate.return_value = ("", "")
+    return child
+def run():
+    try:
+        p.run(["fixture"], 5)
+    except p.Stopped:
+        pass
+def quit_daemon():
+    p.stop_all()
+    finished.set()
+p.subprocess.Popen = popen
+worker = threading.Thread(target=run)
+worker.start()
+assert starting.wait(2)
+shutdown = threading.Thread(target=quit_daemon)
+shutdown.start()
+try:
+    assert not finished.wait(0.2), "shutdown missed a child being created"
+finally:
+    release.set()
+    worker.join()
+    shutdown.join()
+p.os.killpg.assert_called_once_with(11, p.signal.SIGKILL)
+assert not p._running
+""")
+
+    def test_quit_includes_helpers_and_closes_the_start_gate(self):
+        self.bob.python("""
+from unittest.mock import Mock
+from breglib import process as p
+p.os.killpg = Mock()
+p.subprocess.Popen = Mock(return_value=Mock(pid=10))
+helper = p.start(["fixture"])
+p.stop_all()
+p.os.killpg.assert_called_once_with(10, p.signal.SIGKILL)
+p.stop(helper)  # a timeout handler may still run after shutdown
+p.os.killpg.assert_called_once()
+try:
+    p.start(["too late"])
+except p.Stopped:
+    pass
+assert p.subprocess.Popen.call_count == 1
+""")
+
     def test_quitting_mid_run_is_not_a_failed_run(self):
         code = (
             "import threading, time\nfrom breglib import process\n"

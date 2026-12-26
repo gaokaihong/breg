@@ -23,6 +23,7 @@ import ctypes
 import os
 import signal
 import subprocess
+import threading
 import time
 
 from breglib.config import log, read_json, run_path, write_json
@@ -34,6 +35,7 @@ MAX_STRAYS = 50  # far more than a run leaves behind; past this we have misjudge
 NOTE = "agent_running.json"
 
 _PIDINFO_BSD, _PIDINFO_COALITION = 3, 20  # sys/proc_info.h
+_registry = threading.Lock()
 _running = {}  # what we started: {process: who was there before it, None for our own small commands}
 _quitting = False
 _survivors = set()  # what a sweep couldn't stop, see still_running
@@ -52,17 +54,28 @@ class Stopped(RuntimeError):
     """The owner took permission back mid-run. Not a failure: nothing goes out and the item stays unanswered."""
 
 
-def start(command, **options):
-    return subprocess.Popen(command, start_new_session=True, **options)
+def start(command, *, before=None, **options):
+    # Workers launch both the agent and short helpers. The daemon's main thread must see even a child
+    # still being created when it receives SIGTERM. It exits without waiting for worker finally blocks.
+    with _registry:
+        if _quitting:
+            raise Stopped("the daemon is quitting")
+        child = subprocess.Popen(command, start_new_session=True, **options)
+        _running[child] = before
+        return child
 
 
 def stop(process):
     """Installed through npm, an agent is a thin launcher around the real program, so stop the whole group."""
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):  # already gone
-        pass
-    process.wait()
+    with _registry:
+        if process not in _running:  # a timer, shutdown and the worker can all notice the same exit
+            return
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        before = _running.pop(process)
+        if before is not None:
+            sweep(before)
 
 
 def run(command, timeout, input=None, **options):
@@ -81,9 +94,8 @@ def run_agent(command, timeout, allowed, input=None, **options):
 def _run(command, timeout, input, allowed, options, before=None):
     pipe = subprocess.PIPE
     stdin = subprocess.DEVNULL if input is None else pipe
-    process = start(command, stdin=stdin, stdout=pipe, stderr=pipe, text=True, **options)
+    process = start(command, before=before, stdin=stdin, stdout=pipe, stderr=pipe, text=True, **options)
     deadline = time.monotonic() + timeout
-    _running[process] = before
     try:
         while True:
             left = deadline - time.monotonic()
@@ -97,19 +109,12 @@ def _run(command, timeout, input, allowed, options, before=None):
             if time.monotonic() >= deadline:
                 raise Failed("timeout", "The agent didn't finish in time")
             if process.poll() is not None:  # done, but something it left behind still holds our pipes
-                _clean_up(process, before)
+                stop(process)
     finally:
-        _clean_up(process, before)
-        _running.pop(process)
+        stop(process)
     if _quitting:  # stop_all cut it short. Not a failed run, or the peer would hear "no answer" and never get one
         raise Stopped("the daemon is quitting")
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
-
-
-def _clean_up(process, before):
-    stop(process)
-    if before is not None:
-        sweep(before)
 
 
 def stop_all():
@@ -117,8 +122,10 @@ def stop_all():
     the note still there the next daemon would sweep up the installer."""
     global _quitting
     _quitting = True
-    for process, before in list(_running.items()):
-        _clean_up(process, before)
+    with _registry:
+        active = list(_running)
+    for process in active:
+        stop(process)
     _drop_note()
 
 
