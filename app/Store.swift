@@ -67,14 +67,16 @@ final class Store: ObservableObject {
         return cur
     }
     @discardableResult
-    func set(_ path: String, _ v: Any) -> Bool {
+    func set(_ path: String, _ v: Any, also related: JSON = [:]) -> Bool {
         func put(_ d: JSON, _ ks: ArraySlice<String>) -> JSON {
             var d = d
             let k = ks.first!
             d[k] = ks.count == 1 ? v : put(d[k] as? JSON ?? [:], ks.dropFirst())
             return d
         }
-        let next = put(conf, path.split(separator: ".").map(String.init)[...])
+        // One edit can change two top-level lists. Readers must see both changes together.
+        let base = conf.merging(related) { _, new in new }
+        let next = put(base, path.split(separator: ".").map(String.init)[...])
         // The daemon trusts the file. Never show a switch as off or install hooks for a change it won't see.
         guard frozen || writeSettings(next) else {
             confStamp = .distantPast
