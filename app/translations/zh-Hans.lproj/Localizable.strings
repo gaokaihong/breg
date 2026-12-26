@@ -37,7 +37,7 @@
 "Remove from list" = "从列表里移除";
 "Not used now: set to “Only when I ask”" = "主页选的是“我问了才说”，现在不旁听";
 "New conversations here are included" = "以后在这里新开的对话也算";
-"Recent conversations; off means neither shared nor searchable" = "最近的对话，关掉的不旁听也不给查";
+"Recent conversations · Turning one off here also hides it from search. Turning off folder sharing alone doesn't." = "最近的对话 · 在这里手动关掉一条，也会禁止搜索它。只关目录旁听，仍按历史开关处理。";
 "Untitled" = "没有标题";
 "Folders and files inside to keep private" = "里面不开放的文件夹和文件";
 "Reopen" = "恢复开放";

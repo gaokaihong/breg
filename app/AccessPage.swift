@@ -204,7 +204,7 @@ struct PlacePage: View {
         if !sessions.isEmpty {
             VStack(alignment: .leading, spacing: ui(6)) {
                 SectionTitle(
-                    text: store.t("Recent conversations; off means neither shared nor searchable"))
+                    text: store.t("Recent conversations · Turning one off here also hides it from search. Turning off folder sharing alone doesn't."))
                 stack {
                     ForEach(Array(sessions.prefix(12).enumerated()), id: \.element.id) { index, session in
                         if index > 0 { Separator() }

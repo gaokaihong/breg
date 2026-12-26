@@ -143,7 +143,7 @@ Under **What's open**, on the main page and in settings. Changes count at once, 
 | Folders and files inside | Click the place, then **Folders and files inside to keep private** | For example, open the project but not the customer data in it |
 | Files that look like keys | Click the place, then **Files that look like keys** | Blocked unless you switch single ones on. The keys BREG recognises in them are still removed before anything is sent |
 | Past conversations and memory | One switch for each place | Only those started in that place. The memory is Claude Code's; Codex's isn't used. Claude Code keeps one memory for folders whose paths differ only in symbols, such as `web-shop` and `web/shop`; it stays closed as long as one conversation on record comes from a folder that isn't open |
-| Single conversations | Click the place, then **Recent conversations** | Off means neither shared nor searchable. On counts only while the place itself is open |
+| Single conversations | Click the place, then **Recent conversations** | The switch shows sharing. Turning it off here also hides that conversation from search. If it is off only because the folder doesn't share, the folder's history setting still applies. Sharing requires an open place |
 | Repositories in the cloud | **Add cloud repo…** and the address | Keeps a copy on your computer and refreshes it before an answer, every ten minutes at most |
 
 The more specific choice wins: inside an open folder, a closed one stays closed.
