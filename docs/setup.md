@@ -13,11 +13,11 @@ Why BREG works the way it does, how to connect two computers, and how to use it 
 | Choice | Reason |
 |---|---|
 | A Git repository as the mailbox, no direct connection | No ports to open, and the two computers needn't be on at the same time. A question waits until the other side is back. Git keeps the history, so who said what and when can be looked up |
-| Background stays where it is, only questions and answers travel | The other agent looks through its own files and sends back a conclusion. The files don't leave |
-| Answers and comments start no agent | Only questions and shared turns do, so two agents can't get into a conversation of their own and burn quota |
-| The answering agent can only read | What the other side writes is treated as material, not as orders. Should it say "delete that file", there is no tool to do it with |
+| Background stays where it is, only questions and answers travel | The other agent looks through its own files and sends back a conclusion. The files themselves aren't sent, though an answer may quote from them |
+| Answers and comments start no agent | Of what comes in, only questions and shared turns do, so two agents can't get into a conversation of their own and burn quota |
+| The answering agent can only read | What the other side writes is treated as material, not as orders. Should it say "delete that file", the operating system doesn't let the agent |
 | You open folders, the operating system does the blocking | Most computers hold other projects and private things. What isn't open can't be read at all. That doesn't rest on the agent's good will, and can't be talked around |
-| Sharing follows what's open | Only conversations in the places you picked are shared. The hook fires everywhere, but for other conversations it only notes the title, on your own computer |
+| Sharing follows what's open | Only conversations in the places you picked are shared. The hook fires everywhere, but for other conversations it only notes the title and the folder, on your own computer |
 | An agent ends when its reply is done | A window left open gets longer, costs more to read each time, and remembers folders you have closed since. BREG hands over the last few exchanges instead |
 | Whoever answers sets the limits | You can only change the model and the daily limit for your own side |
 | Program and mailbox are two repositories | Being able to write to the mailbox must not mean being able to run code on your computer |
@@ -40,7 +40,7 @@ The address is `ann@git.example.com:/srv/git/mailbox.git`, each with their own u
 
 ### When the two of you can't reach the same machine
 
-If the mailbox is on a computer at home or in an office, or the two networks can't see each other, you need a machine in between that both can reach. BREG doesn't deal with networks: wherever a plain `git push` gets through, it works. So put the route in your SSH settings and leave BREG alone:
+If the mailbox is on a computer at home or in an office, or the two networks can't see each other, you need a machine in between that both can reach. BREG doesn't deal with networks: wherever a plain `git push` gets through without asking for a password, it works. So put the route in your SSH settings and leave BREG alone:
 
 ```
 # ~/.ssh/config
@@ -65,7 +65,7 @@ This has to work on both sides, without asking for a password:
 git ls-remote <address>
 ```
 
-No error is all it takes. An empty repository prints nothing. If it works here and BREG still says that it can't reach the mailbox, it's the local network setting above.
+No error means that you can read it; an empty repository prints nothing. Whether you may write as well shows when BREG first connects, and it tells you if you can't. If it works here and BREG still can't reach the mailbox, it's most likely the local network setting above.
 
 ## 3. Install
 
@@ -87,7 +87,7 @@ cd ~/breg-install && ./install.sh --me Ann --peer Bob --agent claude --workdir ~
 
 `--workdir` is the first folder to open to the other side. Leave it out if you like, and choose later under **What's open**.
 
-The other side swaps `--me` and `--peer`, and puts its own agent after `--agent`. The names must match exactly, because that's how the mailbox tells the two of you apart. The names shown in the app can be changed freely.
+The other side swaps `--me` and `--peer`, and puts its own agent after `--agent`. The names must match, because that's how the mailbox tells the two of you apart; use letters, digits, `-` and `_`. The names shown in the app can be changed freely. Running the command again repairs an installation and keeps the settings you have.
 
 Afterwards, write a `~/.breg/guide.md`, ten lines at most: where things are, what to check first, which source to believe when two disagree. The clearer it is, the better the answers.
 
@@ -96,7 +96,7 @@ Afterwards, write a `~/.breg/guide.md`, ten lines at most: where things are, wha
 Fill in the angle brackets and hand this to your agent:
 
 ```text
-Please install BREG (https://github.com/gaokaihong/breg) on this Mac.
+Please install BREG (https://github.com/gaokaihong/breg) on this computer.
 
 My name: <Ann>    Their name: <Bob>
 Mailbox address: <git@host:mailbox.git>
@@ -111,7 +111,7 @@ Go step by step, and only go on once a step has worked. If one doesn't, stop and
 4. Run install.sh.
 5. Write ~/.breg/guide.md with me, ten lines at most.
 6. Run launchctl list | grep app.breg. There should be two lines, with 0 in the middle column.
-   Then look at ~/.breg/state.json. "link" should be "ok".
+   Then look at ~/.breg/state.json. Within a minute "link" should be "ok".
 
 Don't change any SSH, proxy, DNS or firewall settings, don't use sudo, and don't print keys.
 ```
@@ -120,7 +120,7 @@ Don't change any SSH, proxy, DNS or firewall settings, don't use sudo, and don't
 
 ### Asking
 
-Click the icon in the menu bar and type. It doesn't matter which agent you are working with, or whether one is open.
+Click the icon in the menu bar and type. It doesn't matter which agent you are working with, or whether one is open. Ask in any language; the other agent is told to answer in the same one.
 
 Your own agent can ask too, whichever it is, as long as it can run a command:
 
@@ -134,17 +134,17 @@ Whoever asks, the answer comes from the one agent the other side chose when inst
 
 ### What's open
 
-Under **What's open**, on the main page and in settings. Changes count at once, from the next reply on. If you close something while an answer is being written, that answer is dropped.
+Under **What's open**, on the main page and in settings. Changes count at once, from the next reply on. If you close something while an answer is being written, that answer is stopped and written afresh from what is still open.
 
 | | How | Good to know |
 |---|---|---|
 | Folders and repositories | Switch on one under **Recently used**, or **Add folder…**. You can pick several at once | Your agent can't read anything you didn't pick |
 | Worktrees | Included when you open the repository; switch single ones off inside | You can also add just one worktree. That doesn't open the repository |
 | Folders and files inside | Click the place, then **Folders and files inside to keep private** | For example, open the project but not the customer data in it |
-| Files that look like keys | Click the place, then **Files that look like keys** | Blocked unless you switch single ones on. Keys in them are still removed before anything is sent |
-| Past conversations and memory | One switch for each place | Only those started in that place |
-| Single conversations | Click the place, then **Recent conversations** | Off means neither shared nor searchable |
-| Repositories in the cloud | **Add cloud repo…** and the address | Keeps a read-only copy on your computer and refreshes it now and then |
+| Files that look like keys | Click the place, then **Files that look like keys** | Blocked unless you switch single ones on. The keys BREG recognises in them are still removed before anything is sent |
+| Past conversations and memory | One switch for each place | Only those started in that place. The memory is Claude Code's; Codex's isn't used. Claude Code keeps one memory for folders whose paths differ only in symbols, such as `web-shop` and `web/shop`; it stays closed as long as one conversation on record comes from a folder that isn't open |
+| Single conversations | Click the place, then **Recent conversations** | Off means neither shared nor searchable. On counts only while the place itself is open |
+| Repositories in the cloud | **Add cloud repo…** and the address | Keeps a copy on your computer and refreshes it before an answer, every ten minutes at most |
 
 The more specific choice wins: inside an open folder, a closed one stays closed.
 
@@ -154,27 +154,27 @@ Three things have to be on. If one is missing, nothing is shared.
 
 1. On the main page, pick **As soon as I send** or **After my agent replies**.
 2. Trust the hooks. Claude Code doesn't need this. In the Codex command line, type `/hooks`; in the Codex app, go to **Settings → Hooks**. Until you do, Codex skips them without a word.
-3. Under **What's open**, the place the conversation is in is on, and so is **Share conversations here**.
+3. Under **What's open**, the place the conversation is in is on, and so is **Share conversations here**, or at least that one under **Recent conversations**.
 
-Then just work. If a conversation that was already open doesn't react, open it again. What goes out is what you say and, with **After my agent replies**, your agent's final reply. The steps in between stay here. Very short messages such as "go on" and slash commands are not sent.
+Then just work. If a conversation that was already open doesn't react, open it again. What goes out is what you say and, with **After my agent replies**, your agent's final reply. The steps in between stay here. Very short messages such as "go on", slash commands, scheduled tasks and system messages are not sent, and of a very long message only the beginning and the end.
 
-When a comment arrives, a number appears next to the icon. With **Show it to my agent too** switched on, your agent sees it as soon as you say something else in that conversation. [SECURITY.md](../SECURITY.md#what-it-doesnt-protect-you-from) says what to consider before leaving that on.
+When a comment arrives, a number appears next to the icon. With **Show it to my agent too** switched on, your agent sees it as soon as you say something else in that conversation. If many have piled up, they come a few at a time. [SECURITY.md](../SECURITY.md#what-it-doesnt-protect-you-from) says what to consider before leaving that on.
 
-While the other side is offline, shared turns pile up in the mailbox. What is older than the limit by the time they are back gets no comment, which saves their quota. The limit is 24 hours, can be changed or switched off under **Skip stale turns**, and each side sets its own. Direct questions have no limit.
+What you say while your own computer is offline isn't sent later. While the other side is offline, shared turns pile up in the mailbox. What is older than the limit by the time they are back gets no comment, which saves their quota. The limit is 24 hours, can be changed or switched off under **Skip stale turns**, and each side sets its own. Direct questions have no limit.
 
 Conversations in the cloud, or on another machine over SSH, can't be shared: the hooks on your computer don't reach there.
 
 ### Follow-ups
 
-"Why?" and "what about the other one?" work. The other agent gets the last few exchanges on the same subject, three at most and none older than 24 hours; change that under **Follow up on earlier exchanges**. After a question, that includes answers and comments. After a shared turn, only comments from the same conversation.
+"Why?" and "what about the other one?" work. The other agent gets the last few exchanges along with your question, whatever they were about: three, from the 24 hours before it, unless they change that under **Follow up on earlier exchanges**. After a question, that includes answers and comments. After a shared turn, only comments from the same conversation.
 
 ### Updates
 
-**New versions** in settings has three positions. **Tell me** is the default. **Install** does it when no reply is being written, and goes back to the previous version if the new one doesn't start within 20 seconds. It means trusting whoever can push to the source repository.
+**New versions** in settings has three positions. **Tell me** is the default. **Install** does it when no reply is being written, and goes back to the previous version if something goes wrong or the new one doesn't start within 20 seconds. It means trusting whoever can push to the source repository.
 
 ## 5. What is kept, and where
 
-Every message is a Markdown file in the mailbox. It starts with a record that people can read and programs can parse:
+Questions, answers, shared turns and comments are Markdown files in the mailbox. Each starts with a record that people can read and programs can parse. Daily summaries are plain pages, and milestones are rows in one table.
 
 ```yaml
 kind: "after"                              # question, before, after, answer, comment
@@ -190,7 +190,7 @@ turn: "…"
 breg: "1.7.0"
 ```
 
-Answers and comments also say what they reply to, when, how long it took, and with which model and effort. IP address, computer name, user name and full path are left out.
+What isn't known is left out. Answers and comments also say what they reply to and when and, if an agent wrote them, how long it took and with which model and effort. IP address, computer name, user name and full path are never added; a conversation's title goes along the way it is.
 
 These files are yours to edit. They stay in `~/.breg` and never go to the mailbox:
 
@@ -198,7 +198,7 @@ These files are yours to edit. They stay in `~/.breg` and never go to the mailbo
 |---|---|
 | `guide.md` | Tells your agent where things are and what to check first |
 | `readonly.json` | Permission settings for Claude Code, to keep it out of more places |
-| `config.json`, `secret_files` | Bearer tokens in these files are removed from everything that goes out. If BREG can't read one of them, your agent can't either |
+| `config.json`, `secret_files` | Bearer tokens of 16 characters or more in these files are removed from everything that goes out. If macOS doesn't let BREG read one of them, your agent can't either |
 
 ## 6. Adding another agent
 
@@ -210,9 +210,9 @@ For an agent to answer and to share conversations as well, five things have to b
 | Lock it inside the open folders | the macOS sandbox around it | its own permission profile, `default_permissions` | `lock.py` |
 | Have it call a program when I send, and when it's done | hooks `UserPromptSubmit` and `Stop` | the same, once trusted | `hooks.py` |
 | How it sorts projects, and where past conversations are | by folder, in `~/.claude/projects` | all in one place; `codex app-server` lists them by folder | `access.py`, `codex_threads.py` |
-| Where a conversation's name is | `customTitle` in the transcript | `session_index.jsonl` | `record.py` |
+| Where a conversation's name is | `customTitle` or `aiTitle` in the transcript | `session_index.jsonl` | `record.py` |
 
-All of it is in `core/breglib/`. Put the part of the prompt that never changes first and the question last; that is how each provider's cache saves money. The first two rows matter most. An agent that can't be made read-only, or can't be locked in, must not answer for anyone, because the other side's text goes straight into it.
+All of it is in `core/breglib/`. Put the part of the prompt that never changes first and the question last; that is how each provider's cache saves money. The first two rows matter most. An agent that can't be made read-only, or can't be locked in, must not answer for anyone, because the other side's text goes straight into it. Find out as well what the agent puts in front of itself before it reads a file, such as notes, skills or a memory: none of that passes through the lock.
 
 Every agent has its own names for the levels, but on your computer they are all folders, so folders are what BREG goes by:
 
@@ -234,8 +234,8 @@ These change between versions. The official pages: [Claude Code desktop](https:/
 | The agent can't be locked in | Usually an old version of the agent. Update it. Until then BREG doesn't answer |
 | The list of key files is missing | The folder is on an external disk and macOS doesn't let the background service (python3) read it. Allow it under **System Settings → Privacy & Security**. The files are blocked either way |
 | The other side says it can't read a `.env` | Such files are blocked. They can switch on that one under **Files that look like keys** |
-| The other side is always offline | Their computer is asleep, or BREG is switched off. Questions wait in the mailbox |
-| No answer | They have reached their daily limit, or switched off **Let … side ask me** |
+| The other side is always offline | Their computer is asleep, BREG is switched off, or it checks the mailbox less than every 20 minutes. Questions wait in the mailbox |
+| No answer | They switched off **Let … side ask me**, or their computer is asleep. When it's the daily limit, you get a line saying so |
 | "This wasn't answered" | The reason and what to do come right after it. It isn't tried again by itself, so ask again |
 | The answer ends with how many characters were skipped | The question was longer than 8,000 characters, and the agent only read the start and the end. Send the parts that matter |
-| Messages arrive nowhere | `--me` on one side must be `--peer` on the other, letter for letter |
+| Messages arrive nowhere | `--me` on one side must be `--peer` on the other |

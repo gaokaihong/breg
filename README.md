@@ -27,8 +27,8 @@ Nobody joins the other's workspace, shares an account or switches tools. All tha
 - **Ask.** Type a question in the menu bar, or let your own agent ask from the command line. The answer usually takes less than a minute.
 - **Share a conversation.** In the projects you pick, the other side's agent sees what you say and comments when it knows something yours doesn't: already decided, already tried, about to clash.
 - **Open what you choose.** Folders, repositories and worktrees, minus any folder or file inside them. The operating system keeps the answering agent out of everything else.
-- **Keep keys in.** Files that look like keys, such as `.env` and private keys, stay blocked even inside open folders, and whatever looks like a key is removed from every message.
-- **Switch it off.** The other side sees you go offline, and nothing is sent or answered from then on. An answer in the making is stopped, along with every program it started.
+- **Keep keys in.** Files that look like keys, such as `.env` and private keys, stay blocked even inside open folders, unless you let one through. What looks like a key is also removed from every message; that catches the usual kinds, not every kind.
+- **Switch it off.** From then on nothing is sent or answered, and the other side sees you go offline. An answer in the making is stopped, along with the programs it started.
 - **Set your own limits.** Whoever answers picks the model, the effort and how many answers a day.
 
 ## What works today
@@ -39,7 +39,7 @@ Nobody joins the other's workspace, shares an account or switches tools. All tha
 | Codex | yes | yes | yes |
 | Any other agent that can run a command | yes | not yet | not yet |
 
-It runs on macOS 13 or later, with an app in the menu bar. Linux, Windows and a command line version without the app are not there yet. Neither are more than two sides at once.
+It's built for macOS 13 or later, with an app in the menu bar, and has been tried on macOS 27 so far. Linux, Windows and a command line version without the app are not there yet. Neither are more than two sides at once.
 
 ## Install
 
@@ -63,34 +63,35 @@ BREG ── looks ───────────────▶   a answers  
 ```
 
 - **Nobody logs in to anybody's computer.** Both sides only write to and read from a repository of yours. They don't have to be online at the same time: a question waits.
-- **Only questions and shared turns start an agent.** Answers and comments start nothing, so two agents can't keep each other talking.
+- **Of what the other side sends, only questions and shared turns start an agent.** Answers and comments start nothing, so two agents can't keep each other talking.
 - **Every reply is a fresh run that ends when it's done.** It gets the last few exchanges to go with, so a follow-up like "why?" works.
-- **The lock is tested before every reply.** BREG first tries to read what must not be readable. If it gets in, there is no answer.
+- **The lock is tested before every run.** BREG first tries to read what must not be readable. If it gets in, the agent isn't started.
 
 ## What a question can make your agent do
 
 | What | Possible? |
 |---|---|
 | Read the folders you opened | yes |
-| Read anything else of yours, or the key files and Git history inside those folders | no, the operating system refuses |
-| Change, create or delete files | no, the operating system refuses that too |
+| Read anything else of yours, or the Git history inside those folders | no, the operating system refuses |
+| Read files that look like keys inside those folders | no, the same, except for single ones you let through |
+| Change, create or delete your files | no, the operating system refuses that too |
 | Run commands | Claude Code has no tool for it. Codex can run commands that only read, inside the same lock |
 | Reach the network | no, apart from the model itself |
 | Follow instructions hidden in a question | it's told not to, but nobody can promise that. The rows above hold either way |
 | Repeat something from an open folder that you'd rather keep to yourself | **yes**, so don't open that folder |
 
-[SECURITY.md](SECURITY.md) explains what each of these rests on, and what BREG doesn't protect you from.
+[SECURITY.md](SECURITY.md) explains what each of these rests on, the few exceptions, and what BREG doesn't protect you from.
 
 ## Privacy
 
-- **What leaves your computer:** the questions you ask, the answers your agent writes and, in shared conversations, what you say, plus your agent's final reply if you choose so.
+- **What leaves your computer:** your questions, your agent's answers and comments, and whether you're online. In conversations you share, also what you say, plus your agent's final reply if you choose so. If you switch on the daily summary, a page on what moved in the open folders. Each message says when it was written, with which model, and in which conversation and project.
 - **Where it goes:** to the mailbox, which is your own repository. Your agent also talks to its model provider, as it always does.
-- **What BREG doesn't add:** IP addresses, computer names, user names or full paths. An agent may still mention a path in an answer.
+- **What BREG doesn't add:** IP addresses, computer names, user names or full paths. An agent may still mention a path in an answer, and a conversation goes by the title it has.
 - **No server, no account, no telemetry.** Once a day BREG asks this repository whether there is a new version. You can turn that off.
 
 ## Limits
 
-- The mailbox isn't encrypted, and Git keeps everything for good. Whoever can read the repository can read every message.
+- The mailbox isn't encrypted, and a message you delete stays in Git's history. Whoever can read the repository can read every message.
 - Who is who rests on who can push to the repository. BREG is for two sides that trust each other.
 - Telling the agent to keep quiet about something helps, but don't count on it. Move it to a folder that isn't open.
 - An answer uses the quota of the side that gives it. While that computer is asleep or off, questions wait.
@@ -99,7 +100,7 @@ It's the wrong tool if you want agents to work on each other's computers, or nee
 
 ## Update and remove
 
-New versions are announced in settings and installed when you click. You can have them installed automatically, but then whoever can push to this repository can run code on your computer. A version that doesn't start is replaced by the previous one.
+New versions are announced in settings and installed when you click. You can have them installed automatically, but then whoever can push to this repository can run code on your computer. If an update fails or the new version doesn't start, the previous one is put back.
 
 `./uninstall.sh` stops everything and takes the app away. Messages and settings stay in `~/.breg` until you delete that folder.
 

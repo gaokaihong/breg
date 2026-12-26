@@ -6,7 +6,9 @@ Newest first.
 
 Taking permission back now works at once:
 
-- Disconnecting, switching off replies, or closing a folder stops an answer in the making, along with every program it started. Nothing of it goes out. Before, every one of these but disconnecting still sent the answer, and background programs kept running.
+- Disconnecting, switching off replies, or closing a folder stops an answer in the making, along with the programs it started. Nothing of it goes out. Before, every one of these but disconnecting still sent the answer, and background programs kept running.
+- The same goes for the daily summary when you switch it off.
+- Closing a folder or taking it off the list also stops the conversations you had switched on one by one in it.
 - An agent can no longer hand work to programs outside its sandbox.
 - If BREG itself is killed or crashes, the next start stops what was left running.
 
@@ -14,15 +16,19 @@ The lock is stricter:
 
 - For Claude Code it now starts from "nothing is readable". Before, some files outside the open folders could be read if your own settings allowed reading in general.
 - The system itself keeps Claude Code from writing, as it did for Codex. Before, that rested on Claude Code alone.
-- Git history in open folders is closed, so that a closed folder or a deleted `.env` can't be dug out of it.
+- Everything Git keeps in open folders is closed, so that a closed folder or a deleted `.env` can't be dug out of it. The agent is told which branch each folder is on.
+- A question that names one of your Codex skills no longer gets the agent the whole of it to read.
+- Past conversations go by the folder they were started in. Before, folders with similar paths could be taken for one another, and so could any two with Chinese names of the same length.
 - More kinds of keys are recognised, in filenames too.
 
 Messages don't get lost:
 
-- What can't be sent is kept and goes out by itself once the connection is back, once.
+- What can't be sent is kept and goes out by itself once the connection is back, once. Shared turns are the exception: what you said while offline isn't sent later.
 - A power cut or a damaged mailbox folder no longer stops everything. BREG repairs it.
 - Two questions in the same second no longer overwrite each other.
 - A network that hangs no longer freezes the app.
+- When many comments arrive at once, those that don't fit reach your agent with your next message. They used to be cut off.
+- An update that fails halfway, for example because the disk is full, puts the previous version back.
 - If this repository is ever replaced by a new one at the same address, updates carry on by themselves.
 - When the mailbox can't be reached, BREG says why in plain words over https too, not just over SSH, and when macOS keeps it out of the local network it says where to allow it.
 
@@ -31,6 +37,7 @@ And:
 - Everything in the source and the documents is in English now. The app still comes in Chinese, and so do the [README](README.zh-CN.md) and the [setup guide](docs/setup.zh-CN.md).
 - The answering agent writes in the language of the question. It used to answer in Chinese.
 - It no longer says that something was noted down for its owner. Nothing ever was.
+- **As soon as I send** leaves out scheduled tasks and system messages too, as **After my agent replies** already did.
 
 ## 1.6.1, 2026-12-26
 

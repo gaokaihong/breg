@@ -15,15 +15,22 @@ This is a small project, so give us a few days to answer. Fixes go into the late
 | | Rests on | Holds even if the agent is tricked? |
 |---|---|---|
 | The answering agent can't read outside the open folders | The operating system. Nothing is readable to begin with; BREG adds the system itself, the agent's own program and sign-in, and what you opened | yes |
-| It can't read key files or Git history inside open folders | The operating system again, going by file name. The list is in [`keyfiles.py`](core/breglib/keyfiles.py) | yes, for names on the list |
-| It can't change, create or delete files | The operating system. The agent can write to a temporary folder of its own, the system's caches and its own sign-in, nowhere else. Claude Code gets no tool for writing to begin with | yes |
-| It can't leave anything running | It isn't allowed to hand work to programs outside its sandbox. When a reply is done or called off, whatever it started is stopped | yes, on macOS |
-| Nothing goes out once you take permission back | BREG looks at your settings every second while an agent runs, and again right before sending | yes |
-| Two agents can't keep each other busy | Only questions and shared turns start an agent. There is a daily limit on top | yes |
-| Whoever can write to the mailbox can't run code on your computer | The mailbox holds text. The program comes from another repository | yes |
+| It can't read key files inside open folders | The operating system again, going by file name. The list is in [`keyfiles.py`](core/breglib/keyfiles.py). Single files you let through are the exception | yes, for names on the list |
+| It can't dig older versions, deleted files or closed folders out of Git | The operating system. Git's own folders are closed, and so is its storage wherever else it sits | yes |
+| It can't change, create or delete your files | The operating system. The agent can write to a temporary folder of its own, the system's caches and its own sign-in, nowhere else. Claude Code gets no tool for writing to begin with | yes |
+| It can't leave anything running | It isn't allowed to hand work to programs outside its sandbox. When a reply is done or called off, whatever it started is stopped | yes, on macOS. Should something not stop, the app says so |
+| Nothing goes out once you take permission back | BREG looks at your settings every second while an agent runs, and again right before sending | yes, except for what is already on its way |
+| Two agents can't keep each other busy | Of what the other side sends, only questions and shared turns start an agent. There is a daily limit on answers and comments on top | yes |
+| Whoever can write to the mailbox can't install or change anything on your computer | The mailbox holds text, and the program comes from another repository. The most a message can do is have the locked agent look something up | yes |
 | Keys don't go out in messages | Patterns for common kinds of keys, plus the contents of key files you let through | mostly. It's a last resort, not a guarantee |
 
-Before every reply BREG tries the lock on files of its own: one that must not be readable, and one that must not come into being. If either works, the agent isn't started.
+Before every run BREG tries the lock on files of its own: one of each kind that must not be readable, and one that must not come into being. If any of that works, the agent isn't started.
+
+What that table leaves out:
+
+- **Codex shows its agent your own `~/.codex/AGENTS.md`**, before BREG gets a say, and has no switch for it. BREG tells the agent to keep it to itself, which is a request and not a lock. Don't write secrets in there.
+- **Names are a little more visible than contents.** The agent can't list a closed folder. But if a question gives the exact path of a file, it can find out whether that file exists, and with Claude Code perhaps how big it is.
+- **Claude Code's own process can reach the network**, because its model is out there. The agent has no tool that goes anywhere else. Commands run by Codex have no network at all.
 
 ## What it doesn't protect you from
 
