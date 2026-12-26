@@ -17,6 +17,7 @@ from datetime import datetime
 
 from breglib.config import FileLock, load_config, read_json, recall_window, run_path
 from breglib.record import now, split_record, with_record
+from breglib.redact import redact
 
 GIT_ENV = {
     "GIT_TERMINAL_PROMPT": "0",  # nobody is there to type a password, so fail fast
@@ -169,7 +170,7 @@ def send(inbox, title, body, kind, about=None):
     config = load_config()
     if not config["connected"]:
         raise RuntimeError("现在是断开的，先打开连接")
-    name = new_name(title)
+    name = new_name(redact(title, config))  # before it's cut short, or half a key no longer looks like one
     path = "%s/%s/%s" % (inbox, config["peer"], name)
     label = "问" if inbox == "q" else "旁听"
     fields = {"kind": kind, "from": config["me_name"], "to": config["peer_name"], "sent_at": now(), **(about or {})}

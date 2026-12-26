@@ -355,6 +355,80 @@ class BregTest(unittest.TestCase):
         self.bob.set(access=[self.bob.item("work"), {"path": secret, "on": False}])
         self.assertEqual(self.read_as_agent(secret, self.bob.work + "/note.txt"), [False, True])
 
+    def test_nothing_outside_the_open_folders_needs_to_be_listed(self):
+        """The lock starts from nothing, so places nobody thought of are closed too."""
+        home = os.path.realpath(self.bob.home)
+        closed = [home + "/.npmrc", home + "/.config/some-tool/token", home + "/Library/Notes/a.txt"]
+        closed += [home + "/.claude/settings.json", home + "/.claude/CLAUDE.md"]
+        with tempfile.TemporaryDirectory() as other:
+            closed.append(os.path.realpath(other) + "/scratch.txt")
+            for path in closed:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as file:
+                    file.write("{}")
+            self.assertEqual(self.read_as_agent(*closed), [False] * len(closed))
+
+    def test_git_history_is_closed(self):
+        """Or a closed folder and a deleted .env could be dug out with "git show"."""
+        paths = [self.bob.work + "/.git/objects/ab/cdef", self.bob.work + "/inside/.git/objects/pack/x.pack"]
+        plain = [self.bob.work + "/.git/HEAD", self.bob.work + "/git/objects/a.txt"]
+        for path in paths + plain:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as file:
+                file.write("x")
+        self.assertEqual(self.read_as_agent(*paths, *plain), [False, False, True, True])
+
+    def test_the_agents_program_never_opens_the_whole_disk(self):
+        code = (
+            "import os\nfrom breglib.lock import _program_folders\n"
+            "for first in ('#!/bin/sh', '#!/usr/bin/env sh', '#!/nowhere/node', '#!/usr/bin/env python3', 'binary'):\n"
+            "    path = os.path.realpath(os.path.expanduser('~')) + '/tool'; open(path, 'w').write(first + chr(10))\n"
+            "    print([f for f in _program_folders(path) if (path + '/').startswith(f.rstrip('/') + '/')])"
+        )
+        home = os.path.realpath(self.bob.home)
+        self.assertEqual(self.bob.python(code).splitlines(), [str([home])] * 5, "only its own folder")
+
+    def test_users_settings_stay_out_except_for_signing_in(self):
+        settings = {"env": {"ANTHROPIC_BASE_URL": "http://gateway"}, "permissions": {"allow": ["Read"]}, "hooks": {}}
+        os.makedirs(self.bob.home + "/.claude", exist_ok=True)
+        with open(self.bob.home + "/.claude/settings.json", "w") as file:
+            json.dump(settings, file)
+        self.ann.run("ask", "在吗在吗")
+        self.bob.respond()
+        args = self.bob.calls()[0]["args"]
+        self.assertIn("--restricted", args)
+        passed = json.loads(args[args.index("--settings") + 1])
+        self.assertEqual((passed.get("env"), passed.get("hooks")), (settings["env"], None))
+        self.assertNotIn("allow", passed["permissions"])
+        self.assertIn("Read(/%s/.claude.json)" % os.path.realpath(self.bob.home), passed["permissions"]["deny"])
+
+    def test_older_claude_code_still_answers(self):
+        with open(self.bob.config["bin"], "w") as file:
+            file.write(
+                "#!/bin/sh\ncat > /dev/null\ncase \"$*\" in *--restricted*) echo \"error: unknown option '--restricted'\" >&2; "
+                "exit 1;; esac\necho '{\"result\": \"answered\"}'\n"
+            )
+        self.ann.run("ask", "在吗在吗")
+        self.bob.respond()
+        self.assertIn("answered", self.ann.read("a/bob"))
+
+    def test_secrets_are_removed_from_the_filename_too(self):
+        self.ann.run("ask", "ghp_abcdefghijklmnopqrstuvwxyz0123 这个还能用吗")
+        name = self.bob.files("q/bob")[-1]
+        self.assertNotIn("ghp_", name)
+        log = subprocess.run(["git", "-C", self.bob.box, "log", "--format=%B"], capture_output=True, text=True).stdout
+        self.assertNotIn("ghp_", log)
+
+    def test_common_kinds_of_keys_are_removed(self):
+        # Put together here, so that scanners don't mistake this file for a leak
+        samples = ["ghs_" + "a1" * 12, "glpat-" + "a1" * 11, "xoxb-" + "1234567890-ab", "AIza" + "a1" * 17 + "b"]
+        samples += ["sk_live_" + "a1" * 10, "npm_" + "a1" * 18, "hf_" + "a1" * 16, "AKID" + "a1" * 16]
+        samples += [".".join(["eyJ" + "a1" * 8, "eyJ" + "b2" * 8, "c3" * 8]), "SG." + "a1" * 9 + "." + "b2" * 12]
+        code = "from breglib.redact import redact; from breglib.config import load_config; print(redact(%r, load_config()))"
+        for sample in samples:
+            with self.subTest(sample[:6]):
+                self.assertEqual(self.bob.python(code % ("用 %s 登录" % sample)), "用 [已隐去] 登录")
+
     def test_a_secret_file_we_cannot_read_is_closed_to_the_agent_too(self):
         path = self.bob.work + "/api.md"
         with open(path, "w") as file:
@@ -434,9 +508,10 @@ class BregTest(unittest.TestCase):
         self.ann.run("ask", "这件事现在到哪一步了")
 
         def owner():
-            while not os.path.exists(marks[0]):
+            for _ in range(400):
+                if os.path.exists(marks[0]):
+                    return change()
                 time.sleep(0.05)
-            change()
 
         thread = threading.Thread(target=owner)
         thread.start()

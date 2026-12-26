@@ -13,9 +13,11 @@ from breglib.keyfiles import clear_copies, copy_out, unlocked_files
 from breglib.lock import (
     CODEX_OFF,
     PROFILE,
+    agent_temp,
     check_lock,
     claude_deny_rules,
     claude_sandbox,
+    claude_user_settings,
     codex_permissions,
     codex_user_settings,
 )
@@ -191,7 +193,8 @@ def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env
     unlocked = unlocked_files(config, scope)
     system_prompt += _scope_note(scope, history, {path: path for path in unlocked}) + _memory_index(scope, history)
 
-    lock = claude_sandbox(scope, history, hidden, unlocked, binary)
+    env["TMPDIR"] = env["CLAUDE_CODE_TMPDIR"] = temp = agent_temp()
+    lock = claude_sandbox(scope, history, hidden, unlocked, binary, temp)
     check_lock(lock, "Claude Code")
     command = lock + [binary, "-p", "--output-format", "json"]
     command += ["--model", choice["model"], "--effort", choice["effort"]]
@@ -202,7 +205,12 @@ def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env
     for directory in scope["read"][1:] + history:
         command += ["--add-dir", directory]
 
-    result = process.run_agent(command, timeout, allowed, input=text, cwd=main_folder, env=env)
+    # Its own version of the same lock: the file tools stay inside the folders we pass, whatever the user's settings
+    # allow. Came with 2.1.248; without it there's still the sandbox
+    result = process.run_agent(command + ["--restricted"], timeout, allowed, input=text, cwd=main_folder, env=env)
+    if result.returncode and "unknown option" in result.stderr:
+        log("Claude Code 版本旧，少一道锁，建议更新")
+        result = process.run_agent(command, timeout, allowed, input=text, cwd=main_folder, env=env)
     try:
         reply = json.loads(result.stdout)
     except ValueError:
@@ -217,7 +225,7 @@ def _run_claude(config, binary, choice, system_prompt, scope, text, timeout, env
 
 
 def _claude_settings(scope, hidden):
-    settings = read_json(os.path.join(HOME, "readonly.json"), {})  # user-written: extra deny rules
+    settings = {**claude_user_settings(), **read_json(os.path.join(HOME, "readonly.json"), {})}  # extra deny rules
     permissions = settings.setdefault("permissions", {})
     permissions["deny"] = permissions.get("deny", []) + claude_deny_rules(scope, hidden)
     return json.dumps(settings, ensure_ascii=False)  # pass inline; as a file, the sandbox would block it too

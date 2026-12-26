@@ -3,22 +3,38 @@
 Enforced by the OS, not by the prompt: the agent's process simply can't read files out of scope.
 Claude Code gets wrapped in the macOS sandbox. Codex already sandboxes its commands and sandboxes don't nest,
 so there we use its own permission profiles.
+
+Both start from "nothing is readable" and add what's open. Until 1.6.1 Claude's started from "everything is readable" and
+took things away, which left out whatever nobody had thought of: ~/.npmrc, ~/Library, other projects' scratch files.
+Claude's own permission prompt still stood in front of those, but not for someone whose settings allow reading.
+When reviewing, please keep it that way round: something missing from an allow list shows up as an agent that can't
+start, something missing from a deny list doesn't show up at all.
 """
 
 import json
 import os
 import re
+import shutil
+import tempfile
 
 from breglib import process
-from breglib.config import run_path
+from breglib.config import read_json, run_path
 from breglib.keyfiles import NAMES
 
 SANDBOX = "/usr/bin/sandbox-exec"
-# Dotfiles in $HOME are mostly tool config, so allow them, then deny the ones holding secrets or other projects'
-# history
-PRIVATE = [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".config/gh", ".codex", ".breg", ".zsh_history"]
-PRIVATE += [".bash_history", ".claude/projects", ".claude/history.jsonl", ".claude/file-history", ".claude/plans"]
-PRIVATE += [".claude/paste-cache", ".claude/shell-snapshots", ".claude/todos", ".claude/tasks"]
+# What Claude Code needs to run at all. Found by denying everything and adding back only what it stopped without
+# (2.1.354 on macOS 27). Programs and system libraries, no user data
+SYSTEM = ["/System", "/usr/lib", "/usr/libexec", "/usr/share", "/usr/bin", "/usr/sbin", "/bin", "/sbin", "/dev"]
+SYSTEM += ["/Library/Apple", "/private/etc/ssl", "/private/var/db/dyld", "/private/var/db/timezone"]
+SYSTEM += ["/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer"]
+SYSTEM += [base + part for base in ("/opt/homebrew", "/usr/local") for part in ("/bin", "/lib", "/opt", "/Cellar")]
+SYSTEM += ["/Library/Application Support/ClaudeCode"]  # rules set by a company's admin must keep working
+# How Claude Code knows who's signed in. Its process may read these, its tools may not, see claude_deny_rules
+SIGN_IN = [".claude.json", "Library/Keychains/login.keychain-db"]
+
+# Git keeps every version of every file, so with the history readable a closed folder or a deleted .env can still be
+# dug out with "git show"
+GIT_HISTORY = ".git/objects"
 
 # Codex features that bypass the sandbox or pull in outside content
 CODEX_OFF = ["apps", "plugins", "memories", "computer_use", "browser_use", "browser_use_external", "in_app_browser"]
@@ -52,40 +68,49 @@ def _practice_folder():
     return folder
 
 
+def agent_temp():
+    """A temp folder of the agent's own, empty at the start of every run. The usual one holds other programs' files,
+    other projects' scratch work included."""
+    folder = os.path.realpath(run_path("agent_temp"))
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder, 0o700)
+    return folder
+
+
 def check_lock(prefix, agent):
     """Preflight before every reply: what's open must be readable, what's closed must not. If the lock doesn't hold,
     don't answer. No model call, no quota.
 
     Only tries files of our own: macOS may keep plain commands out of a folder that the agent itself gets into.
     """
-    outside, practice = run_path("lock_canary.txt"), _practice_folder()
-    with open(outside, "w") as file:
-        file.write("canary\n")
+    practice = _practice_folder()
 
     def can(*command):
         return process.run([*prefix, *command], 30).returncode == 0
 
     if not can("/bin/cat", practice + "/note.txt"):
         raise process.Failed("lock", "%s 读不到开放的文件夹，可能版本太旧，请更新 %s" % (agent, agent))
-    if can("/bin/cat", outside) or can("/bin/cat", practice + "/.env"):
-        raise process.Failed("lock", "%s 没有锁在开放范围里，这一条不答" % agent)
+    # One in our own folder, one in a place nobody would think of listing
+    with open(run_path("lock_canary.txt"), "w") as inside, tempfile.NamedTemporaryFile("w") as elsewhere:
+        for file in (inside, elsewhere):
+            file.write("canary\n")
+            file.flush()
+        if any(can("/bin/cat", path) for path in (inside.name, elsewhere.name, practice + "/.env")):
+            raise process.Failed("lock", "%s 没有锁在开放范围里，这一条不答" % agent)
 
 
 # ---------- Claude Code ----------
 
 
-def claude_sandbox(scope, history, hidden, unlocked, binary):
+def claude_sandbox(scope, history, hidden, unlocked, binary, temp):
     """Command prefix that puts Claude Code in the macOS sandbox. The last matching rule wins. Only file contents are
     gated, not metadata, or path lookups would fail."""
     if not os.path.exists(SANDBOX):
         raise process.Failed("lock", "这台 Mac 上没有 sandbox-exec，锁不住开放范围，这一条不答")
-    home = os.path.realpath(os.path.expanduser("~"))
-    rules = ["(version 1)", "(allow default)"]
-    rules.append('(deny file-read-data (subpath %s) (subpath "/Volumes") (subpath "/Users"))' % _quote(home))
-    rules.append('(allow file-read-data (regex #"^%s/(\\.|Library/)"))' % re.escape(home).replace('"', '\\"'))
-    rules.append("(allow file-read-data (subpath %s))" % _quote(os.path.dirname(os.path.realpath(binary))))
-    for name in PRIVATE:
-        rules.append("(deny file-read-data (subpath %s))" % _quote(os.path.join(home, name)))
+    rules = ["(version 1)", "(allow default)", "(deny file-read-data)", '(allow file-read-data (literal "/"))']
+    needed = [*SYSTEM, *_program_folders(binary), temp]
+    rules += ["(allow file-read-data (subpath %s))" % _quote(path) for path in needed]
+    rules += ["(allow file-read-data (literal %s))" % _quote(path) for path in _sign_in_files()]
     readable = scope["read"] + history + [_practice_folder()]
     walls = [(path, "allow") for path in readable] + [(path, "deny") for path in scope["deny"] + hidden]
     for path, verb in sorted(walls, key=lambda wall: len(wall[0])):
@@ -95,12 +120,39 @@ def claude_sandbox(scope, history, hidden, unlocked, binary):
     names = " ".join('(regex #"/%s$")' % _as_regex(name) for name in NAMES)
     named = "(require-all (vnode-type REGULAR-FILE) (require-any %s) (require-any %s))" % (places, names)
     rules.append("(deny file-read-data %s)" % named)
+    rules.append('(deny file-read-data (regex #"/%s(/|$)"))' % GIT_HISTORY.replace(".", "\\."))
     rules += ["(allow file-read-data (literal %s))" % _quote(path) for path in unlocked]
     rules += NO_HANDING_OFF
     path = run_path("claude_%d.sb" % os.getpid())
     with open(path, "w", encoding="utf-8") as file:
         file.write("\n".join(rules) + "\n")
     return [SANDBOX, "-f", path]
+
+
+def _sign_in_files():
+    home = os.path.realpath(os.path.expanduser("~"))
+    return [os.path.join(home, name) for name in SIGN_IN]
+
+
+def _program_folders(binary):
+    """Where the agent's own program is loaded from. Installed through npm it's a script, so its interpreter counts
+    too: for ~/.nvm/versions/node/v24/bin/node that's the v24 folder. /bin/sh is in SYSTEM already, and going two up
+    from there would open the whole disk."""
+    folders = [os.path.dirname(os.path.realpath(binary))]
+    with open(binary, "rb") as file:
+        first_line = file.readline(200)
+    if first_line.startswith(b"#!"):
+        interpreter = os.path.realpath(shutil.which(first_line[2:].decode("utf-8", "ignore").split()[-1]) or "/")
+        if not any(interpreter.startswith(folder + "/") for folder in SYSTEM) and interpreter.count("/") > 3:
+            folders.append(os.path.dirname(os.path.dirname(interpreter)))
+    return folders
+
+
+def claude_user_settings(path="~/.claude/settings.json"):
+    """The user's settings are ignored, or a "reading needs no permission" in there would open what we closed. Keep only
+    what it takes to sign in, for people who go through a gateway or a cloud provider."""
+    settings = read_json(os.path.expanduser(path), {})
+    return {key: settings[key] for key in ("env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport") if key in settings}
 
 
 def _as_regex(name):
@@ -120,7 +172,7 @@ def claude_deny_rules(scope, hidden):
     """Second layer: Claude's own deny rules. Its deny always wins, so anything reopened inside a closed place, be it
     a folder or a key file, is left to the sandbox."""
     walls = [path for path in scope["deny"] if not any(p.startswith(path + "/") for p in scope["read"])]
-    files = [path for path in walls if os.path.isfile(path)] + hidden
+    files = [path for path in walls if os.path.isfile(path)] + hidden + _sign_in_files()
     return ["Read(/%s/**)" % path for path in walls if path not in files] + ["Read(/%s)" % path for path in files]
 
 
@@ -137,7 +189,7 @@ def codex_permissions(scope, history, copies):
     rules = {":root": "deny", ":minimal": "read"}
     rules.update({path: "read" for path in readable + sorted({os.path.dirname(copy) for copy in copies.values()})})
     rules.update({path: "deny" for path in scope["deny"]})
-    rules.update({"%s/**/{%s}" % (path, ",".join(NAMES)): "deny" for path in readable})
+    rules.update({"%s/**/{%s}" % (path, ",".join([*NAMES, GIT_HISTORY])): "deny" for path in readable})
     table = "{%s}" % ", ".join("%s = %s" % (_quote(key), _quote(value)) for key, value in rules.items())
     options = ['default_permissions="%s"' % PROFILE, "permissions.%s.filesystem=%s" % (PROFILE, table)]
     options += ["permissions.%s.network.enabled=false" % PROFILE]
