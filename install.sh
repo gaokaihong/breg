@@ -107,15 +107,16 @@ fi
 register() {
   local label="app.breg.$1" keep_alive=$2
   shift 2
-  {
-    echo '<?xml version="1.0" encoding="UTF-8"?>'
-    echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
-    echo "<plist version=\"1.0\"><dict><key>Label</key><string>$label</string><key>ProgramArguments</key><array>"
-    for argument in "$@"; do echo "<string>$argument</string>"; done
-    echo "</array><key>RunAtLoad</key><true/><key>KeepAlive</key><$keep_alive/>"
-    echo "<key>ProcessType</key><string>Interactive</string>"
-    echo "<key>StandardErrorPath</key><string>$home_dir/run/${label##*.}.err</string></dict></plist>"
-  } > "$agents_dir/$label.plist" || return 1
+  # Paths can contain XML metacharacters. Encode them as arguments, preserving every character.
+  /usr/bin/python3 - "$label" "$keep_alive" "$home_dir/run/${label##*.}.err" "$@" \
+    > "$agents_dir/$label.plist" <<'PYTHON' || return 1
+import plistlib, sys
+label, keep, log, *args = sys.argv[1:]
+plistlib.dump({
+    "Label": label, "ProgramArguments": args, "RunAtLoad": True, "KeepAlive": keep == "true",
+    "ProcessType": "Interactive", "StandardErrorPath": log,
+}, sys.stdout.buffer)
+PYTHON
   launchctl bootstrap "$domain" "$agents_dir/$label.plist"
 }
 
