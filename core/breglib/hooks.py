@@ -18,6 +18,7 @@ from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
 from breglib.mailbox import is_quiet, read_text, send, shorten, wait_for_reply
 from breglib.record import conversation_title, describe_turn, split_record, was_automatic
+from breglib.redact import redact
 
 EVENTS = {"UserPromptSubmit": "hook-prompt", "Stop": "hook-stop"}
 # Anything shorter is mostly "ok" or "go on", not worth the peer's quota. Bytes rather than characters, because ten
@@ -55,7 +56,8 @@ def on_prompt(payload):
             file.write(prompt)  # saved for "after" mode
 
     if config["mode"] == "before" and _worth_sending(prompt) and not was_automatic(payload, prompt):
-        body = "## What I said to my agent\n\n" + shorten(prompt, MAX_PROMPT_CHARS)[0]
+        # Shortening first can separate a credential from the label that identifies it.
+        body = "## What I said to my agent\n\n" + shorten(redact(prompt, config), MAX_PROMPT_CHARS)[0]
         name, _ = send("r", prompt, body, "before", describe_turn(payload, config["harness"]), keep=False)
         _remember_sent(name, session)
         wait_for_reply("c", name, WAIT_SECONDS)
@@ -76,7 +78,7 @@ def on_stop(payload):
     prompt = read_text(_prompt_path(session)) or ""
     answer = (payload.get("last_assistant_message") or "").strip()
     if answer and _worth_sending(prompt) and not was_automatic(payload, prompt):
-        said, answered = (shorten(text, MAX_PROMPT_CHARS // 2)[0] for text in (prompt, answer))
+        said, answered = (shorten(redact(text, config), MAX_PROMPT_CHARS // 2)[0] for text in (prompt, answer))
         body = "## What I said to my agent\n\n%s\n\n## What my agent said in the end\n\n%s" % (said, answered)
         # Not kept if it can't go out now: nobody wants to find out later that what they said offline was sent after all
         name, _ = send("r", prompt, body, "after", describe_turn(payload, config["harness"]), keep=False)

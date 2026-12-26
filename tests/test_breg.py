@@ -299,6 +299,28 @@ class BregTest(unittest.TestCase):
         )
         self.assertIn("q/bob/", sent.stdout)
 
+    def test_shared_text_is_redacted_before_it_is_shortened(self):
+        token = "example" * 4
+
+        def long_text(size):
+            # The old cut separated a Bearer label from its value at the start of the retained tail.
+            return "note " * 1800 + "Bearer " + token + " " * (size - len(token) - 3) + "end"
+
+        self.ann.set(mode="before")
+        before = "from breglib import hooks; hooks.wait_for_reply = lambda *args: None; hooks.on_prompt(%r)"
+        self.ann.python(before % {"session_id": "s1", "prompt": long_text(3800), "cwd": self.ann.work})
+        self.ann.set(mode="after")
+        self.prompt(self.ann, long_text(1900))
+        self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": long_text(1900)})
+        names = self.bob.files("r/bob")
+        self.assertEqual(len(names), 2)
+        for name in names:
+            with self.subTest(name), open(os.path.join(self.bob.box, "r/bob", name)) as file:
+                text = file.read()
+                self.assertIn("characters left out", text)
+                self.assertIn("end", text)
+                self.assertFalse(token in text, "the retained part must not expose the value")
+
     def test_only_very_short_prompts_are_skipped(self):
         self.ann.set(mode="after")
         for text in ("Yes, go ahead and do that", "Use text codes for signing in then"):
