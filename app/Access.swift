@@ -31,8 +31,15 @@ extension Store {
     /// deeper.
     var topPlaces: [Place] {
         let described = state["access"] as? JSON ?? [:]
-        return items.filter { !isInnerClosed($0) }.map { item in
+        let entries = items
+        let prefixes = entries.map { path($0) + "/" }
+        let worktrees = described.values.flatMap { ($0 as? JSON)?["worktrees"] as? [JSON] ?? [] }
+        let linked = Set(worktrees.compactMap { $0["path"] as? String })
+        return entries.compactMap { item in
             let path = path(item)
+            if !flag(item, "on"), linked.contains(path) || prefixes.contains(where: { path.hasPrefix($0) }) {
+                return nil
+            }
             let info = described[path] as? JSON ?? [:]
             let trees = (info["worktrees"] as? [JSON] ?? []).map {
                 Place.Worktree(path: $0["path"] as? String ?? "", branch: $0["branch"] as? String ?? "")
@@ -59,12 +66,6 @@ extension Store {
             return item["url"] == nil ? t("This folder is gone") : t("Fetching…")
         }
         return flag(info, "broad") ? t("Very broad: includes all your files") : nil
-    }
-    private func isInnerClosed(_ item: JSON) -> Bool {
-        if flag(item, "on") { return false }
-        let mine = path(item)
-        let trees = (state["access"] as? JSON ?? [:]).values.flatMap { ($0 as? JSON)?["worktrees"] as? [JSON] ?? [] }
-        return items.contains { mine.hasPrefix(path($0) + "/") } || trees.contains { $0["path"] as? String == mine }
     }
 
     var recentPlaces: [Place] {
