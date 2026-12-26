@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-from breglib.access import find_item, is_conversation_shared
+from breglib.access import describe_sessions, is_conversation_shared
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
 from breglib.mailbox import is_quiet, read_text, send, shorten, wait_for_reply
@@ -113,11 +113,7 @@ def context_output(comments, peer_name):
 def recent_sessions(config, limit=40):
     """Recently active conversations, each with its access entry and whether it's shared right now."""
     rows = sorted(read_json(run_path("sessions.json"), {}).values(), key=lambda row: -row["at"])[:limit]
-    for row in rows:
-        item = find_item(config, row["cwd"]) if row["cwd"] else None
-        row["place"] = item["path"] if item else ""
-        row["shared"] = is_conversation_shared(config, row["id"], row["cwd"])
-    return rows
+    return describe_sessions(config, rows)
 
 
 def _is_shared(config, session, folder):

@@ -87,15 +87,32 @@ def _roots(config):
 
 def find_item(config, folder):
     """The entry that governs this folder, or None if it's off limits."""
+    return _governing_item(_roots(config), folder)
+
+
+def _governing_item(roots, folder):
     folder = real(folder)
-    covering = [root for root in _roots(config) if is_inside(folder, root[0])]
+    covering = [root for root in roots if is_inside(folder, root[0])]
     return max(covering, key=lambda root: (len(root[0]), root[1]))[2] if covering else None
 
 
+def describe_sessions(config, rows):
+    """Use one set of roots per menu refresh. A hook still checks permissions afresh."""
+    roots = _roots(config) if rows else []
+    for row in rows:
+        item = _governing_item(roots, row["cwd"]) if row["cwd"] else None
+        row["place"] = item["path"] if item else ""
+        row["shared"] = _shared(config, row["id"], item)
+    return rows
+
+
 def is_conversation_shared(config, session, folder):
+    return _shared(config, session, find_item(config, folder) if folder else None)
+
+
+def _shared(config, session, item):
     """Should this conversation be shared? Its own switch beats what its folder says about sharing. But a folder that
     was closed or taken off the list beats both: whoever does that expects everything in it to stop."""
-    item = find_item(config, folder) if folder else None
     if session in config["muted"] or not (item and item.get("on")):
         return False
     return session in config["sessions"] or bool(item.get("listen"))

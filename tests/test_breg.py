@@ -218,6 +218,28 @@ class BregTest(unittest.TestCase):
         self.assertEqual(call["args"][call["args"].index("--tools") + 1], "Read,Grep,Glob")
         self.assertEqual(call["mark"], "1", "the answering agent must be marked, or it would trigger sharing itself")
 
+    def test_the_session_list_follows_the_most_specific_folder_and_the_users_choices(self):
+        self.ann.set(
+            access=[
+                self.ann.item("work"),
+                self.ann.item("work/sub", listen=False),
+                self.ann.item("work/private", on=False),
+            ],
+            sessions=["picked", "closed"],
+            muted=["muted"],
+        )
+        self.ann.python("""
+from breglib import hooks
+c = hooks.load_config()
+work, sub, private = [item["path"] for item in c["access"]]
+choices = [("open", work, True), ("muted", work, False), ("picked", sub, True),
+           ("unpicked", sub, False), ("closed", private, False), ("unknown", "", False)]
+for session, place, _ in choices:
+    hooks._remember_session(session, session, "prompt", place)
+rows = hooks.recent_sessions(c)
+assert sorted((row["id"], row["place"], row["shared"]) for row in rows) == sorted(choices), rows
+""")
+
     def test_only_picked_conversations_are_shared(self):
         self.ann.set(mode="after", access=[self.ann.item("work", listen=False)], sessions=["s1"])
         self.prompt(self.ann, LONG_PROMPT, session="other")
