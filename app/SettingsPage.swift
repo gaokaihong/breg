@@ -175,7 +175,7 @@ struct SettingsPage: View {
         }
     }
     func agent(_ k: String, _ title: String, _ note: String, effort: String, _ cap: Int) -> some View {
-        let cur = store.str("\(k).model")
+        let cur = store.str("\(k).model", "opus")  // missing on a new Claude installation, explicitly empty for Codex
         let list = store.models
         let efs = list.first { $0.id == cur }?.efforts ?? ["low", "medium", "high"]
         return VStack(alignment: .leading, spacing: ui(5)) {
