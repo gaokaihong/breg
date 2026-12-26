@@ -5,8 +5,10 @@ import re
 
 HIDDEN = "[redacted]"
 
+# Keep the label, and match the full token alphabet including padding (RFC 6750 section 2.1).
+BEARER = re.compile(r"(Bearer\s+)([A-Za-z0-9._~+/=\-]{16,})", re.I | re.ASCII)
+
 PATTERNS = [
-    re.compile(r"(?<=Bearer )[A-Za-z0-9._\-]{16,}"),
     re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),
     re.compile(r"\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}"),
     re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}"),  # GitLab
@@ -48,14 +50,16 @@ def _secrets_in(paths, patterns):
         except OSError:
             continue
         for pattern in patterns:
-            yield from pattern.findall(content)
+            for match in pattern.finditer(content):
+                yield match.groups()[-1]
 
 
 def redact(text, config):
-    secrets = set(_secrets_in(config["secret_files"], [re.compile(r"Bearer\s+([0-9A-Za-z._\-]{16,})")]))
+    secrets = set(_secrets_in(config["secret_files"], [BEARER]))
     secrets.update(_secrets_in(config["unlocked"], IN_KEY_FILES))
     for secret in sorted(secrets, key=len, reverse=True):  # longest first, in case one contains another
         text = text.replace(secret, HIDDEN)
+    text = BEARER.sub(r"\g<1>" + HIDDEN, text)
     for pattern in PATTERNS:
         text = pattern.sub(HIDDEN, text)
     return PASSWORD_IN_ADDRESS.sub(r"\g<1>" + HIDDEN, text)

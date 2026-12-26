@@ -1187,6 +1187,32 @@ assert m._free_name("same", "q/bob") == "stamp_same-100.md"
         self.assertNotIn("words the owner", text)
         self.assertIn("a hidden comment, 25 characters", text)
 
+    def test_bearer_values_are_removed_with_or_without_the_label(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib.redact import redact
+path = Path.home() / "settings"
+value = "value" * 4
+source = {"secret_files": [str(path)], "unlocked": []}
+path.write_text("Bearer " + value)
+assert redact(value, source) == "[redacted]"
+assert redact("Bearer " + value, dict(source, secret_files=[])) == "Bearer [redacted]"
+assert redact("Bearer short", source) == "Bearer short"
+""")
+
+    def test_bearer_values_use_the_whole_http_token(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib.redact import redact
+path = Path.home() / "settings"
+value = "test+data/example~" + "abc" * 6 + "=="
+for label in ("Bearer ", "bearer ", "BEARER  "):
+    source = {"secret_files": [], "unlocked": []}
+    assert redact(label + value, source) == label + "[redacted]"
+    path.write_text("Authorization: " + label + value)
+    assert redact(value, dict(source, secret_files=[str(path)])) == "[redacted]"
+""")
+
     def test_a_secret_file_we_cannot_read_is_closed_to_the_agent_too(self):
         path = self.bob.work + "/api.md"
         with open(path, "w") as file:
