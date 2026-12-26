@@ -106,7 +106,10 @@ extension Store {
     /// that lose their last covering place, along with this place's key exceptions.
     func removePlace(_ path: String) {
         let files = Set(keyFiles(in: path) ?? [])
-        let unlocked = value("unlocked") as? [String] ?? []
+        let removed = roots(of: path)
+        let unlocked = (value("unlocked") as? [String] ?? []).filter { file in
+            !files.contains(file) && !removed.contains { file.hasPrefix($0 + "/") }
+        }
         let roots = topPlaces.filter { $0.path != path }.flatMap { [$0.path] + $0.worktrees.map(\.path) }
         let remaining = items.filter { item in
             let target = self.path(item)
@@ -114,7 +117,7 @@ extension Store {
             if flag(item, "on") || !target.hasPrefix(path + "/") { return true }
             return roots.contains { target == $0 || target.hasPrefix($0 + "/") }
         }
-        set("access", remaining, also: ["unlocked": unlocked.filter { !files.contains($0) && !$0.hasPrefix(path + "/") }])
+        set("access", remaining, also: ["unlocked": unlocked])
     }
     func addRepository(_ text: String) -> Bool {
         func invalid() -> Bool {
@@ -143,14 +146,26 @@ extension Store {
         items.filter { !flag($0, "on") }.map(path).filter { $0.hasPrefix(outer + "/") }.sorted()
     }
 
-    /// Files in this place that look like keys. They're blocked unless unlocked; nil means the daemon hasn't looked
-    /// yet.
+    private func roots(of place: String) -> [String] {
+        let info = (state["access"] as? JSON)?[place] as? JSON
+        let trees = info?["worktrees"] as? [JSON] ?? []
+        return [place] + trees.compactMap { $0["path"] as? String }
+    }
+
+    /// The scan can be pending or truncated. Exceptions are live even then, including on linked worktrees.
     func keyFiles(in outer: String) -> [String]? {
-        guard let found = ((state["access"] as? JSON)?[outer] as? JSON)?["keys"] as? [String] else { return nil }
-        let unlocked = (value("unlocked") as? [String] ?? []).filter { $0.hasPrefix(outer + "/") }
+        let found = ((state["access"] as? JSON)?[outer] as? JSON)?["keys"] as? [String]
+        let here = roots(of: outer)
+        let unlocked = (value("unlocked") as? [String] ?? []).filter { file in
+            here.contains { file.hasPrefix($0 + "/") }
+        }
+        if found == nil && unlocked.isEmpty { return nil }
+        // As in access.py, a more specific opening can override a closed ancestor. A tie stays closed.
+        let open = items.filter { flag($0, "on") }.flatMap { roots(of: path($0)) }
         let closed = items.filter { !flag($0, "on") }.map(path)
-        return Set(found + unlocked).filter { file in
-            !closed.contains { file == $0 || file.hasPrefix($0 + "/") }
+        return Set((found ?? []) + unlocked).filter { file in
+            let wall = closed.filter { file == $0 || file.hasPrefix($0 + "/") }.map(\.count).max() ?? -1
+            return open.contains { $0.count > wall && file.hasPrefix($0 + "/") }
         }.sorted()
     }
     /// macOS keeps the daemon out of this place, so it can't tell which key files are there.
