@@ -97,12 +97,20 @@ extension Store {
         let rest = items.filter { self.path($0) != path }
         save(rest + [["path": path, "on": true, "listen": true, "history": true]])
     }
-    /// Also drops any closed subfolders nested inside, and forgets which key files were let through.
+    /// An overlapping place or its worktree may still need a closed subfolder. Forget only exclusions
+    /// that lose their last covering place, along with this place's key exceptions.
     func removePlace(_ path: String) {
         let files = Set(keyFiles(in: path) ?? [])
         let unlocked = value("unlocked") as? [String] ?? []
         set("unlocked", unlocked.filter { !files.contains($0) && !$0.hasPrefix(path + "/") })
-        save(items.filter { self.path($0) != path && !(self.path($0).hasPrefix(path + "/") && !flag($0, "on")) })
+        let roots = topPlaces.filter { $0.path != path }.flatMap { [$0.path] + $0.worktrees.map(\.path) }
+        let remaining = items.filter { item in
+            let target = self.path(item)
+            if target == path { return false }
+            if flag(item, "on") || !target.hasPrefix(path + "/") { return true }
+            return roots.contains { target == $0 || target.hasPrefix($0 + "/") }
+        }
+        save(remaining)
     }
     func addRepository(_ text: String) -> Bool {
         var url = text.trimmingCharacters(in: .whitespacesAndNewlines)
