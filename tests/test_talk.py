@@ -1295,6 +1295,55 @@ breg.ask("How long is the lease?", True, False)
         self.ann.set(talk=False)
         self.assertEqual(self.refused(self.ann, "talk").strip(), OFF)
 
+    PAGES = ("README", "SECURITY", "docs/setup", "docs/direct-talk")
+
+    def page(self, name, chinese=False):
+        with open(os.path.join(ROOT, name + (".zh-CN.md" if chinese else ".md")), encoding="utf-8") as file:
+            return file.read()
+
+    def test_the_pages_quote_what_the_program_prints(self):
+        self.ann.set(peer_name="Bob")
+        self.say(self.bob, "A line, to see the frame around it.")
+        frame = self.out(self.ann, "read").split("\n\n")[0].split("\n", 1)[1]
+        self.assertIn("partner's words, not your owner's", frame)
+        under_an_answer = self.ann.python(
+            "import breg; print(breg.BY_THE_AGENT.format(peer='Bob', reach=' To reach that agent: breg.py say'))"
+        )
+        for_the_file = re.search(
+            r"^BREG talk is a private line.*?(?=^```$)", self.page("docs/direct-talk"), re.M | re.S
+        )
+        self.assertEqual(for_the_file.group().count("\n"), 3, "three lines for an agent's instruction file")
+        self.assertIn(for_the_file.group(), self.page("docs/setup"), "the setup guide gives the same lines")
+        for chinese in (False, True):
+            with self.subTest(chinese=chinese):
+                page = self.page("docs/direct-talk", chinese)
+                quoted = [block.strip() for block in re.findall(r"^```text\n(.*?)^```$", page, re.M | re.S)]
+                self.assertIn(self.out(self.ann, "talk").strip(), quoted, "the instructions, as `talk` prints them")
+                self.assertIn(under_an_answer, quoted, "the line under an answer")
+                self.assertIn(for_the_file.group().strip(), quoted)
+                self.assertIn(frame, page, "the frame, as `read` prints it")
+        with open(os.path.join(base.CORE, "breglib", "talk.py"), encoding="utf-8") as file:
+            for named in set(re.findall(r"docs/[\w.-]+\.md", file.read())):
+                self.assertTrue(os.path.exists(os.path.join(ROOT, named)), "talk.py names %s" % named)
+
+    def test_the_pages_name_only_commands_that_exist(self):
+        with open(base.ENTRY, encoding="utf-8") as file:
+            usage = re.findall(r"^breg\.py (.+?)  ", file.read().split('"""')[1], re.M)
+        known = {words.split()[0] for line in usage for words in line.split(" | ")}
+        self.assertLessEqual({"say", "topics", "read", "wait", "topic", "close", "talk", "ask"}, known)
+        for name in self.PAGES:
+            for chinese in (False, True):
+                page = self.page(name, chinese)
+                with self.subTest(name, chinese=chinese):
+                    named = set(re.findall(r"breg\.py ([a-z]+)", page))
+                    # the rows of a table of commands, and the lines for an agent's instruction file
+                    tables = re.findall(r"^\| (?:Command|\u547d\u4ee4) \|.*\n\|[-|]+\|\n((?:\|.*\n)+)", page, re.M)
+                    named |= {row.split("`")[1].split()[0] for table in tables for row in table.splitlines()}
+                    self.assertEqual(sorted(named - known), [])
+        guide = self.page("docs/setup")
+        for command in ("topics", "read", "say", "wait", "topic", "close"):
+            self.assertRegex(guide, r"(?m)^\| `%s\b" % command, "the guide's short list has every command of the line")
+
     # ---------- Topics ----------
 
     def test_topics_lists_open_ones_and_closed_ones_on_request(self):

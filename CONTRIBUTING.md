@@ -21,6 +21,7 @@ docs/             setup guide, pictures and the script that takes them
 | `access.py`, `places.py`, `keyfiles.py`, `codex_threads.py` | what is open, what could be, files that look like keys, past Codex conversations |
 | `lock.py`, `process.py`, `redact.py` | keeping an agent in, stopping it, removing keys from messages |
 | `hooks.py`, `record.py` | sharing conversations; the header on every message |
+| `talk.py` | the line between the two owners' own agents: topics, lines, marks and summaries, and the commands for them |
 | `updates.py`, `config.py` | new versions; settings |
 
 ## Trying a change

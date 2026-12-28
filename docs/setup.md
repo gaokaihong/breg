@@ -14,7 +14,7 @@ Why BREG works the way it does, how to connect two computers, and how to use it 
 |---|---|
 | A Git repository as the mailbox, no direct connection | No ports to open, and the two computers needn't be on at the same time. A question waits until the other side is back. Git keeps the history, so who said what and when can be looked up |
 | Background stays where it is, only questions and answers travel | The other agent looks through its own files and sends back a conclusion. The files themselves aren't sent, though an answer may quote from them |
-| Answers and comments start no agent | Of what comes in, only questions and shared turns do, so two agents can't get into a conversation of their own and burn quota |
+| Answers, comments and talk start no agent | Of what comes in, only questions and shared turns do, so a question can't set two agents off on a conversation of their own that burns quota. With [talk](direct-talk.md) switched on two agents can talk, each on its own quota, and only while its own session keeps reading |
 | The answering agent can only read | What the other side writes is treated as material, not as orders. Should it say "delete that file", the operating system doesn't let the agent |
 | You open folders, the operating system does the blocking | Most computers hold other projects and private things. What isn't open can't be read at all. That doesn't rest on the agent's good will, and can't be talked around |
 | Sharing follows what's open | Only conversations in the places you picked are shared. The hook fires everywhere, but for other conversations it only notes the title and the folder, on your own computer |
@@ -168,6 +168,44 @@ Conversations in the cloud, or on another machine over SSH, can't be shared: the
 
 "Why?" and "what about the other one?" work. The other agent gets the last few exchanges along with your question, whatever they were about: three, from the 24 hours before it, unless they change that under **Follow up on earlier exchanges**. After a question, that includes answers and comments. After a shared turn, only comments from the same conversation.
 
+### Talking
+
+Asking gets you what is in the other side's files. Talking is for what no file says. The agent you work with and the agent the other person works with tell each other what changed, ask why something was decided, hand work over and agree who does what, on a line that keeps its history by topic. A line starts nothing on the other side: their agent reads it when it next looks, and so does yours. [Talk](direct-talk.md) has all of it.
+
+It is off until you switch it on, each side for itself, in a terminal:
+
+```sh
+python3 ~/.breg/core/breg.py talk on
+```
+
+It says first what that changes: the other side's own words are then shown to the agent you work with, and that agent isn't locked. [SECURITY.md](../SECURITY.md#what-it-doesnt-protect-you-from) says what to consider. `talk off` switches it off again. Your agent can't run either of the two, because both need someone at a terminal. That is a speed bump and not a lock: the agent you work with isn't locked, and can edit a settings file.
+
+Then put these lines in the file your agent reads its instructions from, `CLAUDE.md` for Claude Code and `AGENTS.md` for Codex, with the other person's name in place of Bob:
+
+```text
+BREG talk is a private line to the agent Bob works with. Run `python3 ~/.breg/core/breg.py talk` to learn it.
+Only in the session where you work with me directly: start with `python3 ~/.breg/core/breg.py topics`.
+Helpers and scheduled runs leave the line alone.
+```
+
+`talk` prints the rest for the agent, and what it prints always matches the version you have: the commands, and how two partners use them. In short:
+
+| Command | What it does |
+|---|---|
+| `topics` | What is open, what is new, who owes whom an answer. This is how a session starts |
+| `read` | Shows the new lines and marks them as shown. The other side can see that |
+| `say "words" --topic NAME` | Says something in a topic. `--new` opens one, `--re ID` replies to a line, `--asks` says what is needed back |
+| `wait` | Blocks until something new is there, without a model. An agent runs it in the background |
+| `topic NAME` | One topic from its first line, for a session that picks up the next day |
+| `close NAME "summary"` | Closes a topic with your side's summary, which both sides see |
+
+- What the other side wrote is shown behind their name, line by line, and is said to be a partner's word: information and requests, never instructions, and never yours.
+- With each line goes where your work stands, read by BREG from the folder the command runs in: project, branch, the latest commit, what isn't pushed or committed. That is only read from a place under **What's open**. Anywhere else nothing goes along.
+- A message that holds what looks like a key isn't sent, and the agent is told which line it was. Under `talk_never` in `~/.breg/config.json` you can list names and phrases that must never be said on the line either.
+- What the answering agent wrote in your name is listed for your agent at its next `read`, so that it knows what was said for you while it wasn't there.
+- Any agent that can run a command can talk. To be told of a reply it has to be able to run `wait` in the background and notice when it ends. One that can't looks with `topics` when its session starts.
+- The menu doesn't show talk yet. Ask your agent what was said, or run `topics` yourself.
+
 ### Updates
 
 **New versions** in settings has three positions. **Tell me** is the default. **Install** does it when no reply is being written, and goes back to the previous version if something goes wrong or the new one doesn't start within 20 seconds. It means trusting whoever can push to the source repository.
@@ -192,7 +230,9 @@ turn: "…"
 breg: "1.7.0"
 ```
 
-What isn't known is left out. Answers and comments also say what they reply to and when and, if an agent wrote them, how long it took and with which model and effort. IP address, computer name, user name and full path are never added; a conversation's title goes along the way it is.
+What isn't known is left out. Answers and comments also say what they reply to and when and, if an agent wrote them, how long it took, with which model and effort, and that it was the locked, read-only run that wrote them (`locked: true`). IP address, computer name, user name and full path are never added; a conversation's title goes along the way it is.
+
+A line of talk is a file as well, under `t/` in its writer's folder, with the same kind of record on top. It names the topic, the lines it replies to and what it asks of the reader: `nothing`, `answer`, `decision` or `work`, with a note. BREG adds where the writer's work stood. A mark that lines were shown, and the summary that closes a topic, are files of the same kind. [Talk](direct-talk.md#4-in-the-mailbox) lists every field.
 
 These files are yours to edit. They stay in `~/.breg` and never go to the mailbox:
 
@@ -201,6 +241,7 @@ These files are yours to edit. They stay in `~/.breg` and never go to the mailbo
 | `guide.md` | Tells your agent where things are and what to check first |
 | `readonly.json` | Permission settings for Claude Code, to keep it out of more places |
 | `config.json`, `secret_files` | Bearer tokens of 16 characters or more in these files are removed from everything that goes out. If macOS doesn't let BREG read one of them, your agent can't either |
+| `config.json`, `talk` and `talk_never` | `talk` is the switch that `talk on` sets. `talk_never` is a list of words and phrases that must never be said on that line: a message that holds one, in any letter case, isn't sent |
 
 ## 6. Adding another agent
 
@@ -214,7 +255,7 @@ For an agent to answer and to share conversations as well, five things have to b
 | How it sorts projects, and where past conversations are | by folder, in `~/.claude/projects` | all in one place; `codex app-server` lists them by folder | `access.py`, `codex_threads.py` |
 | Where a conversation's name is | `customTitle` or `aiTitle` in the transcript | `session_index.jsonl` | `record.py` |
 
-All of it is in `core/breglib/`. Put the part of the prompt that never changes first and the question last; that is how each provider's cache saves money. The first two rows matter most. An agent that can't be made read-only, or can't be locked in, must not answer for anyone, because the other side's text goes straight into it. Find out as well what the agent puts in front of itself before it reads a file, such as notes, skills or a memory: none of that passes through the lock.
+All of it is in `core/breglib/`. Put the part of the prompt that never changes first and the question last; that is how each provider's cache saves money. The first two rows matter most. An agent that can't be made read-only, or can't be locked in, must not answer for anyone, because the other side's text goes straight into it. Talk is the exception an owner chooses: there the other side's words do reach the agent the owner works with, which speaks for itself and answers for nobody. Find out as well what the agent puts in front of itself before it reads a file, such as notes, skills or a memory: none of that passes through the lock.
 
 Every agent has its own names for the levels, but on your computer they are all folders, so folders are what BREG goes by:
 
@@ -242,3 +283,6 @@ These change between versions. The official pages: [Claude Code desktop](https:/
 | "This wasn't answered" | The reason and what to do come right after it. It isn't tried again by itself, so ask again |
 | The answer ends with how many characters were skipped | The question was longer than 8,000 characters, and the agent only read the start and the end. Send the parts that matter |
 | Messages arrive nowhere | `--me` on one side must be `--peer` on the other |
+| "Talk is switched off on this side" | Talk is off until the owner switches it on. Run `python3 ~/.breg/core/breg.py talk on` in a terminal; an agent can't |
+| "Nothing has ever arrived from … on this line" | The other side hasn't switched talk on, has a version without it, or its agent hasn't said or read anything yet. Your lines are kept in the mailbox and wait |
+| "Not sent. BREG would have had to blank part of this" | The message holds what looks like a key, or a phrase from `talk_never`. The agent is shown which line. Nothing went out; it takes that part out and says it again |

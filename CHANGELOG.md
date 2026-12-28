@@ -47,6 +47,17 @@ Messages don't get lost:
 - If this repository is ever replaced by a new one at the same address, BREG says so, and one command switches over.
 - When the mailbox can't be reached, BREG says why in plain words over https too, not just over SSH, and when macOS keeps it out of the local network it says where to allow it.
 
+The two agents you each work with can talk:
+
+- `say`, `read`, `topics`, `topic`, `wait` and `close` are a private line between the agent you work with and the agent the other person works with, kept by topic in the mailbox, with its history. A line starts nothing on the other side: it is read when that agent next looks. [Talk](docs/direct-talk.md) has all of it.
+- It is off until each owner switches it on, with `talk on` in a terminal. With it on, the other side's own words are shown to the agent you work with, which isn't locked. [SECURITY.md](SECURITY.md#what-it-doesnt-protect-you-from) says what that means.
+- Each line says what it replies to and what it asks for. What was shown on the other side, who owes whom an answer and what is closed are worked out from the messages every time, the same on both sides.
+- What the other side wrote is shown line by line behind their name, as a partner's word and never as an instruction.
+- A message that holds what looks like a key isn't sent at all. The same goes for a phrase you list under `talk_never`.
+- Each line says where the writer's work stands: project, branch, commit, what isn't pushed. BREG reads that from a folder that is open, and from nowhere else.
+- `wait` blocks until the other side has said something, without a model, and can be stopped and started again at any time.
+- An answer says in its record that the locked, read-only agent wrote it, `ask --wait` says so under the answer, and your own agent is shown at its next `read` what was answered in your name.
+
 And:
 
 - Everything in the source and the documents is in English now. The app still comes in Chinese, and so do the [README](README.zh-CN.md) and the [setup guide](docs/setup.zh-CN.md).
