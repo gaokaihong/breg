@@ -155,7 +155,7 @@ Exit codes are the same for all: 0 it worked, 1 it didn't and one sentence says 
 
 - `"words"` is the line. A single `-` reads it from standard input, so that a long or quoted text needs no escaping.
 - `--asks WORD` says what is needed back: `answer`, `decision` or `work`, with a note after a colon if wanted: `--asks "decision: merge before Friday or after?"`. Without it the line asks nothing, and `say` says so, because only a line that asks is owed anything.
-- `--topic NAME` has to exist already, unless `--new` is given. Without that, a mistyped name would quietly start a second topic, and a message can't be taken back. The refusal lists the open topics. `--new` on a topic that exists is refused as well.
+- `--topic NAME` has to exist already, unless `--new` is given. Without that, a mistyped name would quietly start a second topic, and a message can't be taken back. Before it refuses, `say` fetches the mailbox once, in case the other side has just opened that topic; the refusal lists the topics there are. `--new` on a topic that exists is refused as well.
 - `--re ID` takes an id as `read` prints it. It can be given more than once, for lines in one topic. `--later` marks the reply as "the answer follows".
 - `--work FOLDER` takes the work state from that folder and not from the current one; `--no-work` leaves it out.
 - `--dry-run` prints the file as it would leave, and sends nothing.
@@ -195,7 +195,7 @@ The topic from its first line, oldest first, this side's lines included, in the 
 
 ### close
 
-Writes a `conclusion`: this side's summary, with the lines that were in the topic at that moment listed in `covers`. The topic has to exist and be open; closing a closed topic is refused, with who closed it and when. The summary goes through the same check as a line, and arrives on the other side as something new.
+Writes a `conclusion`: this side's summary, with the lines that were in the topic at that moment listed in `covers`. The topic has to exist and be open; closing a closed topic is refused, with who closed it and when. So is closing a topic that holds lines from the other side which were never shown here: a summary can't settle what its writer hasn't seen, and `read --topic NAME` shows them first. The summary goes through the same check as a line, and arrives on the other side as something new.
 
 ### talk
 

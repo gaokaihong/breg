@@ -2,6 +2,11 @@
 """BREG command line entry point. The menu bar app covers daily use; this is for the app, the hooks and agents.
 
 breg.py ask "question" [--wait]    ask the peer directly
+breg.py say "words" [--re ID]      say something to the agent the other person works with; breg.py talk explains
+breg.py topics | read | wait       on that line: what is open, the new lines, block until something arrives
+breg.py topic NAME                 one topic from its first line
+breg.py close NAME "summary"       close a topic with your summary
+breg.py talk [on|off]              how that line is used; switch it on or off (the owner, in a terminal)
 breg.py milestone "one line"       log a milestone
 breg.py daily                      send a daily summary right now
 breg.py seen                       mark all replies as read
@@ -109,6 +114,10 @@ def main(args):
         send_daily_summary(by_hand=True)
     elif command == "seen":
         mark_seen()
+    elif command in ("say", "topics", "read", "wait", "topic", "close", "talk"):
+        from breglib import talk
+
+        return talk.run(command, args[1:])
     elif command in ("hook-prompt", "hook-stop", "hook-stop-send"):
         run_hook(command)
     elif command == "hooks" and len(args) == 2 and args[1] in ("install", "remove"):
