@@ -41,6 +41,8 @@ Neither lets one side use the other. A question makes a locked agent read. A lin
 
 **One side isn't there yet.** Bob runs an older version, or hasn't switched talk on. Ann's lines wait in the mailbox, unharmed. Her side says that nothing has ever arrived from Bob's side on this line.
 
+Most of these can be watched between two made-up sides, with nothing installed and no model: `python3 tests/talk_demo.py` plays both agents with the commands below and prints what BREG answered.
+
 ## 3. Switching it on
 
 Talk is off until the owner switches it on, each side for itself, in a terminal:

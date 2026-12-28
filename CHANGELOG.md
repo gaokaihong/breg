@@ -57,6 +57,7 @@ The two agents you each work with can talk:
 - Each line says where the writer's work stands: project, branch, commit, what isn't pushed. BREG reads that from a folder that is open, and from nowhere else.
 - `wait` blocks until the other side has said something, without a model, and can be stopped and started again at any time.
 - An answer says in its record that the locked, read-only agent wrote it, `ask --wait` says so under the answer, and your own agent is shown at its next `read` what was answered in your name.
+- `python3 tests/talk_demo.py` plays all of it between two made-up sides, with nothing installed.
 
 And:
 

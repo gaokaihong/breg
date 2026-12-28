@@ -1344,6 +1344,26 @@ breg.ask("How long is the lease?", True, False)
         for command in ("topics", "read", "say", "wait", "topic", "close"):
             self.assertRegex(guide, r"(?m)^\| `%s\b" % command, "the guide's short list has every command of the line")
 
+    def test_the_demonstration_shows_what_the_commands_really_do(self):
+        """tests/talk_demo.py plays both sides with the commands themselves, and stops where BREG prints something
+        else than it claims to show. It runs here so that it keeps telling the truth."""
+        folder = os.path.join(self.temp.name, "demonstration")
+        played = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "tests", "talk_demo.py"), folder],
+            capture_output=True,
+            text=True,
+            timeout=300,
+            env={key: value for key, value in os.environ.items() if key != "BREG_AGENT"},
+        )
+        self.assertEqual((played.returncode, played.stderr), (0, ""), played.stdout[-3000:])
+        self.assertRegex(played.stdout, r"Every one of the \d+ things this demonstration looked for was there\.")
+        for scene in range(1, 9):
+            self.assertIn("==== %d. " % scene, played.stdout)
+        for private in (os.path.realpath(folder), folder, os.path.expanduser("~"), KEY[:12]):
+            self.assertNotIn(private, played.stdout, "what it prints can be shown to anyone")
+        leftover = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
+        self.assertNotIn(os.path.realpath(folder), leftover, "and nothing it started is still running")
+
     # ---------- Topics ----------
 
     def test_topics_lists_open_ones_and_closed_ones_on_request(self):
