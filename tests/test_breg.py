@@ -374,11 +374,22 @@ assert sorted((row["id"], row["place"], row["shared"]) for row in rows) == sorte
         result = subprocess.run(command, capture_output=True, text=True, env=env)
         self.assertEqual((result.returncode, os.listdir(home)), (1, []), result.stdout + result.stderr)
         self.assertIn("remote named origin", result.stderr)
+        # Unpacked inside another repository, which has an origin of its own
+        outer = os.path.join(root, "outer")
+        shutil.copytree(source, outer + "/inside", ignore=shutil.ignore_patterns(".git"))
+        subprocess.run(["git", "init", "-q", outer], check=True)
+        subprocess.run(["git", "-C", outer, "remote", "add", "origin", source], check=True)
+        nested = [outer + "/inside/install.sh", *command[1:]]
+        result = subprocess.run(nested, capture_output=True, text=True, env=env)
+        self.assertEqual((result.returncode, os.listdir(home)), (1, []), result.stdout + result.stderr)
         subprocess.run([*git, "remote", "add", "origin", source], check=True)
-        result = subprocess.run(command, capture_output=True, text=True, env=env)
+        chatty = {**env, "GIT_TRACE": "1"}  # Git may have something to say without anything being wrong
+        result = subprocess.run(command, capture_output=True, text=True, env=chatty)
         self.assertEqual(result.returncode, 0, result.stderr)
         with open(os.path.join(home, ".breg", "config.json")) as file:
             (item,) = json.load(file)["access"]
+        with open(os.path.join(home, ".breg", "core", "revision.json")) as file:
+            self.assertRegex(json.load(file), "^[0-9a-f]{40}$")
         self.assertEqual(item, {"path": os.path.realpath(self.ann.work), "on": True, "listen": False, "history": False})
         setting = ["git", "-C", os.path.join(home, ".breg", "box"), "config", "core.symlinks"]
         self.assertEqual(subprocess.check_output(setting, text=True).strip(), "false")
@@ -565,6 +576,22 @@ print(hooks.on_prompt(%r))
         payload = {"session_id": "s1", "cwd": shared["path"], "transcript_path": path, "prompt": LONG_PROMPT}
         self.ann.python(code % payload)
         self.assertEqual(self.bob.files("r/bob"), [])
+        rollout = os.path.join(self.ann.home, "rollout.jsonl")
+        for i, (start, sent) in enumerate(((private, 0), (shared, 1))):
+            with open(rollout, "w") as file:
+                for kind, place in (("session_meta", start), ("turn_context", shared)):
+                    file.write(json.dumps({"type": kind, "payload": {"cwd": place["path"]}}) + "\n")
+            self.ann.python(code % {**payload, "session_id": "codex%d" % i, "transcript_path": rollout})
+            self.assertEqual(len(self.bob.files("r/bob")), sent)
+        # With the first prompt it may not be there yet, and then the agent's reply comes from the wrong place
+        self.ann.set(mode="after")
+        os.remove(rollout)
+        turn = {**payload, "session_id": "late", "transcript_path": rollout, "last_assistant_message": "Done."}
+        self.ann.run("hook-prompt", payload=turn)
+        with open(rollout, "w") as file:
+            file.write(json.dumps({"type": "session_meta", "payload": {"cwd": private["path"]}}) + "\n")
+        self.ann.run("hook-stop-send", payload=turn)
+        self.assertEqual(len(self.bob.files("r/bob")), 1)
 
     def test_overlapping_turns_stay_paired_and_send_once(self):
         self.ann.set(mode="after")
@@ -1310,7 +1337,7 @@ print(service.link["link"], "|", service.link["error"], "|", len(m.unanswered(co
         os.makedirs(private)
         name = "20260101-000000_diary.md"
         with open(os.path.join(private, name), "w") as file:
-            file.write("never leaves")
+            file.write('---\nmodel: "m"\n---\n\nnever leaves')  # as good as a comment, if anyone followed the link
         targets = {"q/bob": private, "a/ann": private, "c/ann": private, "milestones.md": private + "/" + name}
         self.push_tree(*[("120000", target, path) for path, target in targets.items()])
         subprocess.run(["git", "-C", self.bob.box, "pull", "-q"], check=True)
@@ -1353,7 +1380,28 @@ for attempt in (
         self.assertFalse(os.path.islink(self.bob.box + "/milestones.md"))
         self.assertNotIn("never leaves", self.ann_sees("milestones.md"))
         with open(os.path.join(private, name)) as file:
-            self.assertEqual(file.read(), "never leaves")
+            self.assertEqual(file.read(), '---\nmodel: "m"\n---\n\nnever leaves')
+
+    def test_a_link_in_an_abandoned_commit_is_not_sent_as_a_question(self):
+        """An older version took the commit over, then somebody cleaned the mailbox by pushing an older state."""
+        remote = os.path.join(self.temp.name, "mailbox.git")
+        clean = subprocess.check_output(["git", "-C", remote, "rev-parse", "main"], text=True).strip()
+        self.push_tree(("120000", "/etc/hosts", "q/ann/link.md"), ("160000", "1" * 40, "q/ann/other"))
+        subprocess.run(["git", "-C", self.bob.box, "pull", "-q"], check=True)
+        subprocess.run(["git", "-C", remote, "update-ref", "refs/heads/main", clean], check=True)
+        self.bob.python(self.DELIVER)
+        self.assertEqual(self.bob.python(self.PENDING), "0")
+        self.assertEqual(self.ann.files("q/ann"), [])
+        self.assertFalse(os.path.lexists(self.bob.box + "/q/ann/link.md"))
+
+    def test_a_file_in_the_place_of_a_folder_is_reported_and_loses_nothing(self):
+        self.push_tree(("100644", "x", "q"))
+        said = self.ann.run("ask", "Will this wait?")
+        self.assertIn("isn't a plain file", said.stdout)
+        self.assertEqual((said.stderr, self.ann.python(self.PENDING)), ("", "1"))
+        self.push_tree(start_over=True)
+        self.ann.python(self.DELIVER)
+        self.assertEqual(len(self.bob.files("q/bob")), 1)
 
     def test_a_new_copy_of_the_mailbox_never_makes_links(self):
         self.push_tree(("120000", self.temp.name, "q/bob"))
@@ -1365,7 +1413,7 @@ for attempt in (
         self.assertEqual(
             len([n for n in os.listdir(self.bob.home) if ".broken-" in n]), 1, "one repair, not one a poll"
         )
-        self.assertFalse(os.path.islink(self.bob.box + "/q/bob"))
+        self.assertFalse(os.path.lexists(self.bob.box + "/q/bob"), "not even as a text file")
         setting = ["git", "-C", self.bob.box, "config", "core.symlinks"]
         self.assertEqual(subprocess.check_output(setting, text=True).strip(), "false", "also for Git used by hand")
         self.push_tree(start_over=True)
@@ -1964,8 +2012,9 @@ from breglib.config import CONFIG_PATH, write_json
 from breglib.mailbox import CHANNELS
 c = r.load_config()
 folder = Path(c["access"][0]["path"])
-path, note = folder / ".env", folder / "note.md"
+path, note = folder / ".env", Path(c["box"], "note.md")
 note.write_text("Check the settings")
+(folder / "note.md").write_text("Check the settings")  # something for the summary
 path.write_text("PASSWORD=fixture-old")
 write_json(CONFIG_PATH, dict(c, unlocked=[str(path)]))
 def answer(*args):
@@ -2797,6 +2846,7 @@ print(u.subprocess.Popen.call_count)
         cases = (
             ("continues it", published, fork, "['went another way']", "False", 1),
             ("never seen there", "f" * 40, fork, "[]", "True", 0),
+            ("not known at all", "", fork, "[]", "True", 0),
             ("went another way", newer, fork, "[]", "True", 0),
             ("is behind", newer, published, "[]", "False", 0),
         )
@@ -2811,6 +2861,49 @@ print(u.subprocess.Popen.call_count)
                 if not installs:
                     self.assertIn(refused if apart == "True" else "Up to date", said)
                     self.assertEqual(git(source, "rev-parse", "HEAD"), published, "nothing was switched")
+
+    def test_a_fetch_in_between_cannot_change_what_gets_installed(self):
+        """The menu, the daemon and the command line all fetch, and only the first of them may have looked."""
+        root = os.path.realpath(self.temp.name)
+        origin, source = os.path.join(root, "origin"), os.path.join(self.ann.home, "src")
+        git = ["git", "-C", origin, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+        subprocess.run(["git", "clone", "-q", origin, source], check=True)
+        before = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "two"], check=True)
+        two = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+        tree = subprocess.check_output([*git, "rev-parse", "HEAD^{tree}"], text=True).strip()
+        other = subprocess.check_output([*git, "commit-tree", tree, "-m", "unrelated"], text=True).strip()
+        code = """
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import Mock
+from breglib import updates as u
+u.subprocess = SimpleNamespace(Popen=Mock(), DEVNULL=None, STDOUT=None)
+look = u.check_updates
+def check():
+    news = look()
+    subprocess.run(["git", "-C", %r, "update-ref", "refs/heads/main", %r], check=True)
+    u.git("fetch", "-q", "origin", cwd=u.SOURCE_DIR)
+    return news
+u.check_updates = check
+said = u.apply_updates()
+print(u.subprocess.Popen.call_count, said)
+""" % (origin, other)
+        said = self.ann.python(code)
+        self.assertEqual(said, "1 Installing")
+        after = subprocess.check_output(["git", "-C", source, "log", "--format=%s"], text=True)
+        self.assertEqual(after, "two\none\n", "what was looked at, not what came afterwards")
+        # The checkout already has more than the server, from an update that never got to run
+        subprocess.run([*git, "reset", "-q", "--hard", two], check=True)
+        os.makedirs(os.path.join(self.ann.home, "core"))
+        with open(os.path.join(self.ann.home, "core", "revision.json"), "w") as file:
+            json.dump(before.strip(), file)
+        identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "-C", source, *identity, "commit", "-q", "--allow-empty", "-m", "more"], check=True)
+        code = code.replace("u.check_updates = check\n", "")
+        self.assertTrue(self.ann.python(code).startswith("0 "), "more than what was looked at")
 
     def test_updates_follow_a_repository_that_started_over_when_asked_to(self):
         """Same address, new history: that must not cut off everybody who has BREG installed. But only the owner can
@@ -2864,8 +2957,15 @@ print(u.subprocess.Popen.call_count)
         self.assertEqual(version, "three", "never at the cost of somebody's own edits")
         os.remove(os.path.join(source, "mine.txt"))
         commit(source, "version.txt", "mine")
+        self.assertIn("breg.py update switch", update(switch=False)[0])
         self.assertEqual(update()[0], "Installing")
         self.assertEqual(subprocess.run(kept, capture_output=True, text=True).stdout, "mine", "nothing gets lost")
+
+        commit(origin, "version.txt", "five")
+        commit(source, "version.txt", "mine too")  # both went on from "four"
+        self.assertIn("breg.py update switch", update(switch=False)[0])
+        self.assertEqual(update(), ("Installing", "five"))
+        self.assertEqual(subprocess.run(kept, capture_output=True, text=True).stdout, "mine too")
 
     def test_fresh_batch_members_reach_the_responder(self):
         self.bob.python("""
@@ -2975,7 +3075,7 @@ from breglib import responder as r
 from breglib.mailbox import CHANNELS, NOTHING_TO_ADD, OLD_NOTHING_TO_ADD
 r.ask_agent = lambda *args: (NOTHING_TO_ADD, "fixture")
 for name in ["normal.md", "stale.md"]:
-    path = Path.home() / name
+    path = Path(r.load_config()["box"], name)
     path.write_text("A shared turn.")
     job = name, path, CHANNELS[1]
     if name == "normal.md":
@@ -3193,7 +3293,7 @@ print([(row["quiet"], row["reply"]) for row in rows], unread)
 from pathlib import Path
 from breglib import responder as r
 from breglib.mailbox import CHANNELS
-path, messages = Path.home() / "question.md", []
+path, messages = Path(r.load_config()["box"], "question.md"), []
 path.write_text("Which one?")
 def answer(kind, message, *args):
     messages.append(message)
@@ -3211,7 +3311,7 @@ from unittest.mock import patch
 m.pull()
 c, service = d.load_config(), d.Daemon()
 jobs = m.unanswered(c)
-with patch.object(r, "read_text", return_value=None):
+with patch.object(r, "read_message", return_value=None):
     service._respond_all(jobs)
 assert jobs and m.unanswered(c) == jobs and not r.today_usage()["answer"]
 r.ask_agent = lambda *args: ("Yes", "fixture")

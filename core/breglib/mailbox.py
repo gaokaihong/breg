@@ -210,6 +210,8 @@ def _with_row(path, row):
     table = MILESTONES_START
     if _leads_astray(path):
         raise NotPlain
+    if os.path.isdir(path):
+        _in_the_way(path)
     if os.path.exists(path):
         with open(path, encoding="utf-8") as file:
             table = file.read().rstrip("\n")
@@ -240,7 +242,8 @@ def _take_over_from_before_the_outbox(head, cwd=None):
     if added and start != "origin/main":
         added &= added_since("origin/main")
     for path in sorted(added):
-        if not any(path in item["files"] for item in pending):
+        is_plain = git("ls-tree", head, "--", path, cwd=cwd).stdout.startswith("100")  # nobody asks in a link
+        if is_plain and not any(path in item["files"] for item in pending):
             text = git("show", head + ":" + path, cwd=cwd).stdout
             outbox.put({path: text}, "ask: " + title_of(os.path.basename(path)))
             log("Asked before the update but never sent, so it goes out now: %s" % path)
@@ -272,8 +275,17 @@ def _start_over():
     # A pre-existing box.new need not be ours. Only discard the scratch directory we made.
     with tempfile.TemporaryDirectory(dir=os.path.dirname(box)) as staging:
         fresh = os.path.join(staging, "box")
-        # After the word clone the setting also stays in the new copy, for Git used by hand
-        git("clone", "-q", *NO_LINKS, settings.pop("remote.origin.url"), fresh, cwd=os.path.dirname(box))
+        # After the word clone the setting also stays in the new copy, for Git used by hand. No files yet: they come
+        # with the first look at what the server has, and only if it's fine
+        git(
+            "clone",
+            "-q",
+            "--no-checkout",
+            *NO_LINKS,
+            settings.pop("remote.origin.url"),
+            fresh,
+            cwd=os.path.dirname(box),
+        )
         for key, value in settings.items():
             git("config", key, value, cwd=fresh)
         # An unreadable index can stop the first fetch before we see 1.6's unsent mail. Ask just for
@@ -293,10 +305,19 @@ def _write(path, text):
     """Renamed into place, so that a hook waiting for a comment never reads half of it."""
     if _leads_astray(path) or _leads_astray(path + ".new"):
         raise NotPlain
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".new", "w", encoding="utf-8") as file:
-        file.write(text.rstrip("\n") + "\n")
-    os.replace(path + ".new", path)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as file:
+            file.write(text.rstrip("\n") + "\n")
+        os.replace(path + ".new", path)
+    except (FileExistsError, NotADirectoryError, IsADirectoryError):
+        _in_the_way(path)
+
+
+def _in_the_way(path):
+    """A file where a folder belongs, or the other way round. On a Mac "Q" is enough to block "q"."""
+    log("The mailbox has something else in the place of %s" % os.path.relpath(path, load_config()["box"]))
+    raise NotPlain
 
 
 def _remove(path):

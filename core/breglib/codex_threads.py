@@ -122,6 +122,17 @@ def sync_history(config, scope, binary):
     return sorted({os.path.dirname(path) for path in exports if os.path.exists(path)})
 
 
+def thread_started_in(transcript):
+    """The folder a Codex conversation was started in, or None if it doesn't say. The first line describes the whole
+    thread. Later lines name the folder of the moment."""
+    try:
+        with open(transcript, encoding="utf-8") as file:
+            first = json.loads(file.readline())
+        return first["payload"]["cwd"] or None if first["type"] == "session_meta" else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def _folder_name(place):
     """Readable, and unlike claude_slug by itself never the same for two places."""
     return "%s-%s" % (claude_slug(place), hashlib.sha256(place.encode()).hexdigest()[:8])

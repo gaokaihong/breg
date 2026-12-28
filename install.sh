@@ -31,6 +31,11 @@ while (( $# )); do
   esac
 done
 
+is_a_checkout() {
+  local above
+  above=$(git -C "$source_dir" rev-parse --show-prefix 2>/dev/null) && [[ -z "$above" ]]
+}
+
 # Everything that can be wrong with the options is found out before anything on this computer changes.
 if [[ -z "$update" ]]; then
   if [[ ! "$me" =~ '^[A-Za-z0-9_-]+$' || ! "$peer" =~ '^[A-Za-z0-9_-]+$' || -z "$mailbox" || ! "$agent" =~ '^(claude|codex)$' ]]; then
@@ -43,7 +48,11 @@ if [[ -z "$update" ]]; then
     exit 1
   fi
   # Settings look for updates in a clone of wherever this copy came from. A downloaded archive doesn't say.
-  origin=$(git -C "$source_dir" remote get-url origin 2>/dev/null) || origin=
+  # Unpacked inside some other repository it would name that one's, so make sure that this is the top.
+  origin=
+  if is_a_checkout; then
+    origin=$(git -C "$source_dir" remote get-url origin 2>/dev/null) || origin=
+  fi
   if [[ -z "$origin" && ! -d "$home_dir/src/.git" ]]; then
     echo "This copy of BREG has no Git remote named origin, so it couldn't look for updates. Get it with git clone and run install.sh from there. Nothing was changed." >&2
     exit 1
@@ -75,7 +84,7 @@ if [[ -z "$update" ]]; then
         exit 1
       fi
     else
-      git clone -q -c core.symlinks=false -- "$mailbox" "$box"  # only plain files belong in there
+      git clone -q --no-checkout -c core.symlinks=false -- "$mailbox" "$box"  # BREG looks at it before it takes it
     fi
     git -C "$box" config user.name "$me"
     git -C "$box" config user.email "${me:l}@breg.local"
@@ -170,7 +179,10 @@ is_up() {
 app="$HOME/Applications/BREG.app/Contents/MacOS/BREG"
 previous="$home_dir/previous"
 # The update checkout can be ahead of what actually ran. Carry the revision with the core, even on rollback.
-revision=$(git -C "$source_dir" rev-parse --verify HEAD 2>/dev/null || true)
+revision=
+if is_a_checkout; then
+  revision=$(git -C "$source_dir" rev-parse --verify HEAD 2>/dev/null || true)
+fi
 prepared=$(mktemp -d "$home_dir/run/install.XXXXXXXX")
 trap 'rm -rf "$prepared"' EXIT
 bundle="$HOME/Applications/BREG.app"

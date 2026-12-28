@@ -16,6 +16,7 @@ import time
 
 from breglib.access import describe_sessions, is_conversation_shared, permission, started_in
 from breglib.agent import AGENT_MARK
+from breglib.codex_threads import thread_started_in
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
 from breglib.mailbox import SENT, is_quiet, read_message, read_text, send, shorten, visible_text, wait_for_reply
 from breglib.record import conversation_title, describe_turn, split_reply, was_automatic
@@ -50,7 +51,7 @@ def on_prompt(payload):
         return ""
     title = conversation_title(payload, config["harness"])
     _remember_session(session, title, prompt, payload.get("cwd") or "", _started_in(payload))
-    allowed = _share_permission(config, session, payload.get("cwd"))
+    allowed = _share_permission(config, session, payload)
     if not allowed:
         return ""
     # By the time Stop fires the source line can be far outside the transcript tail. Check at both ends.
@@ -79,7 +80,7 @@ def on_stop(event):
         return
     if config["mode"] != "after" or payload.get("stop_hook_active"):
         return
-    allowed = _share_permission(config, session, payload.get("cwd"))
+    allowed = _share_permission(config, session, payload)
     if not allowed:
         return
     before = []
@@ -140,13 +141,14 @@ def recent_sessions(config, limit=40):
     return describe_sessions(config, rows)
 
 
-def _share_permission(config, session, folder):
+def _share_permission(config, session, payload):
     """A conversation belongs to the folder it was started in, as it does for history. An agent changes folders while it
     works, and that must not turn a private conversation into a shared one. Where it is now has to be shared as well:
     what is said in a closed folder stays there. Hooks don't always pass a folder; then it's the last one seen."""
     known = read_json(run_path("sessions.json"), {}).get(session, {})
-    folder = folder or known.get("last") or known.get("cwd")
-    places = [known.get("cwd") or folder, folder]
+    folder = payload.get("cwd") or known.get("last") or known.get("cwd")
+    # Asked again when the agent is done: with the first prompt the transcript may not have been there yet
+    places = [_started_in(payload) or known.get("cwd") or folder, folder]
     if config["mode"] != "ask" and all(is_conversation_shared(config, session, place) for place in places):
         # Keep the original folders and mode locally, including while Git is working on the delivery.
         return permission(config, "connected", sharing=(config["mode"], session, *places))
@@ -154,10 +156,12 @@ def _share_permission(config, session, folder):
 
 
 def _started_in(payload):
-    """Claude Code files a transcript under the folder it was started in. For anything else we go by the first folder we
-    heard of."""
+    """Both agents say so in the transcript. Without one we go by the first folder we heard of."""
     path = payload.get("transcript_path")
-    return started_in(os.path.expanduser(path)) if path else None
+    if not path:
+        return None
+    path = os.path.expanduser(path)
+    return started_in(path) or thread_started_in(path)
 
 
 def _worth_sending(prompt):

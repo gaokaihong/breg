@@ -19,6 +19,7 @@ SOURCE_DIR = os.path.join(HOME, "src")
 NOT_A_CONTINUATION = "The source repository doesn't continue the version that runs here, so it isn't offered as an update. To switch to it anyway, run python3 ~/.breg/core/breg.py update switch"
 CONTINUES = ("merge-base", "--is-ancestor")
 _installer = None
+_approved = None  # the commit that check_updates found fit, or that the owner may switch to
 
 
 def update_status():
@@ -29,29 +30,50 @@ def update_status():
 
 def check_updates():
     """What's new, one line per commit."""
+    global _approved
     if not os.path.isdir(os.path.join(SOURCE_DIR, ".git")):
         return []
     git("fetch", "-q", "origin", cwd=SOURCE_DIR)
     # A clone or fast-forward can finish even when the installer never starts. Count from the running
     # copy. Legacy installs lack this record. After an explicit rollback, wait for a newer source commit.
     failed = update_status().get("failed")
-    revision = read_json(os.path.join(HOME, "core", "revision.json"), "")
-    if not (isinstance(revision, str) and re.fullmatch("[0-9a-f]{40,64}", revision)):
-        revision = "HEAD"
-    known = git("cat-file", "-e", revision, cwd=SOURCE_DIR, check=False).returncode == 0
+    revision, target = _running(), _served()
     news = []
-    if known:
-        commits = ("HEAD" if failed else revision) + "..origin/main"
+    if revision:
+        commits = "%s..%s" % ("HEAD" if failed else revision, target)
         news = git("log", "--format=%s", commits, cwd=SOURCE_DIR).stdout.splitlines()
     status = {"news": news, "at": int(time.time())}
     # Ask only when there is something: a server that is merely behind has nothing for us, and that's fine
-    if not known or (news and git(*CONTINUES, revision, "origin/main", cwd=SOURCE_DIR, check=False).returncode):
+    if not revision or (news and not _continues(target)):
         status.update(news=[], apart=True)
         news = []
+    _approved = target
     if not news and failed:
         status["failed"] = failed
     write_json(run_path("update.json"), status)
     return news
+
+
+def _running():
+    """The commit that runs here, or an empty string if it isn't known: BREG was installed from something that isn't on
+    the server. The record is only missing altogether where an older version did the installing."""
+    path = os.path.join(HOME, "core", "revision.json")
+    revision = read_json(path, "") if os.path.exists(path) else "HEAD"
+    if revision != "HEAD" and not (isinstance(revision, str) and re.fullmatch("[0-9a-f]{40,64}", revision)):
+        return ""
+    known = git("cat-file", "-e", revision, cwd=SOURCE_DIR, check=False).returncode == 0
+    return revision if known else ""
+
+
+def _served():
+    """What we fetched last, as a commit. The name can mean another one a moment later: the menu, the daemon and the
+    command line all fetch."""
+    return git("rev-parse", "origin/main", cwd=SOURCE_DIR).stdout.strip()
+
+
+def _continues(target):
+    revision = _running()
+    return bool(revision) and git(*CONTINUES, revision, target, cwd=SOURCE_DIR, check=False).returncode == 0
 
 
 def is_installing():
@@ -65,23 +87,27 @@ def is_installing():
         return True
 
 
-def _advance():
+def _advance(switch):
     """The repository may be replaced by a new one at the same address, or have its history rewritten. The two then have
-    no commit in common, Git won't merge them, and nobody would ever get an update again. That isn't a change made on
+    no commit in common or have gone separate ways, Git won't merge them, and nobody would ever get an update again. That isn't a change made on
     this computer, so follow it once the owner has said so. What we had stays in a branch; edits that aren't committed
     are never overwritten."""
 
-    result = git("merge", "--ff-only", "--no-overwrite-ignore", "origin/main", cwd=SOURCE_DIR, check=False)
-    if result.returncode == 0:
+    target = _approved or _served()
+    if not switch and not _continues(target):
+        return False
+    result = git("merge", "--ff-only", "--no-overwrite-ignore", target, cwd=SOURCE_DIR, check=False)
+    # When ours is ahead there's nothing to merge either, but then it isn't what was approved
+    if result.returncode == 0 and git("rev-parse", "HEAD", cwd=SOURCE_DIR).stdout.strip() == target:
         return True
-    # Exit 1 means unrelated histories. An error must never be mistaken for permission to replace a checkout.
-    if git("merge-base", "HEAD", "origin/main", cwd=SOURCE_DIR, check=False).returncode != 1:
+    # Never take an error, or commits made here, for permission to replace a checkout.
+    if not switch:
         return False
     # Even reset --keep can replace an ignored file. Count every untracked path before switching histories.
     if git("ls-files", "--others", "--directory", cwd=SOURCE_DIR).stdout:
         return False
     git("branch", "-f", "before-the-new-history", "HEAD", cwd=SOURCE_DIR)
-    return git("reset", "-q", "--keep", "origin/main", cwd=SOURCE_DIR, check=False).returncode == 0
+    return git("reset", "-q", "--keep", target, cwd=SOURCE_DIR, check=False).returncode == 0
 
 
 def apply_updates(switch=False):
@@ -107,7 +133,7 @@ def _apply_updates(lock, switch):
     status = git("status", "--porcelain", "--untracked-files=normal", cwd=SOURCE_DIR, check=False)
     if status.returncode:
         return "Couldn't check local changes, so the update wasn't merged"
-    if status.stdout or not _advance():
+    if status.stdout or not _advance(switch):
         return "The source on this computer has been changed, so the update wasn't merged"
     write_json(run_path("update.json"), {"news": [], "at": int(time.time())})
     with open(run_path("update.log"), "w") as output:
