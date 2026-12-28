@@ -14,8 +14,6 @@ import time
 from breglib.access import Permission
 from breglib.config import log, read_json, run_path, write_json
 
-_dropped = set()
-
 
 def put(files, message, allowed=None, until=None):
     """files is {path in the mailbox: content}. Returns the item's id. `until` is for what must go out now or not at all:
@@ -30,8 +28,14 @@ def put(files, message, allowed=None, until=None):
 
 def items():
     """{id: item}, oldest first."""
-    names = sorted(name[:-5] for name in os.listdir(_folder()) if name.endswith(".json"))
-    return {name: item for name, item in ((name, read_json(_path(name), None)) for name in names) if item}
+    folder = _folder()
+    files = ((name[:-5], name) for name in os.listdir(folder) if name.endswith(".json"))
+    waiting = {}
+    for item_id, name in sorted(files):
+        item = read_json(os.path.join(folder, name), None)
+        if item:
+            waiting[item_id] = item
+    return waiting
 
 
 def paths():
@@ -46,22 +50,27 @@ def remove(item):
         pass
 
 
-def drop_what_is_no_longer_allowed():
-    """Returns the paths that must not go out any more."""
-    gone = set()
-    for name, item in items().items():
+def drop_what_is_no_longer_allowed(batch):
+    """Drop revoked entries and return the affected paths. Another entry may still use that path."""
+    changed = set()
+    for name, item in list(batch.items()):
         is_late = item.get("until") and time.time() > item["until"]
         if is_late or (item["under"] and not Permission.load(item["under"])()):
             why = "This couldn't go out in time" if is_late else "Permission was taken back before this went out"
             log("%s, so it won't: %s" % (why, name))
-            _dropped.add(name)
             remove(name)
-            gone.update(item["files"])
-    return gone
+            del batch[name]
+            changed.update(item["files"])
+    return changed
 
 
-def was_dropped(item):
-    return item in _dropped
+def pending(item):
+    # An unreadable queue file hasn't been acknowledged. Do not confuse it with a missing file.
+    try:
+        os.stat(_path(item))
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def _folder():

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from fnmatch import fnmatchcase
 
 from breglib import process
 from breglib.access import allows, is_readable, real, worktrees
@@ -23,15 +24,32 @@ NAMES += ["auth.json", "credentials", "*credentials*.json", "client_secret*.json
 NAMES += ["secrets.json", "secrets.yml", "secrets.yaml", "secrets.toml"]
 NAMES += [".netrc", "_netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".htpasswd"]
 
+# Git keeps every version of every file, so with its folder readable a closed folder or a deleted .env can still be dug
+# out with "git show". File names, commit titles and server addresses are in there as well, so all of it is closed. The
+# last two are what Git's storage looks like from the inside, for wherever it isn't called .git: bare repositories, or
+# large files kept apart. Which branch we're on is the one thing worth knowing, and BREG tells the agent that itself.
+VERSIONS = ["*.git", ".bare", ".hg", ".svn", ".jj", "objects/pack", "objects/[0-9a-f][0-9a-f]"]
+
 MAX_LISTED = 200
 SCAN_SECONDS = 600
+
+
+def _in_version_storage(path):
+    # A key exception must never override the lock's separate rule for version storage. Codex would
+    # otherwise receive a copy outside the repository, and Claude an explicit exception inside it.
+    name = path.lower() + "/"
+    return any(fnmatchcase(name, "*/%s/*" % pattern) for pattern in VERSIONS)
 
 
 def unlocked_files(config, scope):
     """Files the user let through, as long as they're still inside the open folders. We must be able to read them too,
     or redact couldn't tell what to keep out of the answer."""
     paths = {real(path) for path in config["unlocked"]}
-    return sorted(path for path in paths if os.path.isfile(path) and is_readable(path) and allows(scope, path))
+    return sorted(
+        path
+        for path in paths
+        if not _in_version_storage(path) and os.path.isfile(path) and is_readable(path) and allows(scope, path)
+    )
 
 
 def copy_out(paths):
@@ -90,7 +108,10 @@ _cache = {}
 
 def _index():
     if "index" not in _cache:
-        _cache["index"] = read_json(run_path("keyfiles.json"), {})
+        index = read_json(run_path("keyfiles.json"), {})
+        for entry in index.values():  # an earlier release can have listed files we must leave closed
+            entry["files"] = [p for p in entry["files"] if not _in_version_storage(p)]
+        _cache["index"] = index
     return _cache["index"]
 
 
@@ -107,4 +128,4 @@ def _find(roots):
             process.stop(finder)
         output.seek(0)
         found = output.read().decode("utf-8", "surrogateescape").split("\0")[:-1]
-    return sorted(set(path for path in found if path.isprintable()))
+    return sorted(set(path for path in found if path.isprintable() and not _in_version_storage(path)))

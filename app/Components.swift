@@ -17,6 +17,14 @@ struct SectionTitle: View {
     }
 }
 
+@MainActor
+func titledCard<C: View>(_ title: String, spacing: CGFloat = 2, @ViewBuilder _ content: () -> C) -> some View {
+    VStack(alignment: .leading, spacing: ui(6)) {
+        SectionTitle(text: title)
+        Card { VStack(alignment: .leading, spacing: ui(spacing)) { content() } }
+    }
+}
+
 struct HoverButtonStyle: ButtonStyle {
     @State private var over = false
     func makeBody(configuration c: Configuration) -> some View {

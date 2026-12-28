@@ -17,8 +17,9 @@ import os
 import re
 import subprocess
 import time
+from functools import lru_cache
 
-from breglib.config import CONFIG_PATH, HOME, load_config, log, read_json, write_json
+from breglib.config import CONFIG_PATH, HOME, UNINSTALLED, load_config, log, read_json, write_json
 
 # The real path: the lock goes by those, and ~/.claude may well be a symlink to a bigger drive
 CLAUDE_PROJECTS = os.path.realpath(os.path.expanduser("~/.claude/projects"))
@@ -79,6 +80,8 @@ def _roots(config):
     roots = []
     for item in config["access"]:
         path = real(item["path"])
+        if item.get("url") and item.get("on") and os.path.isdir(path) and not _matches_origin(path, item["url"]):
+            item = dict(item, on=False)  # an older menu could reuse a different repository's checkout
         roots.append((path, True, item))
         if item.get("on"):
             roots += [(tree["path"], False, item) for tree in worktrees(path)]
@@ -87,15 +90,34 @@ def _roots(config):
 
 def find_item(config, folder):
     """The entry that governs this folder, or None if it's off limits."""
+    return _governing_item(_roots(config), folder)
+
+
+def _governing_item(roots, folder):
     folder = real(folder)
-    covering = [root for root in _roots(config) if is_inside(folder, root[0])]
+    covering = [root for root in roots if is_inside(folder, root[0])]
     return max(covering, key=lambda root: (len(root[0]), root[1]))[2] if covering else None
 
 
+def describe_sessions(config, rows):
+    """Use one set of roots per menu refresh. A hook still checks permissions afresh."""
+    roots = _roots(config) if rows else []
+    for row in rows:
+        item = _governing_item(roots, row["cwd"]) if row["cwd"] else None
+        row["place"] = item["path"] if item else ""
+        # It may be somewhere else by now, and that place has a say too, see hooks._share_permission
+        now = _governing_item(roots, row["last"]) if row.get("last") else item
+        row["shared"] = all(_shared(config, row["id"], place) for place in (item, now))
+    return rows
+
+
 def is_conversation_shared(config, session, folder):
+    return _shared(config, session, find_item(config, folder) if folder else None)
+
+
+def _shared(config, session, item):
     """Should this conversation be shared? Its own switch beats what its folder says about sharing. But a folder that
     was closed or taken off the list beats both: whoever does that expects everything in it to stop."""
-    item = find_item(config, folder) if folder else None
     if session in config["muted"] or not (item and item.get("on")):
         return False
     return session in config["sessions"] or bool(item.get("listen"))
@@ -148,15 +170,29 @@ class Permission:
         self._seen, self._allowed = None, True
 
     def __call__(self):
+        # A manual run can outlive removal, which leaves config.json and its timestamp untouched.
+        if "connected" in self._switches and os.path.exists(UNINSTALLED):
+            return False
         try:
             seen = os.stat(CONFIG_PATH).st_mtime_ns
         except OSError:
             return False
         if seen != self._seen:
-            now = load_config()
+            try:
+                now = load_config()
+            except RuntimeError:
+                return False
             stands = all(_is_on(now, name) for name in self._switches) and _still_covers(_opened(now), self._opened)
+            if stands and "sharing" in self._opened:
+                mode, session, *folders = self._opened["sharing"]
+                stands = now["mode"] == mode and all(is_conversation_shared(now, session, place) for place in folders)
             self._seen, self._allowed = seen, stands
         return self._allowed
+
+    @property
+    def scope(self):
+        # A volume mounted after this snapshot was taken cannot be revoked through it. Wait for the next run.
+        return {key: self._opened[key] for key in ("read", "deny")}
 
     def save(self):
         return {"switches": list(self._switches), "opened": {key: list(paths) for key, paths in self._opened.items()}}
@@ -166,8 +202,11 @@ class Permission:
         return cls(saved["switches"], saved["opened"])
 
 
-def permission(config, *switches):
-    return Permission(switches, _opened(config))
+def permission(config, *switches, sharing=None):
+    opened = _opened(config)
+    if sharing:
+        opened["sharing"] = sharing
+    return Permission(switches, opened)
 
 
 def _is_on(config, switch):
@@ -177,15 +216,28 @@ def _is_on(config, switch):
 
 
 def _opened(config):
-    history = [real(item["path"]) for item in config["access"] if item.get("on") and item.get("history")]
+    # History has its own subfolder exceptions, even when the files themselves stay open.
+    history = {}
+    for path, chosen, item in _roots(config):
+        if chosen or path not in history:
+            history[path] = item.get("on") and item.get("history")
     unlocked = [real(path) for path in config["unlocked"]]
-    return {**reach(config), "history": history, "unlocked": unlocked, "muted": config["muted"]}
+    return {
+        **reach(config),
+        "history": [path for path, on in history.items() if on],
+        "history_off": [path for path, on in history.items() if not on],
+        "unlocked": unlocked,
+        "muted": config["muted"],
+    }
 
 
 def _still_covers(now, before):
     if any(not allows(now, path) for path in before["read"]):
         return False
     if any(allows(before, wall) for wall in now["deny"]):  # closed a place inside an open one
+        return False
+    old_history = {"read": before["history"], "deny": before.get("history_off", [])}
+    if any(allows(before, path) and allows(old_history, path) for path in now["history_off"]):
         return False
     if set(now["muted"]) - set(before["muted"]):
         return False
@@ -246,21 +298,39 @@ def claude_history(config, scope):
         entries = os.listdir(folder)
         started = {entry[:-6]: started_in(os.path.join(folder, entry)) for entry in entries if entry.endswith(".jsonl")}
         places = set(filter(None, started.values()))
-        if not places and name in slugs:  # nothing but memory
+        if not started and name in slugs:  # nothing but memory
             places = {slugs[name]}
         opened = {place for place in places if is_open(place)}
         if not opened:
             continue
         folders.append(folder)
         fine = {session for session, place in started.items() if place in opened} - set(config["muted"])
-        if places == opened:
-            fine.add("memory")  # all of them share one, so it's open only if they all are
+        # Paths can share a slug. Even one unidentified conversation leaves its shared memory in doubt.
+        if places == opened and None not in started.values():
+            fine.add("memory")
         # The rest isn't always a conversation: some versions keep an index with the opening words of every one
         closed += [os.path.join(folder, entry) for entry in entries if entry.split(".")[0] not in fine]
     return folders, closed
 
 
 # ---------- Cloud repos: keep a local copy ----------
+
+
+@lru_cache(maxsize=128)
+def _origin(filename, inode, modified):
+    # Check a copy once per version of its Git config. A permission check can visit the same root many times.
+    return subprocess.check_output(
+        ["git", "config", "--file", filename, "--get-all", "remote.origin.url"], stderr=subprocess.DEVNULL, timeout=5
+    )
+
+
+def _matches_origin(path, url):
+    filename = os.path.join(path, ".git", "config")
+    try:
+        info = os.stat(filename)
+        return _origin(filename, info.st_ino, info.st_mtime_ns) == os.fsencode(url) + b"\n"
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def refresh_repos(config):
@@ -272,16 +342,23 @@ def refresh_repos(config):
         path = real(item["path"])
         if not is_inside(path, real(REPOS_DIR)):
             continue  # only ever touch copies we made, never the user's own folders
-        stamp = os.path.join(path, ".git", "FETCH_HEAD")
-        if os.path.exists(stamp) and time.time() - os.path.getmtime(stamp) < REPO_REFRESH_SECONDS:
-            continue
+        # A manual summary can reach this path outside the daemon. A slow clone can outlive the switch.
+        if not config["connected"] or not load_config()["connected"]:
+            return
         try:
             if os.path.isdir(os.path.join(path, ".git")):
+                if not _matches_origin(path, item["url"]):
+                    raise RuntimeError("Can't verify the source. Remove this entry and add it again")
+                stamp = os.path.join(path, ".git", "FETCH_HEAD")
+                if os.path.exists(stamp) and time.time() - os.path.getmtime(stamp) < REPO_REFRESH_SECONDS:
+                    continue
                 _git("-C", path, "fetch", "-q", "--depth", "1", "origin", "HEAD")
                 _git("-C", path, "reset", "-q", "--hard", "FETCH_HEAD")
             else:
                 os.makedirs(REPOS_DIR, exist_ok=True)
                 _git("clone", "-q", "--depth", "1", "--", item["url"], path)
+                if not load_config()["connected"]:
+                    return
                 _git("-C", path, "fetch", "-q", "--depth", "1", "origin", "HEAD")
             repo_status.pop(path, None)
         except RuntimeError as error:
@@ -307,7 +384,7 @@ def migrate():
     """Up to 1.2 there was a single answer folder and sharing was per conversation. Keep what was readable,
     never widen sharing."""
     raw = read_json(CONFIG_PATH, None)
-    if raw is None or "access" in raw:
+    if not isinstance(raw, dict) or "access" in raw:
         return
     write_json(CONFIG_PATH + ".bak_before_access", raw)
     folders = [raw.pop("workdir", None)] + raw.pop("add_dirs", [])

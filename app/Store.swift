@@ -21,7 +21,7 @@ struct ModelOption: Identifiable, Hashable {
     let efforts: [String]
 }
 struct Session: Identifiable {
-    let id, title, cwd, place: String
+    let id, title, place: String
     let at: Date
 }
 
@@ -66,22 +66,42 @@ final class Store: ObservableObject {
         for k in path.split(separator: ".") { cur = (cur as? JSON)?[String(k)] }
         return cur
     }
-    func set(_ path: String, _ v: Any) {
+    @discardableResult
+    func set(_ path: String, _ v: Any, also related: JSON = [:]) -> Bool {
         func put(_ d: JSON, _ ks: ArraySlice<String>) -> JSON {
             var d = d
             let k = ks.first!
             d[k] = ks.count == 1 ? v : put(d[k] as? JSON ?? [:], ks.dropFirst())
             return d
         }
-        conf = put(conf, path.split(separator: ".").map(String.init)[...])
-        applySize()
-        if frozen { return }
-        if let data = try? JSONSerialization.data(
-            withJSONObject: conf, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        {
-            try? data.write(to: URL(fileURLWithPath: home + "/config.json"), options: .atomic)
+        // One edit can change two top-level lists. Readers must see both changes together.
+        let base = conf.merging(related) { _, new in new }
+        let next = put(base, path.split(separator: ".").map(String.init)[...])
+        // The daemon trusts the file. Never show a switch as off or install hooks for a change it won't see.
+        guard frozen || writeSettings(next) else {
+            confStamp = .distantPast
+            reload()
+            say(t("Couldn't save settings. Check config.json and try again"))
+            return false
         }
-        onChange?()
+        conf = next
+        applySize()
+        if !frozen { onChange?() }
+        return true
+    }
+    private func writeSettings(_ next: JSON) -> Bool {
+        let url = URL(fileURLWithPath: home + "/config.json")
+        do {
+            // Another writer may have disconnected since the last reload. Don't replace their newer settings.
+            let current = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+            guard current as? NSDictionary == conf as NSDictionary else { return false }
+            let data = try JSONSerialization.data(
+                withJSONObject: next, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
     private func applySize() { Metrics.size = Metrics.Size(rawValue: str("size", "medium")) ?? .medium }
     func str(_ p: String, _ d: String = "") -> String { value(p) as? String ?? d }
@@ -140,6 +160,9 @@ final class Store: ObservableObject {
     var news: [String] { update["news"] as? [String] ?? [] }
     var updateStatus: String {
         if !news.isEmpty { return news.prefix(3).joined(separator: "\n") }
+        if (update["apart"] as? NSNumber)?.boolValue ?? false {
+            return t("The source repository doesn't continue the version that runs here, so it isn't offered as an update. To switch to it anyway, run python3 ~/.breg/core/breg.py update switch")
+        }
         if let failed = update["failed"] as? String {
             return t("\(failed) didn't start, so the previous version was restored")
         }
@@ -147,7 +170,6 @@ final class Store: ObservableObject {
         let when = ago(Date(timeIntervalSince1970: at))
         return t("Up to date, checked \(when)")
     }
-    var hooksOn: Bool { (state["hooks"] as? NSNumber)?.boolValue ?? false }
     var threads: [Conversation] {
         (state["threads"] as? [JSON] ?? []).map { d in
             let quiet = (d["quiet"] as? NSNumber)?.boolValue ?? false
@@ -175,7 +197,7 @@ final class Store: ObservableObject {
     var sessions: [Session] {
         (state["sessions"] as? [JSON] ?? []).map {
             Session(
-                id: $0["id"] as? String ?? "", title: $0["title"] as? String ?? "", cwd: $0["cwd"] as? String ?? "",
+                id: $0["id"] as? String ?? "", title: $0["title"] as? String ?? "",
                 place: $0["place"] as? String ?? "",
                 at: Date(timeIntervalSince1970: num($0["at"]) ?? 0))
         }
@@ -235,15 +257,15 @@ final class Store: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if self.toast == s { self.toast = nil } }
     }
     func setMode(_ m: String) {
-        set("mode", m)
-        if m != "ask" && !hooksOn {
-            run(["hooks", "install"]) { ok, s in
-                self.say(
-                    ok
-                        ? (self.str("harness") == "codex"
-                            ? self.t("Hooks installed. Trust them in Codex under Settings → Hooks, or type /hooks in the CLI")
-                            : self.t("Hooks installed; applies from your next message")) : s)
-            }
+        guard set("mode", m) else { return }
+        // Goes by what was just saved: the hooks are only there while something is shared
+        run(["hooks", "sync"]) { ok, s in
+            if !ok { return self.say(s) }
+            if s != "installed" { return }
+            self.say(
+                self.str("harness") == "codex"
+                    ? self.t("Hooks installed. Trust them in Codex under Settings → Hooks, or type /hooks in the CLI")
+                    : self.t("Hooks installed; applies from your next message"))
         }
     }
     func ago(_ d: Date) -> String {

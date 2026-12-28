@@ -39,15 +39,17 @@ def recent_places(config, binary):
 def describe_items(config):
     """Live status of each entry: does it exist, its worktrees, the key files in it, and any clone error."""
     described = {}
+    home = real("~")
     for item in config["access"]:
         path = real(item["path"])
+        keys = key_files(item["path"])
         described[item["path"]] = {
             "exists": os.path.isdir(path),
             "repo": os.path.exists(os.path.join(path, ".git")),
-            "broad": path in (real("~"), "/", "/Users", "/Volumes") or is_inside(real("~"), path),
+            "broad": path in ("/", "/Users", "/Volumes") or is_inside(home, path),
             "worktrees": worktrees(path),
-            "keys": key_files(item["path"]),
-            "unlisted": bool(item.get("on")) and key_files(item["path"]) is None and not is_readable(path),
+            "keys": keys,
+            "unlisted": bool(item.get("on")) and keys is None and not is_readable(path),
             "problem": repo_status.get(path, ""),
         }
     return described

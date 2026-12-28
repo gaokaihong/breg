@@ -76,12 +76,7 @@ struct MainPage: View {
                     SectionTitle(text: store.t("When \(store.peer)'s agent speaks up"))
                     modes
                 }
-                if !store.threads.isEmpty {
-                    VStack(alignment: .leading, spacing: ui(6)) {
-                        recentHead
-                        recent
-                    }
-                }
+                recent
             }.disabled(!store.on).opacity(store.on ? 1 : 0.42)
             foot
         }.padding(ui(12))
@@ -165,13 +160,15 @@ struct MainPage: View {
     }
     var empty: Bool { q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     func send() {
-        let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draft = q
+        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty || sending { return }
         sending = true
         store.run(["ask", t, "--menu"]) { ok, m in
             sending = false
             if ok {
-                q = ""
+                // Sending may finish after the next question is already being typed.
+                if q == draft { q = "" }
                 store.poke()
                 let sent = store.t("Sent. A dot appears when the answer arrives")
                 store.say(m.hasSuffix(".md") ? sent : m)  // otherwise it's waiting here for the network, and says so
@@ -216,19 +213,22 @@ struct MainPage: View {
                         on ? Palette.accent.opacity(0.32) : .clear))
         }.buttonStyle(HoverButtonStyle()).accessibilityAddTraits(on ? .isSelected : [])
     }
-    var recentHead: some View {
-        HStack {
-            SectionTitle(text: store.t("Recent"))
-            Spacer()
-            Button(store.t("See all")) { page = .all }.buttonStyle(.plain).font(.system(size: pt(11)))
-                .foregroundStyle(Palette.onBase).padding(.trailing, ui(4))
-        }
-    }
-    var recent: some View {
-        Card(pad: 5) {
-            VStack(spacing: ui(2)) {
-                ForEach(store.threads.filter { !$0.quiet }.prefix(3)) { t in
-                    ConversationRow(store: store, t: t) { page = .thread(t.id) }
+    @ViewBuilder var recent: some View {
+        let threads = store.threads
+        if !threads.isEmpty {
+            VStack(alignment: .leading, spacing: ui(6)) {
+                HStack {
+                    SectionTitle(text: store.t("Recent"))
+                    Spacer()
+                    Button(store.t("See all")) { page = .all }.buttonStyle(.plain).font(.system(size: pt(11)))
+                        .foregroundStyle(Palette.onBase).padding(.trailing, ui(4))
+                }
+                Card(pad: 5) {
+                    VStack(spacing: ui(2)) {
+                        ForEach(threads.filter { !$0.quiet }.prefix(3)) { t in
+                            ConversationRow(store: store, t: t) { page = .thread(t.id) }
+                        }
+                    }
                 }
             }
         }

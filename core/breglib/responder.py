@@ -4,7 +4,7 @@ import os
 import re
 import time
 
-from breglib.access import permission, reach, refresh_repos
+from breglib.access import permission, refresh_repos
 from breglib.agent import ask_agent
 from breglib.config import FileLock, load_config, log, read_json, run_path, stale_after, write_json
 from breglib.mailbox import (
@@ -15,18 +15,18 @@ from breglib.mailbox import (
     is_quiet,
     publish,
     quiet_reply,
-    read_text,
+    read_message,
     sent_time,
     shorten,
     title_of,
 )
 from breglib.process import Stopped
 from breglib.record import now, split_record, with_record
-from breglib.redact import redact
+from breglib.redact import known_secrets, redact
 
 MAX_EARLIER_CHARS = 600  # per side of an earlier exchange; enough to know what was meant
 TIMEOUTS = {"answer": 900, "reflect": 300, "daily": 900}
-LABELS = {"answer": "answer", "reflect": "comment"}  # for commit messages and the log
+LABELS = {"answer": "answer", "reflect": "comment"}  # for the record, commit messages and log
 NO_PROGRESS = "No progress today"
 
 # What the asker sees when we couldn't reply: why, and what to do next, since nothing retries on its own. Fixed
@@ -77,7 +77,10 @@ def respond(name, path, channel):
     config = load_config()
     refresh_repos(config)  # before the next line: a repository that isn't here yet can't be taken back either
     allowed = permission(config, "connected", "accept")
-    asked, text = split_record(read_text(path))
+    raw = read_message(path)
+    if raw is None:  # a transient read failure must never close a real question as empty
+        raise RuntimeError("Couldn't read " + name)
+    asked, text = split_record(raw)
     earlier = earlier_exchanges(config, name, asked, channel)
     try:
         body, model, failed = _compose(name, _with_context(asked, text), kind, earlier, config, allowed)
@@ -88,7 +91,7 @@ def respond(name, path, channel):
     if quiet:
         body = quiet_reply(asked, body)
     fields = {
-        "kind": "comment" if kind == "reflect" else "answer",
+        "kind": label,
         "quiet": quiet,
         "reply_to": name[:-3],
         "from": config["me_name"],
@@ -98,10 +101,9 @@ def respond(name, path, channel):
         "failed": failed,
     }
     if model:  # absent when the cap was hit or the run failed, since no agent answered
-        choice = config["reflect" if kind == "reflect" else "answer"]
-        fields.update(agent=config["harness"], model=model, effort=choice["effort"], earlier=len(earlier))
+        fields.update(agent=config["harness"], model=model, effort=config[kind]["effort"], earlier=len(earlier))
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
-    reply = with_record(fields, body, config)
+    reply = with_record(fields, body, config, legacy=not asked)
     outcome = publish({reply_path: reply}, "%s: %s" % (label, title_of(name)), allowed)
     if model:
         log("Ran %s for the %s to %s. It was %s" % (model, label, name, outcome.state))
@@ -109,23 +111,37 @@ def respond(name, path, channel):
 
 def is_stale(config, name, path, channel):
     """Only shared turns go stale. A direct question is always answered, however late."""
+    return _stale_record(config, name, path, channel) is not None
+
+
+def _stale_record(config, name, path, channel):
     limit = stale_after(config)
     if limit is None or channel.kind != "reflect":
-        return False
-    record, _ = split_record(read_text(path))
-    return time.time() - sent_time(record, name) > limit
+        return None
+    raw = read_message(path)
+    if raw is None:
+        return None
+    record, _ = split_record(raw)
+    return record if time.time() - sent_time(record, name) > limit else None
 
 
 def skip_stale(jobs):
     """Close out stale turns in a single commit, without calling the agent, so the sender isn't left hanging."""
     config, files = load_config(), {}
+    if not config["connected"] or not config["accept"]:
+        return
     for name, path, channel in jobs:
-        asked, _ = split_record(read_text(path))
+        asked = _stale_record(config, name, path, channel)
+        if asked is None:
+            continue
         body = quiet_reply(asked, _fill(SEEN_TOO_LATE, config))
         fields = {"kind": "comment", "reply_to": name[:-3], "from": config["me_name"], "to": config["peer_name"]}
         fields.update(answered_at=now(), skipped="stale", quiet=True)
-        files["%s/%s/%s" % (channel.outbox, config["side"], name)] = with_record(fields, body, config)
-    publish(files, "skip: %d turns seen too late" % len(files), permission(config, "connected"))
+        files["%s/%s/%s" % (channel.outbox, config["side"], name)] = with_record(fields, body, config, legacy=not asked)
+    if not files:
+        return
+    allowed = permission(config, "connected", "accept", "expire.on")
+    publish(files, "skip: %d turns seen too late" % len(files), allowed)
     log("Skipped %d turns seen too late" % len(files))
 
 
@@ -186,6 +202,7 @@ def _compose(name, text, kind, earlier, config, allowed):
         log("%s has %d characters, left out %d in the middle" % (name, len(text), left_out))
     try:
         message = "%s<%s>\n%s\n</%s>" % (_earlier_note(earlier), tag, _defuse(shown), tag)
+        before = known_secrets(config)
         answer, model = ask_agent(kind, message, TIMEOUTS[kind], config, allowed)
     except Stopped:
         raise
@@ -199,7 +216,7 @@ def _compose(name, text, kind, earlier, config, allowed):
     today_usage(add=kind)
     progress["problem"] = ""
     progress["models"][kind] = model
-    answer = redact(answer, config)
+    answer = redact(answer, config, before)
     if left_out:
         answer += (
             "\n\n(This was %d characters long. The agent read the start and the end, and skipped %d in the middle.)"
@@ -221,7 +238,7 @@ def _fill(sentence, config):
 
 def _says_nothing(comment):
     """The agent was told to say so in these words, but not every model minds the full stop or the language."""
-    return re.sub(r"[^a-z]", "", comment.lower()).startswith("nothingtoadd") or is_quiet({}, comment)
+    return bool(re.fullmatch(r"\W*nothing\s*to\s*add\W*", comment, re.I)) or is_quiet({}, comment)
 
 
 def send_daily_summary(by_hand=False):
@@ -230,13 +247,14 @@ def send_daily_summary(by_hand=False):
     config = load_config()
     refresh_repos(config)
     allowed = permission(config, "connected", *([] if by_hand else ["daily.on"]))
-    files = _recent_notes(config)
+    files = _recent_notes(allowed.scope)
     if not files:
         log("No notes changed today, so no summary")
         return
     today = time.strftime("%Y-%m-%d")
     prompt = "Today is %s. Notes changed in the last day, newest first:\n%s" % (today, "\n".join(files))
     try:
+        before = known_secrets(config)
         summary, _ = ask_agent("daily", prompt, TIMEOUTS["daily"], config, allowed)
     except Exception as error:
         log("No summary: %s" % str(error)[:200])
@@ -244,21 +262,25 @@ def send_daily_summary(by_hand=False):
     if NO_PROGRESS in summary[:40]:
         log("No progress today, so no summary")
     else:
-        page = "# %s %s\n\n%s" % (today, config["me_name"], redact(summary, config))
+        page = "# %s %s\n\n%s" % (today, config["me_name"], redact(summary, config, before))
         if publish({"daily/%s_%s.md" % (today, config["side"]): page}, "summary: " + today, allowed).state != REFUSED:
             log("Sent the summary")
 
 
-def _recent_notes(config, hours=24, max_depth=5, limit=40):
-    newer_than, found, scope = time.time() - hours * 3600, [], reach(config)
+def _recent_notes(scope, hours=24, max_depth=5, limit=40):
+    newer_than, found = time.time() - hours * 3600, []
+    denied = set(scope["deny"])
     for base in scope["read"]:
         for folder, subfolders, names in os.walk(base):
             if folder[len(base) :].count(os.sep) >= max_depth:
                 subfolders[:] = []
-            closed = [d for d in subfolders if os.path.join(folder, d) in scope["deny"]]
-            subfolders[:] = [d for d in subfolders if not d.startswith(SKIP_DIRS) and d not in closed]
+            subfolders[:] = [
+                d for d in subfolders if not d.startswith(SKIP_DIRS) and os.path.join(folder, d) not in denied
+            ]
             for name in names:
+                if not name.endswith(".md"):
+                    continue
                 path = os.path.join(folder, name)
-                if name.endswith(".md") and path not in scope["deny"] and os.path.getmtime(path) > newer_than:
+                if path not in denied and os.path.getmtime(path) > newer_than:
                     found.append(path)
     return sorted(set(found), key=os.path.getmtime, reverse=True)[:limit]

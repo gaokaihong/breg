@@ -10,11 +10,13 @@ import json
 import os
 import threading
 import time
+from contextlib import suppress
 
 HOME = os.environ.get("BREG_HOME") or os.path.expanduser("~/.breg")
 CONFIG_PATH = os.path.join(HOME, "config.json")
 STATE_PATH = os.path.join(HOME, "state.json")
 RUN_DIR = os.path.join(HOME, "run")
+UNINSTALLED = os.path.join(RUN_DIR, "uninstalled")
 
 SECONDS_PER_UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 MAX_LOG_BYTES = 2_000_000
@@ -51,12 +53,19 @@ DEFAULTS = {
 
 def load_config():
     """Loads the config with defaults filled in, so settings added by a new version don't break an old file."""
+    saved = read_json(CONFIG_PATH, None)
+    if not isinstance(saved, dict):
+        # Defaults include an open connection. Never use them in place of a lost or unreadable master switch.
+        raise RuntimeError("Can't read config.json. Check the settings file before reconnecting")
     config = copy.deepcopy(DEFAULTS)
-    for key, value in read_json(CONFIG_PATH, {}).items():
+    for key, value in saved.items():
         if isinstance(value, dict) and isinstance(config.get(key), dict):
             config[key].update(value)
         else:
             config[key] = value
+    # A previously started hook can finish after uninstall. Preserve the saved switch for a later repair.
+    if os.path.exists(UNINSTALLED):
+        config["connected"] = False
     return config
 
 
@@ -104,11 +113,16 @@ def run_path(name):
 
 
 def log(message):
-    path = run_path("breg.log")
-    if os.path.exists(path) and os.path.getsize(path) > MAX_LOG_BYTES:
-        os.replace(path, path + ".1")
-    with open(path, "a", encoding="utf-8") as file:
-        file.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
+    try:
+        path = run_path("breg.log")
+        if os.path.exists(path) and os.path.getsize(path) > MAX_LOG_BYTES:
+            os.replace(path, path + ".1")
+        with open(path, "a", encoding="utf-8") as file:
+            file.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
+    except OSError:
+        # A failed log must not prevent revocation or startup cleanup. Keep private details out of hooks.
+        with suppress(OSError):
+            os.write(2, b"Couldn't write breg.log\n")
 
 
 class FileLock:
@@ -120,8 +134,12 @@ class FileLock:
 
     def __enter__(self):
         self._file = open(run_path(self._name + ".lock"), "w")
-        fcntl.flock(self._file, self._flags)  # a non-blocking lock raises OSError when it's taken
-        return self
+        try:
+            fcntl.flock(self._file, self._flags)
+        except OSError:
+            self._file.close()  # __exit__ won't run when a non-blocking lock is taken
+            raise
+        return self._file.fileno()  # an installer can inherit this lock across a service restart
 
     def __exit__(self, *_):
         self._file.close()

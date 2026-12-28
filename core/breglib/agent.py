@@ -7,9 +7,9 @@ import shutil
 import threading
 
 from breglib import process
-from breglib.access import branch, claude_history, claude_slug, reach
+from breglib.access import branch, claude_history, claude_slug
 from breglib.codex_threads import installed_skills, sync_history
-from breglib.config import HOME, log, read_json, run_path
+from breglib.config import HOME, FileLock, log, read_json, run_path
 from breglib.keyfiles import clear_copies, copy_out, unlocked_files
 from breglib.lock import (
     CODEX_KEEPS_OUT,
@@ -93,9 +93,9 @@ CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 def ask_agent(kind, text, timeout, config, allowed):
     """One agent run. Returns (answer, model actually used); raises RuntimeError if there's no answer, and Stopped if
-    `allowed()` turns false on the way. `config` is the one `allowed` was made from, so both mean the same scope."""
+    `allowed()` turns false on the way. Use the original permission for both the lock and any later checks."""
     binary = find_binary(config)
-    scope = reach(config)
+    scope = allowed.scope
     if not scope["read"]:
         raise RuntimeError("No folder is open")
     env = {**os.environ, AGENT_MARK: "1", "PATH": agent_path(binary)}
@@ -103,7 +103,12 @@ def ask_agent(kind, text, timeout, config, allowed):
     choice = config["reflect" if kind == "reflect" else "answer"]
     task = _fill(TASKS[kind], config) + "\n\n" + text
     try:
-        return run(config, binary, choice, _background(config), scope, task, timeout, env, allowed)
+        # A manual summary runs in a different process. Both entry points share the temporary folder,
+        # unlocked copies, conversation exports and the crash recovery note, even before the agent starts.
+        with FileLock("agent"):
+            if not allowed():
+                raise process.Stopped("before it started")
+            return run(config, binary, choice, _background(config), scope, task, timeout, env, allowed)
     except process.Failed as error:
         if error.reason == "lock" and run is _run_codex and _is_outdated(binary, env):
             raise process.Failed("lock", "This Codex is too old to be locked in. Update it to 0.149 or later")

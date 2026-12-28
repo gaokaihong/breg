@@ -5,8 +5,10 @@ import re
 
 HIDDEN = "[redacted]"
 
+# Keep the label, and match the full token alphabet including padding (RFC 6750 section 2.1).
+BEARER = re.compile(r"(Bearer\s+)([A-Za-z0-9._~+/=\-]{16,})", re.I | re.ASCII)
+
 PATTERNS = [
-    re.compile(r"(?<=Bearer )[A-Za-z0-9._\-]{16,}"),
     re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),
     re.compile(r"\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}"),
     re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}"),  # GitLab
@@ -36,26 +38,43 @@ IN_KEY_FILES = [
     re.compile(r"\blogin\s+\S+\s+password\s+(\S{6,})"),  # .netrc
     re.compile(r"^([A-Za-z0-9+/=]{40,})$", re.M),  # one line of a private key
 ]
-MAX_KEY_FILE_CHARS = 1_000_000
+CHARS_PER_BATCH = 1_000_000
 
 
 def _secrets_in(paths, patterns):
     """Collect the actual secrets from these files. Only used for matching, never sent."""
     for path in paths:
+        path = os.path.expanduser(path)
+        if not os.path.isfile(path):
+            continue
         try:
-            with open(os.path.expanduser(path), encoding="utf-8", errors="ignore") as file:
-                content = file.read(MAX_KEY_FILE_CHARS)
+            with open(path, encoding="utf-8", errors="ignore") as file:
+                previous = []
+                while lines := file.readlines(CHARS_PER_BATCH):
+                    # Use whole lines. Keep enough across batches for "login user password value" on four lines.
+                    lines = previous + lines
+                    content = "".join(lines)
+                    for pattern in patterns:
+                        for match in pattern.finditer(content):
+                            yield match.groups()[-1]
+                    previous = [line for line in lines if line.strip()][-3:]
         except OSError:
             continue
-        for pattern in patterns:
-            yield from pattern.findall(content)
 
 
-def redact(text, config):
-    secrets = set(_secrets_in(config["secret_files"], [re.compile(r"Bearer\s+([0-9A-Za-z._\-]{16,})")]))
+def known_secrets(config):
+    """Values visible now. Keep them in memory for one run in case a file changes before the answer."""
+    secrets = set(_secrets_in(config["secret_files"], [BEARER]))
     secrets.update(_secrets_in(config["unlocked"], IN_KEY_FILES))
+    return secrets
+
+
+def redact(text, config, before=()):
+    secrets = known_secrets(config)
+    secrets.update(before)
     for secret in sorted(secrets, key=len, reverse=True):  # longest first, in case one contains another
         text = text.replace(secret, HIDDEN)
+    text = BEARER.sub(r"\g<1>" + HIDDEN, text)
     for pattern in PATTERNS:
         text = pattern.sub(HIDDEN, text)
     return PASSWORD_IN_ADDRESS.sub(r"\g<1>" + HIDDEN, text)

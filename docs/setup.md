@@ -85,7 +85,7 @@ git clone https://github.com/gaokaihong/breg.git ~/breg-install
 cd ~/breg-install && ./install.sh --me Ann --peer Bob --agent claude --workdir ~/work --mailbox <address>
 ```
 
-`--workdir` is the first folder to open to the other side. Leave it out if you like, and choose later under **What's open**.
+`--workdir` is the first folder to open to the other side. Leave it out if you like, and choose later under **What's open**. It opens the files in there and nothing else: sharing conversations and past conversations are off until you switch them on for that place.
 
 The other side swaps `--me` and `--peer`, and puts its own agent after `--agent`. The names must match, because that's how the mailbox tells the two of you apart; use letters, digits, `-` and `_`. The names shown in the app can be changed freely. Running the command again repairs an installation and keeps the settings you have.
 
@@ -143,7 +143,7 @@ Under **What's open**, on the main page and in settings. Changes count at once, 
 | Folders and files inside | Click the place, then **Folders and files inside to keep private** | For example, open the project but not the customer data in it |
 | Files that look like keys | Click the place, then **Files that look like keys** | Blocked unless you switch single ones on. The keys BREG recognises in them are still removed before anything is sent |
 | Past conversations and memory | One switch for each place | Only those started in that place. The memory is Claude Code's; Codex's isn't used. Claude Code keeps one memory for folders whose paths differ only in symbols, such as `web-shop` and `web/shop`; it stays closed as long as one conversation on record comes from a folder that isn't open |
-| Single conversations | Click the place, then **Recent conversations** | Off means neither shared nor searchable. On counts only while the place itself is open |
+| Single conversations | Click the place, then **Recent conversations** | The switch shows sharing. Turning it off here also hides that conversation from search. If it is off only because the folder doesn't share, the folder's history setting still applies. Sharing requires an open place |
 | Repositories in the cloud | **Add cloud repo…** and the address | Keeps a copy on your computer and refreshes it before an answer, every ten minutes at most |
 
 The more specific choice wins: inside an open folder, a closed one stays closed.
@@ -153,8 +153,8 @@ The more specific choice wins: inside an open folder, a closed one stays closed.
 Three things have to be on. If one is missing, nothing is shared.
 
 1. On the main page, pick **As soon as I send** or **After my agent replies**.
-2. Trust the hooks. Claude Code doesn't need this. In the Codex command line, type `/hooks`; in the Codex app, go to **Settings → Hooks**. Until you do, Codex skips them without a word.
-3. Under **What's open**, the place the conversation is in is on, and so is **Share conversations here**, or at least that one under **Recent conversations**.
+2. Trust the hooks. Claude Code doesn't need this. In the Codex command line, type `/hooks`; in the Codex app, go to **Settings → Hooks**. Until you do, Codex skips them without a word. Back on **Only when I ask**, BREG takes its hooks out again.
+3. Under **What's open**, the place the conversation is in is on, and so is **Share conversations here**, or at least that one under **Recent conversations**. What counts is the folder it was started in. While your agent works in another folder, that one has to be shared as well.
 
 Then just work. If a conversation that was already open doesn't react, open it again. What goes out is what you say and, with **After my agent replies**, your agent's final reply. The steps in between stay here. Very short messages such as "go on", slash commands, scheduled tasks and system messages are not sent, and of a very long message only the beginning and the end.
 
@@ -171,6 +171,8 @@ Conversations in the cloud, or on another machine over SSH, can't be shared: the
 ### Updates
 
 **New versions** in settings has three positions. **Tell me** is the default. **Install** does it when no reply is being written, and goes back to the previous version if something goes wrong or the new one doesn't start within 20 seconds. It means trusting whoever can push to the source repository.
+
+Only what continues the version you have counts as an update. If the repository has a different history, settings say so and nothing is installed. To take what it has anyway, run `python3 ~/.breg/core/breg.py update switch`.
 
 ## 5. What is kept, and where
 
@@ -229,6 +231,7 @@ These change between versions. The official pages: [Claude Code desktop](https:/
 |---|---|
 | Can't reach mailbox | Run `git ls-remote <address>` in a terminal. Does it ask for a password? Is the machine in between down? What you asked meanwhile is kept and goes out by itself |
 | Can't reach mailbox, though `git ls-remote` works | The mailbox is on your local network, and macOS doesn't let the background service (python3) in. Allow it under **System Settings → Privacy & Security → Local Network** |
+| "Something in the mailbox isn't a plain file" | Somebody put a link or another repository into the mailbox. BREG only takes plain files from it, and stops until that one is gone. Its name is in `~/.breg/run/breg.log`. Ask the other side about it, then delete it from the repository. What you asked meanwhile is kept |
 | You chose to share, and nothing goes out | The hooks aren't trusted, sharing is off for that place, or the message was very short |
 | The answer says "that part isn't open" | It isn't among the folders the other side has opened. Ask them to |
 | The agent can't be locked in | Usually an old version of the agent. Update it. Until then BREG doesn't answer |

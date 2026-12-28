@@ -132,6 +132,10 @@ func savePNG(_ image: CGImage, to path: String) {
 
 /// Offscreen rendering for visual checks: --snapshot DIR. Reads sample data from BREG_HOME, never the real config.
 func snapshot(_ dir: String) {
+    guard let sample = ProcessInfo.processInfo.environment["BREG_HOME"], !sample.isEmpty else {
+        fputs("Set BREG_HOME to a sample directory before taking snapshots.\n", stderr)
+        exit(1)
+    }
     let s = Store()
     s.reload()
     s.frozen = true

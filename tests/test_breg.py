@@ -66,8 +66,11 @@ else:
         file.write("[decided] We settled this.")
 """
 
-ASK_AND_SAY_WHY = """from breglib import lock; from breglib.agent import ask_agent; from breglib.config import load_config
-try: print(ask_agent("answer", "x", 30, load_config(), lambda: True))
+ASK_AND_SAY_WHY = """
+from breglib.access import load_config, permission
+from breglib.agent import ask_agent
+config = load_config()
+try: print(ask_agent("answer", "x", 30, config, permission(config)))
 except RuntimeError as error: print(error)"""
 
 # Stands in for launchd: really runs the daemon, only pretends to run the app
@@ -108,8 +111,9 @@ class Side:
             file.write(FAKE_CLAUDE)
         os.chmod(agent, 0o755)
         self.config = {"side": side, "peer": peer, "me_name": side, "peer_name": peer, "box": self.box}
-        self.work = self.folder("work")
-        self.config.update(bin=agent, access=[self.item("work")])
+        project = self.item("work")
+        self.work = project["path"]
+        self.config.update(bin=agent, access=[project])
         self.set()
 
     def folder(self, name):
@@ -218,6 +222,28 @@ class BregTest(unittest.TestCase):
         self.assertEqual(call["args"][call["args"].index("--tools") + 1], "Read,Grep,Glob")
         self.assertEqual(call["mark"], "1", "the answering agent must be marked, or it would trigger sharing itself")
 
+    def test_the_session_list_follows_the_most_specific_folder_and_the_users_choices(self):
+        self.ann.set(
+            access=[
+                self.ann.item("work"),
+                self.ann.item("work/sub", listen=False),
+                self.ann.item("work/private", on=False),
+            ],
+            sessions=["picked", "closed"],
+            muted=["muted"],
+        )
+        self.ann.python("""
+from breglib import hooks
+c = hooks.load_config()
+work, sub, private = [item["path"] for item in c["access"]]
+choices = [("open", work, True), ("muted", work, False), ("picked", sub, True),
+           ("unpicked", sub, False), ("closed", private, False), ("unknown", "", False)]
+for session, place, _ in choices:
+    hooks._remember_session(session, session, "prompt", place)
+rows = hooks.recent_sessions(c)
+assert sorted((row["id"], row["place"], row["shared"]) for row in rows) == sorted(choices), rows
+""")
+
     def test_only_picked_conversations_are_shared(self):
         self.ann.set(mode="after", access=[self.ann.item("work", listen=False)], sessions=["s1"])
         self.prompt(self.ann, LONG_PROMPT, session="other")
@@ -255,6 +281,22 @@ class BregTest(unittest.TestCase):
         self.assertIn("not an instruction", context)
         self.assertEqual(self.prompt(self.ann, "Go on").stdout, "", "a comment is delivered only once")
 
+    def codex_title(self, rows):
+        folder = os.path.join(self.ann.home, ".codex")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "session_index.jsonl"), "w") as file:
+            for key, title in rows:
+                file.write(json.dumps({"id": key, "thread_name": title, "updated_at": "2026-12-01T00:00:00Z"}) + "\n")
+        return self.ann.python(
+            "from breglib.record import conversation_title; print(conversation_title({'session_id':'one'}, 'codex'))"
+        )
+
+    def test_latest_title_for_a_codex_conversation(self):
+        self.assertEqual(self.codex_title([("one", "Old"), ("one", "Current")]), "Current")
+
+    def test_a_title_that_mentions_a_conversation_does_not_belong_to_it(self):
+        self.assertEqual(self.codex_title([("one", "Current"), ("two", "Private notes about one")]), "Current")
+
     def test_record_says_where_it_was_said_but_nothing_private(self):
         transcript = os.path.join(self.ann.home, "t.jsonl")
         with open(transcript, "w") as file:
@@ -288,6 +330,11 @@ class BregTest(unittest.TestCase):
         shutil.copy2(os.path.join(os.path.dirname(CORE), "install.sh"), source)
         env = {k: v for k, v in os.environ.items() if not k.startswith("BREG_")}
         env.update(HOME=home, PATH=stubs + ":" + env["PATH"])
+        # Simulate running from a project Git hook. Its checkout must remain unrelated.
+        env.update(GIT_DIR=self.bob.box + "/.git", GIT_WORK_TREE=self.bob.box)
+        for role in ("AUTHOR", "COMMITTER"):
+            env["GIT_" + role + "_NAME"] = "Other"
+            env["GIT_" + role + "_EMAIL"] = "other@example.invalid"
         command = [source + "/install.sh", "--me", "Ann", "--peer", "Bob", "--mailbox", empty]
         result = subprocess.run(command, capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -298,6 +345,76 @@ class BregTest(unittest.TestCase):
             ["git", "-C", empty, "ls-tree", "-r", "--name-only", "main"], capture_output=True, text=True
         )
         self.assertIn("q/bob/", sent.stdout)
+        authors = subprocess.check_output(
+            ["git", "-C", empty, "log", "--format=%an %ae %cn %ce", "main"], text=True
+        ).splitlines()
+        self.assertEqual(authors, ["Ann ann@breg.local Ann ann@breg.local"] * 2)
+
+    def test_install_stops_before_it_changes_anything_and_opens_no_more_than_it_was_told(self):
+        root = self.temp.name
+        source, home, stubs = (os.path.join(root, name) for name in ("source", "home", "stubs"))
+        for folder in (home, stubs):
+            os.makedirs(folder)
+        with open(os.path.join(stubs, "launchctl"), "w") as file:
+            file.write("#!/bin/sh\n")  # keep away from this machine's real launchd agents
+        os.chmod(file.name, 0o755)
+        repo = os.path.dirname(CORE)
+        ignore = shutil.ignore_patterns("__pycache__")
+        shutil.copytree(CORE, os.path.join(source, "core"), ignore=ignore)
+        shutil.copytree(os.path.join(repo, "dist"), os.path.join(source, "dist"))
+        shutil.copy2(os.path.join(repo, "install.sh"), source)
+        git = ["git", "-C", source]
+        subprocess.run(["git", "init", "-q", "-b", "main", source], check=True)
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("BREG_")}
+        env.update(HOME=home, PATH=stubs + ":" + env["PATH"])
+        command = [source + "/install.sh", "--me", "Ann", "--peer", "Bob", "--workdir", self.ann.work]
+        command += ["--mailbox", os.path.join(root, "mailbox.git")]
+        result = subprocess.run(command, capture_output=True, text=True, env=env)
+        self.assertEqual((result.returncode, os.listdir(home)), (1, []), result.stdout + result.stderr)
+        self.assertIn("remote named origin", result.stderr)
+        # Unpacked inside another repository, which has an origin of its own
+        outer = os.path.join(root, "outer")
+        shutil.copytree(source, outer + "/inside", ignore=shutil.ignore_patterns(".git"))
+        subprocess.run(["git", "init", "-q", outer], check=True)
+        subprocess.run(["git", "-C", outer, "remote", "add", "origin", source], check=True)
+        nested = [outer + "/inside/install.sh", *command[1:]]
+        result = subprocess.run(nested, capture_output=True, text=True, env=env)
+        self.assertEqual((result.returncode, os.listdir(home)), (1, []), result.stdout + result.stderr)
+        subprocess.run([*git, "remote", "add", "origin", source], check=True)
+        chatty = {**env, "GIT_TRACE": "1"}  # Git may have something to say without anything being wrong
+        result = subprocess.run(command, capture_output=True, text=True, env=chatty)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(os.path.join(home, ".breg", "config.json")) as file:
+            (item,) = json.load(file)["access"]
+        with open(os.path.join(home, ".breg", "core", "revision.json")) as file:
+            self.assertRegex(json.load(file), "^[0-9a-f]{40}$")
+        self.assertEqual(item, {"path": os.path.realpath(self.ann.work), "on": True, "listen": False, "history": False})
+        setting = ["git", "-C", os.path.join(home, ".breg", "box"), "config", "core.symlinks"]
+        self.assertEqual(subprocess.check_output(setting, text=True).strip(), "false")
+
+    def test_shared_text_is_redacted_before_it_is_shortened(self):
+        token = "example" * 4
+
+        def long_text(size):
+            # The old cut separated a Bearer label from its value at the start of the retained tail.
+            return "note " * 1800 + "Bearer " + token + " " * (size - len(token) - 3) + "end"
+
+        self.ann.set(mode="before")
+        before = "from breglib import hooks; hooks.wait_for_reply = lambda *args: None; hooks.on_prompt(%r)"
+        self.ann.python(before % {"session_id": "s1", "prompt": long_text(3800), "cwd": self.ann.work})
+        self.ann.set(mode="after")
+        self.prompt(self.ann, long_text(1900))
+        self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": long_text(1900)})
+        names = self.bob.files("r/bob")
+        self.assertEqual(len(names), 2)
+        for name in names:
+            with self.subTest(name), open(os.path.join(self.bob.box, "r/bob", name)) as file:
+                text = file.read()
+                self.assertIn("characters left out", text)
+                self.assertIn("end", text)
+                self.assertFalse(token in text, "the retained part must not expose the value")
 
     def test_only_very_short_prompts_are_skipped(self):
         self.ann.set(mode="after")
@@ -310,6 +427,27 @@ class BregTest(unittest.TestCase):
         self.prompt(self.ann, CHINESE[:10])  # as much as thirty letters
         self.ann.run("hook-stop-send", payload={"session_id": "s1", "last_assistant_message": "All done."})
         self.assertIn(CHINESE[:10], self.ann.read("r/bob"))
+
+    def test_a_shared_turn_hides_a_key_seen_in_the_prompt_even_after_rotation(self):
+        path = os.path.join(self.ann.work, ".env")
+        self.ann.set(mode="after", unlocked=[path])
+        with open(path, "w") as file:
+            file.write("PASSWORD=fixtureBefore")
+        self.prompt(self.ann, "Use fixtureBefore only on the development server for this task.")
+        with open(path, "w") as file:
+            file.write("PASSWORD=fixtureAfter")
+        self.ann.run(
+            "hook-stop-send",
+            payload={"session_id": "s1", "last_assistant_message": "Replaced fixtureBefore with fixtureAfter."},
+        )
+        body = self.bob.read("r/bob")
+        self.assertIn("development server", body)
+        self.assertIn("Replaced", body)
+        subject = subprocess.check_output(["git", "-C", self.bob.box, "log", "-1", "--format=%s"], text=True)
+        for part in [body, self.bob.files("r/bob")[0], subject]:
+            with self.subTest(part=part):
+                self.assertNotIn("fixtureAfter", part)
+                self.assertNotIn("fixtureBefore", part)
 
     def test_a_short_turn_that_got_through_gets_a_comment(self):
         body = "## What I said to my agent\\n\\nUse text codes"
@@ -339,6 +477,60 @@ class BregTest(unittest.TestCase):
         self.ann.run("hook-prompt", payload={**payload, "prompt": text})
         self.ann.run("hook-stop-send", payload=payload)
 
+    def test_turns_respect_the_sharing_switch_until_delivery(self):
+        # Change a sharing rule either just before send reloads settings or while Git is fetching.
+        for stage, change in (
+            ("before", {"muted": ["s1"]}),
+            ("fetch", {"mode": "ask"}),
+            ("fetch", {"access": [self.ann.item("work", listen=False)]}),
+        ):
+            with self.subTest(stage, change=change):
+                self.ann.set(mode="after", muted=[], access=[self.ann.item("work")])
+                self.prompt(self.ann, LONG_PROMPT)
+                self.ann.python(
+                    """
+from breglib import hooks, mailbox, config
+def change():
+    config.write_json(config.CONFIG_PATH, {**config.load_config(), **%r})
+send, git = hooks.send, mailbox.git
+def enqueue(*args, **kwargs):
+    if %r == "before":
+        change()
+    return send(*args, **kwargs)
+def command(*args, **kwargs):
+    if args[0] == "fetch" and %r == "fetch":
+        change()
+    return git(*args, **kwargs)
+hooks.send, mailbox.git = enqueue, command
+hooks.on_stop({"session_id": "s1", "last_assistant_message": "Done"})
+"""
+                    % (change, stage, stage)
+                )
+                self.assertEqual(self.bob.files("r/bob"), [])
+                self.assertEqual(self.ann.python(self.PENDING), "0")
+                self.assertFalse(os.path.exists(os.path.join(self.ann.home, "run", "sent.json")))
+
+    def test_comment_delivery_respects_the_latest_switch(self):
+        self.ann.set(mode="before")
+        payload = {"session_id": "s1", "cwd": self.ann.work, "prompt": LONG_PROMPT}
+        result = self.ann.python(
+            """
+import os
+from breglib import hooks, mailbox, config
+def wait(_, name, seconds):
+    c = config.load_config()
+    mailbox._write(os.path.join(c["box"], "c/bob", name), '---\\nmodel: "m"\\n---\\nNew comment')
+    config.write_json(config.CONFIG_PATH, dict(c, inject=False))
+hooks.wait_for_reply = wait
+print(hooks.on_prompt(%r))
+"""
+            % payload
+        )
+        self.assertEqual(result, "")
+        self.ann.set(inject=True)
+        self.assertIn("New comment", self.prompt(self.ann, "OK").stdout)
+        self.assertEqual(self.prompt(self.ann, "OK").stdout, "")
+
     def test_a_closed_folder_beats_a_conversation_picked_in_it(self):
         for access in ([self.ann.item("work", on=False)], []):
             self.ann.set(mode="after", access=access, sessions=["s1"])
@@ -350,6 +542,118 @@ class BregTest(unittest.TestCase):
         self.share("OK", folder=self.ann.work)
         self.share(LONG_PROMPT)
         self.assertEqual(len(self.ann.files("r/bob")), 1)
+
+    def test_a_conversation_belongs_to_the_folder_it_was_started_in(self):
+        """An agent changes folders while it works. That must not turn a private conversation into a shared one, nor
+        carry a shared one into a folder that is closed."""
+        shared, private = self.ann.item("work"), self.ann.item("private", listen=False)
+        closed = self.ann.item("closed", on=False)
+        self.ann.set(mode="after", access=[shared, private, closed])
+        self.share("OK", session="private", folder=private["path"])
+        self.share(LONG_PROMPT + "from the private one", session="private", folder=shared["path"])
+        self.assertEqual(self.bob.files("r/bob"), [])
+        self.share("OK", session="shared", folder=shared["path"])
+        self.share(LONG_PROMPT + "in the closed folder", session="shared", folder=closed["path"])
+        self.assertEqual(self.bob.files("r/bob"), [])
+        self.share(LONG_PROMPT + "back again", session="shared", folder=shared["path"])
+        self.assertEqual(len(self.bob.files("r/bob")), 1)
+        rows = "from breglib import hooks; c = hooks.load_config(); "
+        rows += "print(sorted((r['id'], r['place'] == %r, r['shared']) for r in hooks.recent_sessions(c)))"
+        self.assertEqual(
+            self.ann.python(rows % shared["path"]), "[('private', False, False), ('shared', True, True)]", "the app too"
+        )
+
+    def test_a_transcript_says_where_an_old_conversation_was_started(self):
+        """The first time we hear of it may be long after it has gone elsewhere."""
+        shared, private = self.ann.item("work"), self.ann.item("private", listen=False)
+        self.ann.set(mode="before", access=[shared, private])
+        slug = re.sub(r"[^A-Za-z0-9]", "-", private["path"])
+        path = os.path.join(self.ann.home, ".claude", "projects", slug, "s1.jsonl")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as file:
+            file.write(json.dumps({"cwd": private["path"]}) + "\n" + json.dumps({"cwd": shared["path"]}) + "\n")
+        code = "from breglib import hooks; hooks.wait_for_reply = lambda *a: None; hooks.on_prompt(%r)"
+        payload = {"session_id": "s1", "cwd": shared["path"], "transcript_path": path, "prompt": LONG_PROMPT}
+        self.ann.python(code % payload)
+        self.assertEqual(self.bob.files("r/bob"), [])
+        rollout = os.path.join(self.ann.home, "rollout.jsonl")
+        for i, (start, sent) in enumerate(((private, 0), (shared, 1))):
+            with open(rollout, "w") as file:
+                for kind, place in (("session_meta", start), ("turn_context", shared)):
+                    file.write(json.dumps({"type": kind, "payload": {"cwd": place["path"]}}) + "\n")
+            self.ann.python(code % {**payload, "session_id": "codex%d" % i, "transcript_path": rollout})
+            self.assertEqual(len(self.bob.files("r/bob")), sent)
+        # With the first prompt it may not be there yet, and then the agent's reply comes from the wrong place
+        self.ann.set(mode="after")
+        os.remove(rollout)
+        turn = {**payload, "session_id": "late", "transcript_path": rollout, "last_assistant_message": "Done."}
+        self.ann.run("hook-prompt", payload=turn)
+        with open(rollout, "w") as file:
+            file.write(json.dumps({"type": "session_meta", "payload": {"cwd": private["path"]}}) + "\n")
+        self.ann.run("hook-stop-send", payload=turn)
+        self.assertEqual(len(self.bob.files("r/bob")), 1)
+
+    def test_overlapping_turns_stay_paired_and_send_once(self):
+        self.ann.set(mode="after")
+        for key in ("turn_id", "prompt_id"):
+            base = {"session_id": key, "cwd": self.ann.work}
+            for turn in ("first", "next"):
+                self.ann.run("hook-prompt", payload={**base, key: turn, "prompt": turn + " question " + LONG_PROMPT})
+            for turn in ("first", "next", "next"):
+                self.ann.run("hook-stop-send", payload={**base, key: turn, "last_assistant_message": turn + " answer"})
+        messages = []
+        for name in self.bob.files("r/bob"):
+            with open(os.path.join(self.bob.box, "r/bob", name)) as file:
+                messages.append(file.read())
+        with self.subTest("one share per turn"):
+            self.assertEqual(len(messages), 4)
+        for i, text in enumerate(messages):
+            with self.subTest(message=i):
+                for turn in ("first", "next"):
+                    self.assertEqual(turn + " question" in text, turn + " answer" in text)
+
+    def test_changing_to_after_mode_does_not_share_an_earlier_prompt_again(self):
+        self.ann.set(mode="before")
+        payload = {"session_id": "s1", "cwd": self.ann.work, "prompt": LONG_PROMPT}
+        self.ann.python(
+            "from breglib import hooks; hooks.wait_for_reply = lambda *a: None; hooks.on_prompt(%r)" % payload
+        )
+        self.ann.set(mode="after")
+        self.ann.run("hook-stop-send", payload={**payload, "last_assistant_message": "A private reply."})
+        self.assertEqual(len(self.bob.files("r/bob")), 1)
+        self.assertNotIn("A private reply", self.bob.read("r/bob"))
+
+    def test_an_automatic_prompt_stays_private_after_a_long_reply(self):
+        self.ann.set(mode="after")
+        path = os.path.join(self.ann.home, "turn.jsonl")
+        with open(path, "w") as log:
+            log.write(json.dumps({"promptSource": "system", "message": {"content": LONG_PROMPT}}) + "\n")
+        payload = {"session_id": "s1", "cwd": self.ann.work, "transcript_path": path}
+        self.ann.run("hook-prompt", payload={**payload, "prompt": LONG_PROMPT})
+        with open(path, "a") as log:
+            log.write(json.dumps({"text": "x" * 410_000}) + "\n")
+        self.ann.run("hook-stop-send", payload={**payload, "last_assistant_message": "Done"})
+        self.assertEqual(self.bob.files("r/bob"), [])
+
+    def test_a_detached_stop_claims_the_legacy_prompt_before_the_next_turn(self):
+        self.ann.set(mode="after")
+        self.prompt(self.ann, "First. " + LONG_PROMPT)
+        self.ann.python(
+            """
+import json
+from unittest.mock import patch
+from breglib import hooks
+with patch.object(hooks.subprocess, "Popen") as start:
+    hooks.run_detached(json.dumps({"session_id": "s1", "last_assistant_message": "First reply."}))
+    saved = start.return_value.stdin.write.call_args.args[0]
+hooks.on_prompt({"session_id": "s1", "prompt": %r})
+hooks.on_stop(json.loads(saved))
+"""
+            % ("Next. " + LONG_PROMPT)
+        )
+        sent = self.bob.read("r/bob")
+        self.assertIn("First. " + LONG_PROMPT, sent)
+        self.assertNotIn("Next. ", sent)
 
     def test_what_was_said_while_switched_off_is_never_shared(self):
         """Nor may the reply to it go out under whatever was said before."""
@@ -445,7 +749,7 @@ class BregTest(unittest.TestCase):
         closed = [".git/objects/ab/cdef", "inside/.git/objects/pack/x.pack", ".git/modules/sub/objects/ab/cdef"]
         closed += [".git/HEAD", ".git/index", ".git/logs/HEAD", ".git/config", ".git/lfs/objects/ab/cd/abcd"]
         closed += ["old.git/config", "old.git/objects/ab/cdef", ".bare/packed-refs", "any/objects/pack/x.pack"]
-        closed += [".hg/store/data", ".svn/pristine/ab/x", ".jj/repo/store/x"]
+        closed += [".hg/store/data", ".svn/pristine/ab/x", ".jj/repo/store/x", ".git/fixture.key"]
         plain = ["git/a.txt", "git.md", "digit/a.txt", "objects/a.txt", "objects/face/a.txt", ".gitignore"]
         for name in closed + plain:
             path = os.path.join(self.bob.work, name)
@@ -457,6 +761,7 @@ class BregTest(unittest.TestCase):
     def test_git_history_is_closed(self):
         """Or a closed folder and a deleted .env could be dug out with "git show"."""
         closed, plain = self.versions()
+        self.bob.set(unlocked=[closed[-1]])  # even if an older release listed the key
         self.assertEqual(self.read_as_agent(*closed), [False] * len(closed))
         self.assertEqual(self.read_as_agent(*plain), [True] * len(plain))
 
@@ -500,6 +805,29 @@ class BregTest(unittest.TestCase):
         with open(path, "w") as file:
             file.write(json.dumps({"cwd": cwd}) + "\n" if name.endswith(".jsonl") else "what is in " + name)
         return path
+
+    def test_memory_without_conversations_is_still_available(self):
+        folder = re.sub(r"[^A-Za-z0-9]", "-", self.bob.work)
+        self.conversation(folder, "memory/MEMORY.md", None)
+        self.assertIn("what is in memory", self.memory_prompt())
+
+    def memory_prompt(self):
+        return self.bob.python("""
+from breglib import access, agent
+config = access.load_config()
+scope = access.reach(config)
+print(agent._memory_index(scope, *access.claude_history(config, scope)))
+""")
+
+    def test_unknown_conversations_keep_shared_memory_out(self):
+        folder = re.sub(r"[^A-Za-z0-9]", "-", self.bob.work)
+        self.conversation(folder, "memory/MEMORY.md", None)
+        self.conversation(folder, "unknown.jsonl", None)
+        with self.subTest("unknown only"):
+            self.assertNotIn("what is in memory", self.memory_prompt())
+        self.conversation(folder, "open.jsonl", self.bob.work)
+        with self.subTest("unknown and open"):
+            self.assertNotIn("what is in memory", self.memory_prompt())
 
     def test_folders_that_look_the_same_to_claude_code_stay_apart(self):
         """It replaces every symbol in the path, so two Chinese names of the same length share one folder."""
@@ -555,6 +883,59 @@ class BregTest(unittest.TestCase):
         self.assertIn("[decided]", self.ann.read("a/bob"))
         self.assertIn("past conversations", self.bob.calls()[0]["args"][-1])
 
+    def test_the_requested_agent_runs_with_the_selected_task(self):
+        self.bob.python("""
+from breglib import agent
+from breglib.access import load_config, permission
+calls = []
+def run(config, binary, choice, background, scope, text, *args):
+    calls.append(text)
+    return "Done", "fixture"
+agent._run_claude = run
+c = load_config()
+for kind in ["answer", "daily"]:
+    assert agent.ask_agent(kind, "turn", 1, c, permission(c)) == ("Done", "fixture")
+assert len(calls) == 2 and "question" in calls[0] and "summary" in calls[1]
+""")
+
+    def test_manual_summary_and_answer_cannot_clear_each_others_work(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+
+        # Two entry points, two Python processes and a single shared run folder. Neither starts a model.
+        code = """
+import time
+from pathlib import Path
+from breglib import agent
+from breglib.access import load_config, permission
+from breglib.lock import agent_temp
+kind = %r
+def run(*args):
+    folder = Path(agent_temp())
+    if kind == "answer":
+        marker = folder / "in-use"
+        marker.touch()
+        (Path.home() / "ready").touch()
+        end = time.monotonic() + 3
+        while not (Path.home() / "done").exists() and time.monotonic() < end:
+            time.sleep(0.01)
+        assert marker.exists(), "the second run erased the first one's files"
+    return "Done", "fixture"
+agent._run_claude = run
+c = load_config()
+print(agent.ask_agent(kind, "turn", 1, c, permission(c))[0])
+"""
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(self.bob.python, code % "answer")
+            ready, end = Path(self.bob.home, "ready"), time.monotonic() + 2
+            while not ready.exists() and time.monotonic() < end:
+                time.sleep(0.01)
+            self.assertTrue(ready.exists())
+            second = pool.submit(self.bob.python, code % "daily")
+            time.sleep(0.3)
+            Path(self.bob.home, "done").touch()
+            self.assertEqual((first.result(), second.result()), ("Done", "Done"))
+
     def test_no_answer_while_codex_keeps_a_skill_on(self):
         self.use_codex()
         open(self.bob.home + "/stuck", "w").close()
@@ -574,6 +955,34 @@ class BregTest(unittest.TestCase):
                 file.write(version)
             self.assertIn(said, self.bob.python(ASK_AND_SAY_WHY), version)
         self.assertEqual(self.bob.calls(), [])
+
+    def _check_index_client(self, fail):
+        self.bob.python(
+            """
+from unittest.mock import Mock
+from breglib import codex_threads as c
+child, timer, fail = Mock(), Mock(), %r
+c.process.start = Mock(return_value=child)
+c.process.stop = Mock()
+c.threading.Timer = Mock(return_value=timer)
+child.stdout = ['{"id": 1, "error": "unavailable"}' if fail else '{"id": 1, "result": {}}']
+try:
+    with c.AppServer("/unused", 5):
+        assert not fail
+except RuntimeError as failure:
+    assert fail and "unavailable" in str(failure)
+timer.start.assert_called_once()
+timer.cancel.assert_called_once()
+c.process.stop.assert_called_once_with(child)
+"""
+            % fail
+        )
+
+    def test_codex_index_client_closes_after_its_reply(self):
+        self._check_index_client(False)
+
+    def test_codex_index_client_closes_if_initialization_fails(self):
+        self._check_index_client(True)
 
     def test_codex_exports_hold_only_what_is_open_now(self):
         """The lock works per folder, so an export that stays behind would still be readable."""
@@ -598,6 +1007,50 @@ class BregTest(unittest.TestCase):
         self.use_codex(threads)
         self.bob.set(access=[ours, {**other, "on": True}], muted=[])
         self.assertEqual(self.bob.python(code), "['one', 'three', 'two'] 3", "and back once it's open again")
+
+    def test_codex_history_keeps_user_text_and_answer_text(self):
+        self.bob.python("""
+from breglib.codex_threads import _as_text
+turn = [{"type": "userMessage", "content": [{"text": "Question"}]}, {"type": "commandExecution", "text": "details"}]
+for phase in [None, "partial_answer", "final_answer"]:
+    turn.append({"type": "agentMessage", "text": str(phase), "phase": phase})
+text = _as_text({"cwd": "/", "turns": [{"items": turn}]})
+assert "Question" in text and "details" not in text
+assert all(value in text for value in ("None", "partial_answer", "final_answer"))
+""")
+
+    def test_exported_codex_history_omits_progress_even_from_an_old_cache(self):
+        self.bob.python("""
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import Mock
+from breglib import codex_threads as c
+from breglib.config import load_config, run_path, write_json
+from breglib.access import reach
+config = load_config()
+place = config["access"][0]["path"]
+server = Mock()
+c.AppServer = lambda *args: nullcontext(server)
+c.recent_threads = lambda _: [{"id": "sample", "cwd": place, "updatedAt": 1}]
+turn = [{"type": "agentMessage", "phase": phase, "text": text}
+        for phase, text in [("commentary", "Still looking"), ("final_answer", "Done")]]
+server.call.return_value = {"thread": {"cwd": place, "turns": [{"items": turn}]}}
+path = Path(c.HISTORY_DIR, c._folder_name(place), "sample.md")
+path.parent.mkdir(parents=True)
+path.write_text("Still looking")
+write_json(run_path("codex_history.json"), {"sample": 1})
+for _ in range(2):
+    c.sync_history(config, reach(config), "/unused")
+    assert "Done" in path.read_text() and "Still looking" not in path.read_text()
+assert server.call.call_count == 1
+""")
+
+    def test_codex_progress_is_not_exported_as_an_answer(self):
+        self.bob.python("""
+from breglib.codex_threads import _as_text
+step = {"type": "agentMessage", "text": "Looking at notes", "phase": "commentary"}
+assert step["text"] not in _as_text({"cwd": "/", "turns": [{"items": [step]}]})
+""")
 
     def test_the_agents_program_never_opens_the_whole_disk(self):
         code = (
@@ -684,6 +1137,24 @@ class BregTest(unittest.TestCase):
     DELIVER = "from breglib.mailbox import deliver; deliver()"
     PENDING = "from breglib import outbox; print(len(outbox.items()))"
 
+    def test_mail_uses_the_mailbox_identity(self):
+        self.assertEqual(self.ann.run("ask", "What changed?").returncode, 0)
+        self.assertEqual(self.mail_identity("main"), "ann ann@test ann ann@test")
+
+    def mail_identity(self, ref):
+        git = ["git", "-C", os.path.join(self.temp.name, "mailbox.git"), "log", "-1", "--format=%an %ae %cn %ce", ref]
+        return subprocess.check_output(git, text=True).strip()
+
+    def test_neither_mail_nor_presence_inherits_a_personal_identity(self):
+        for role in ("AUTHOR", "COMMITTER"):
+            self.ann.env["GIT_" + role + "_NAME"] = "Other"
+            self.ann.env["GIT_" + role + "_EMAIL"] = "other@example.invalid"
+        self.assertEqual(self.ann.run("ask", "What changed?").returncode, 0)
+        self.ann.python("from breglib.mailbox import push_presence, load_config; push_presence(load_config())")
+        for ref in ("main", "refs/presence/ann"):
+            with self.subTest(ref):
+                self.assertEqual(self.mail_identity(ref), "ann ann@test ann ann@test")
+
     def test_a_question_that_cannot_go_out_waits_and_goes_out_once(self):
         self.refuse_pushes(True)
         said = self.ann.run("ask", "How long is the lease?")
@@ -705,6 +1176,16 @@ class BregTest(unittest.TestCase):
         self.refuse_pushes(False)
         self.bob.python(self.DELIVER)
         self.assertEqual(len(self.ann.files("a/bob")), 1)
+
+    def test_a_withdrawn_answer_has_no_receipt(self):
+        self.bob.set(accept=False)
+        state = self.bob.python("""
+from breglib import access, mailbox
+allowed = access.permission(dict(mailbox.load_config(), accept=True), "connected", "accept")
+print(mailbox.publish({"a/bob/closed.md": "withdrawn"}, "answer", allowed).state)
+""")
+        self.assertEqual(state, "refused")
+        self.assertEqual(self.ann.files("a/bob"), [])
 
     def test_a_waiting_answer_is_dropped_once_its_folder_is_closed(self):
         self.ann.run("ask", "How long is the lease?")
@@ -728,6 +1209,22 @@ class BregTest(unittest.TestCase):
         self.refuse_pushes(False)
         self.assertEqual(self.ann.python(self.PENDING), "0")
         self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.files("r/bob"), [])
+
+    def test_replacing_a_broken_copy_keeps_readable_unsent_questions(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import mailbox as m
+box = Path(m.load_config()["box"])
+for name in ("q/bob/old.md", "a/ann/answer.md", "r/bob/shared.md"):
+    m._write(str(box / name), "old item")
+m.git("add", "-A")
+m.git("commit", "-qm", "still offline")
+(box / ".git/index").write_bytes(b"not an index")
+""")
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.files("q/bob"), ["old.md"])
+        self.assertEqual(self.bob.files("a/ann"), [])
         self.assertEqual(self.bob.files("r/bob"), [])
 
     def test_a_power_cut_never_blocks_the_mailbox(self):
@@ -759,6 +1256,277 @@ class BregTest(unittest.TestCase):
                 self.bob.respond()
                 self.assertEqual(len(self.ann.files("a/bob")), i)
 
+    def push_tree(self, *entries, start_over=False):
+        """Put entries into the mailbox that BREG itself never writes: [(mode, kind, content, path)]."""
+        git = ["git", "-C", os.path.join(self.temp.name, "seed")]
+        identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+
+        def run(*args, text=None):
+            return subprocess.run([*git, *args], input=text, capture_output=True, text=True, check=True).stdout.strip()
+
+        run("fetch", "-q", os.path.join(self.temp.name, "mailbox.git"), "main")
+        run("read-tree", "--empty")
+        if not start_over:
+            run("read-tree", "FETCH_HEAD")
+        for mode, content, path in entries:
+            made = content if mode == "160000" else run("hash-object", "-w", "--stdin", text=content)
+            run("update-index", "--add", "--replace", "--cacheinfo", "%s,%s,%s" % (mode, made, path))
+        commit = run(*identity, "commit-tree", run("write-tree"), "-p", "FETCH_HEAD", "-m", "by hand")
+        run("push", "-q", os.path.join(self.temp.name, "mailbox.git"), commit + ":refs/heads/main")
+        return commit
+
+    def test_a_mailbox_with_links_is_refused_and_works_again_once_they_are_gone(self):
+        private = os.path.join(self.temp.name, "private")
+        os.makedirs(private)
+        for name in ("notes.md", "20260101-000000_diary.md"):
+            with open(os.path.join(private, name), "w") as file:
+                file.write("never leaves")
+        note, folder = os.path.join(private, "notes.md"), private
+        cases = {
+            "a file in the inbox": ("120000", note, "q/bob/20260101-000000_x.md"),
+            "the inbox": ("120000", folder, "q/bob"),
+            "shared turns": ("120000", folder, "r/bob"),
+            "where answers go": ("120000", folder, "a/bob"),
+            "where comments go": ("120000", folder, "c/bob"),
+            "a whole channel": ("120000", folder, "a"),
+            "daily": ("120000", folder, "daily"),
+            "milestones": ("120000", note, "milestones.md"),
+            "a relative one": ("120000", "../../private", "c/ann"),
+            "another repository": ("160000", "1" * 40, "q/bob"),
+        }
+        code = """
+from breglib import daemon as d, mailbox as m
+service, config = d.Daemon(), d.load_config()
+service._check_mailbox(config)
+print(service.link["link"], "|", service.link["error"], "|", len(m.unanswered(config)))
+"""
+        before = {name: os.stat(os.path.join(private, name)).st_mtime_ns for name in os.listdir(private)}
+        for i, (case, entry) in enumerate(cases.items(), 1):
+            with self.subTest(case):
+                self.push_tree(entry, start_over=True)
+                state, why, waiting = self.bob.python(code).split(" | ")
+                self.assertEqual((state, waiting), ("error", "0"))
+                self.assertIn("isn't a plain file", why, "the owner has to be told")
+                self.assertIn("isn't a plain file", self.bob.run("milestone", "Kept meanwhile %d" % i).stdout)
+                links = [
+                    name
+                    for at, folders, names in os.walk(self.bob.box)
+                    for name in folders + names
+                    if os.path.islink(os.path.join(at, name))
+                ]
+                self.assertEqual(links, [])
+                self.push_tree(start_over=True)
+                self.assertEqual(self.bob.python(code), "ok |  | 0", "nobody has to repair anything here")
+                self.bob.python(self.DELIVER)
+                self.assertIn("Kept meanwhile %d" % i, self.ann_sees("milestones.md"))
+        self.assertEqual(
+            before, {name: os.stat(os.path.join(private, name)).st_mtime_ns for name in os.listdir(private)}
+        )
+        log = subprocess.check_output(["git", "-C", os.path.join(self.temp.name, "mailbox.git"), "log", "-p", "main"])
+        self.assertNotIn(b"never leaves", log)
+        self.assertEqual([n for n in os.listdir(self.bob.home) if ".broken-" in n], [], "refusing isn't repairing")
+
+    def ann_sees(self, path):
+        subprocess.run(["git", "-C", self.ann.box, "pull", "-q", "--rebase"], check=True)
+        with open(os.path.join(self.ann.box, path), encoding="utf-8") as file:
+            return file.read()
+
+    def test_a_link_an_older_version_let_in_is_neither_followed_nor_kept(self):
+        """The copy on this computer can still have them. Then the server's tree is the same and nothing gets fetched."""
+        private = os.path.join(self.temp.name, "private")
+        os.makedirs(private)
+        name = "20260101-000000_diary.md"
+        with open(os.path.join(private, name), "w") as file:
+            file.write('---\nmodel: "m"\n---\n\nnever leaves')  # as good as a comment, if anyone followed the link
+        targets = {"q/bob": private, "a/ann": private, "c/ann": private, "milestones.md": private + "/" + name}
+        self.push_tree(*[("120000", target, path) for path, target in targets.items()])
+        subprocess.run(["git", "-C", self.bob.box, "pull", "-q"], check=True)
+        self.assertTrue(os.path.islink(self.bob.box + "/q/bob"))
+        self.bob.python(
+            """
+import os
+from breglib import mailbox as m, hooks
+c = m.load_config()
+box, name = c["box"], %r
+assert m.unanswered(c) == [] and m.conversations(c) == ([], 0)
+assert m.read_message(os.path.join(box, "a/ann", name)) is None
+assert m.read_message(os.path.join(box, "../private", name)) is None
+hooks._remember_sent(name, "s")
+assert hooks._collect_comments(c, "s") == ""
+for attempt in (
+    lambda: m._write(os.path.join(box, "a/ann/new.md"), "x"),
+    lambda: m._write(os.path.join(box, "milestones.md"), "x"),
+    lambda: m._write(os.path.join(box, "../escaped.md"), "x"),
+    lambda: m._with_row(os.path.join(box, "milestones.md"), "| row |"),
+):
+    try:
+        attempt()
+    except RuntimeError as error:
+        assert str(error) == m.NOT_PLAIN, error
+    else:
+        raise AssertionError("went through a link")
+"""
+            % name
+        )
+        self.assertEqual(os.listdir(private), [name])
+        self.push_tree(start_over=True)
+        self.bob.python("from breglib.mailbox import pull; pull()")
+        self.assertEqual([path for path in targets if os.path.lexists(os.path.join(self.bob.box, path))], [])
+        # The same links, but Git knows nothing of them
+        for path, target in targets.items():
+            os.makedirs(os.path.dirname(os.path.join(self.bob.box, path)), exist_ok=True)
+            os.symlink(target, os.path.join(self.bob.box, path))
+        self.bob.run("milestone", "Lease signed")
+        self.assertFalse(os.path.islink(self.bob.box + "/milestones.md"))
+        self.assertNotIn("never leaves", self.ann_sees("milestones.md"))
+        with open(os.path.join(private, name)) as file:
+            self.assertEqual(file.read(), '---\nmodel: "m"\n---\n\nnever leaves')
+
+    def test_a_link_in_an_abandoned_commit_is_not_sent_as_a_question(self):
+        """An older version took the commit over, then somebody cleaned the mailbox by pushing an older state."""
+        remote = os.path.join(self.temp.name, "mailbox.git")
+        clean = subprocess.check_output(["git", "-C", remote, "rev-parse", "main"], text=True).strip()
+        self.push_tree(("120000", "/etc/hosts", "q/ann/link.md"), ("160000", "1" * 40, "q/ann/other"))
+        subprocess.run(["git", "-C", self.bob.box, "pull", "-q"], check=True)
+        subprocess.run(["git", "-C", remote, "update-ref", "refs/heads/main", clean], check=True)
+        self.bob.python(self.DELIVER)
+        self.assertEqual(self.bob.python(self.PENDING), "0")
+        self.assertEqual(self.ann.files("q/ann"), [])
+        self.assertFalse(os.path.lexists(self.bob.box + "/q/ann/link.md"))
+
+    def test_a_file_in_the_place_of_a_folder_is_reported_and_loses_nothing(self):
+        self.push_tree(("100644", "x", "q"))
+        said = self.ann.run("ask", "Will this wait?")
+        self.assertIn("isn't a plain file", said.stdout)
+        self.assertEqual((said.stderr, self.ann.python(self.PENDING)), ("", "1"))
+        self.push_tree(start_over=True)
+        self.ann.python(self.DELIVER)
+        self.assertEqual(len(self.bob.files("q/bob")), 1)
+
+    def test_a_new_copy_of_the_mailbox_never_makes_links(self):
+        self.push_tree(("120000", self.temp.name, "q/bob"))
+        with open(self.bob.box + "/.git/index", "wb") as file:
+            file.write(b"not an index")
+        pull = "from breglib.mailbox import pull\ntry: pull()\nexcept RuntimeError as error: print(error)"
+        for _ in range(2):
+            self.assertIn("isn't a plain file", self.bob.python(pull))
+        self.assertEqual(
+            len([n for n in os.listdir(self.bob.home) if ".broken-" in n]), 1, "one repair, not one a poll"
+        )
+        self.assertFalse(os.path.lexists(self.bob.box + "/q/bob"), "not even as a text file")
+        setting = ["git", "-C", self.bob.box, "config", "core.symlinks"]
+        self.assertEqual(subprocess.check_output(setting, text=True).strip(), "false", "also for Git used by hand")
+        self.push_tree(start_over=True)
+        self.assertEqual(self.bob.python(pull), "")
+
+    def test_upgrading_again_recovers_only_local_work_from_the_older_version(self):
+        """A downgrade can leave new local commits in a copy the newer version has already handled."""
+        self.ann.python(self.DELIVER)
+        git = ["git", "-C", self.ann.box]
+        for file, text in (
+            ("q/bob/20261221-101010_again.md", "written after downgrading"),
+            ("milestones.md", "# Milestones\n\n| 2026-12-21 | ann | the new row |"),
+        ):
+            path = os.path.join(self.ann.box, file)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text + "\n")
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-qm", "local only"], check=True)
+        self.bob.run("milestone", "meanwhile")
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.files("q/bob"), ["20261221-101010_again.md"])
+        table = self.bob.read(".")
+        self.assertIn("meanwhile", table)
+        self.assertEqual(table.count("the new row"), 1)
+
+    def test_upgrade_keeps_a_milestone_that_never_reached_the_server(self):
+        self.ann.python("""
+from breglib import mailbox as m
+m._write(m.load_config()["box"] + "/milestones.md", "| 2026-12-21 | ann | still here |")
+m.git("add", "milestones.md")
+m.git("commit", "-qm", "offline")
+m.deliver()
+""")
+        self.assertIn("milestones.md", self.bob.files("."))
+        self.assertIn("still here", self.bob.read("."))
+
+    def test_upgrade_does_not_repost_a_deleted_question(self):
+        self.bob.run("ask", "This was delivered")
+        self.assertEqual(len(self.ann.files("q/ann")), 1)
+        git = ["git", "-C", self.bob.box]
+        subprocess.run([*git, "rm", "-qr", "q/ann"], check=True)
+        subprocess.run([*git, "commit", "-qm", "removed"], check=True)
+        subprocess.run([*git, "push", "-q", "origin", "HEAD:main"], check=True)
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.files("q/ann"), [])
+
+    def test_a_mailbox_whose_default_branch_is_unborn(self):
+        remote = os.path.join(self.temp.name, "mailbox.git")
+        subprocess.run(["git", "-C", remote, "symbolic-ref", "HEAD", "refs/heads/other"], check=True)
+        fresh = Side(self.temp.name, "fresh", "bob", remote)
+        self.assertEqual(fresh.python(self.CHECK), "ok")
+        self.assertEqual(fresh.run("ask", "From a fresh mailbox").returncode, 0)
+        self.assertEqual(len(self.bob.files("q/bob")), 1)
+
+    def test_disconnect_reports_offline_only_once(self):
+        self.ann.set(connected=False)
+        self.ann.python("""
+from breglib import daemon as d
+c, service, reports = d.load_config(), d.Daemon(), []
+d.push_presence = lambda config: reports.append(config["connected"])
+for _ in range(2):
+    service._stay_offline(c)
+    for worker, _ in service.chores.values():
+        worker.join()
+assert reports == [False] and service.link["link"] == "off"
+""")
+
+    def test_reporting_offline_cannot_block_the_state_loop(self):
+        self.ann.set(connected=False)
+        self.ann.python("""
+from breglib import daemon as d
+from threading import Event, Thread
+c, service = d.load_config(), d.Daemon()
+started, release = Event(), Event()
+def slow(config):
+    started.set()
+    release.wait(3)
+d.push_presence = slow
+loop = Thread(target=service._stay_offline, args=(c,))
+loop.start()
+try:
+    assert started.wait(1)
+    loop.join(0.2)
+    assert not loop.is_alive() and service.link["link"] == "off"
+finally:
+    release.set()
+    loop.join()
+    for worker, _ in service.chores.values():
+        worker.join()
+""")
+
+    def test_a_late_poll_cannot_overwrite_an_offline_status(self):
+        self.ann.python("""
+from breglib import daemon as d, mailbox as m
+from breglib.config import CONFIG_PATH, write_json
+c, service = d.load_config(), d.Daemon()
+def disconnect(peer):
+    offline = dict(c, connected=False)
+    write_json(CONFIG_PATH, offline)
+    service._stay_offline(offline)
+    for worker, _ in service.chores.values():
+        worker.join()
+    return {"refs/heads/main": d.git("rev-parse", "HEAD").stdout.strip()}
+d.remote_refs = disconnect
+service.link.update(checked=1)
+service._check_mailbox(c)
+after_poll = m.read_presence(c["side"])["on"]
+m.push_presence(c)  # also exercise the switch change while waiting for the mailbox lock
+observed = service.link["link"], after_poll, m.read_presence(c["side"])["on"]
+assert observed == ("off", False, False), observed
+""")
+
     def test_a_question_left_over_from_before_the_outbox_still_goes_out(self):
         """1.6.1 committed first and pushed later. Updating while offline must not lose what was asked."""
         for path in ("q/bob/20260101-010000_old.md", "a/ann/20260101-010000_answer.md"):
@@ -779,6 +1547,21 @@ class BregTest(unittest.TestCase):
         "for _ in range(2): d._check_mailbox(load_config())\nprint(d.link['link'], d.link['error'])"
     )
 
+    def test_the_first_poll_repairs_files_even_if_the_commit_is_current(self):
+        name = self.ann.run("ask", "Still here?").stdout.strip()
+        self.assertEqual(self.bob.files("q/bob"), [name])
+        path = os.path.join(self.bob.box, "a", "bob", name)
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as file:
+            file.write("half written")
+        self.assertEqual(self.bob.python(self.CHECK), "ok")
+        self.assertFalse(os.path.exists(path), "a stray file would suppress the real answer")
+        self.bob.python("from breglib.mailbox import publish; publish({%r: 'done'}, 'answer')" % ("a/bob/" + name))
+        os.remove(path)
+        self.assertEqual(self.bob.python(self.CHECK), "ok")
+        with open(path) as file:
+            self.assertEqual(file.read(), "done\n", "a lost local copy must not cost a second run")
+
     def test_the_daemon_replaces_a_copy_that_cannot_even_be_asked(self):
         """After a power cut the branch file can be there and empty. Then asking what we have already fails."""
         self.ann.run("ask", "Hello?")
@@ -787,6 +1570,40 @@ class BregTest(unittest.TestCase):
                 open(os.path.join(self.bob.box, ".git", name), "w").close()
                 self.assertEqual(self.bob.python(self.CHECK), "ok")
                 self.assertEqual(len(self.bob.files("q/bob")), 1)
+
+    def test_a_replacement_keeps_the_old_mailbox(self):
+        answer = self.bob.python("""
+from pathlib import Path
+from breglib import mailbox as m
+box = Path(m.load_config()["box"])
+(box / "recover-me").touch()
+m._start_over()
+print(any((saved / "recover-me").exists() for saved in box.parent.glob("box.broken-*")))
+""")
+        self.assertEqual(answer, "True")
+
+    def test_an_interrupted_replacement_can_be_retried(self):
+        self.ann.run("ask", "Is the new copy ready?")
+        self.bob.python("""
+import os
+from breglib import mailbox as m
+box, move = m.load_config()["box"], os.rename
+def interrupt(old, new):
+    move(old, new)
+    if old == box:
+        raise SystemExit
+os.rename = interrupt
+m._start_over()
+""")
+        self.assertEqual(self.bob.python(self.CHECK), "ok")
+        self.assertEqual(len(self.bob.files("q/bob")), 1)
+
+    def test_replacing_the_mailbox_leaves_its_neighbors_alone(self):
+        other = self.bob.box + ".new"
+        os.mkdir(other)
+        open(other + "/notes", "w").close()
+        self.bob.python("from breglib.mailbox import _start_over; _start_over()")
+        self.assertTrue(os.path.isfile(other + "/notes"))
 
     def test_a_message_cut_short_by_a_power_cut_is_written_again(self):
         path = "q/bob/20260101-010000_x.md"
@@ -808,6 +1625,24 @@ class BregTest(unittest.TestCase):
         self.bob.respond()
         self.assertEqual(len(self.ann.files("a/bob")), 1)
 
+    def test_reconnect_repairs_a_local_reply_even_when_no_new_mail_arrived(self):
+        self.ann.run("ask", "Can you still see this?")
+        self.bob.python("""
+from breglib import config, daemon, mailbox as m
+c, service = config.load_config(), daemon.Daemon()
+service._check_mailbox(c)
+name, _, _ = m.unanswered(c)[0]
+m._write(c["box"] + "/a/bob/" + name, "unsent draft")
+config.write_json(config.CONFIG_PATH, dict(c, connected=False))
+service._stay_offline(config.load_config())
+for thread, _ in service.chores.values():
+    thread.join()
+config.write_json(config.CONFIG_PATH, c)
+service._check_mailbox(c)
+assert not m.outbox.paths() and service.link["link"] == "ok"
+assert [job[0] for job in m.unanswered(c)] == [name], "an untracked draft still hides the question"
+""")
+
     def test_a_shared_turn_never_goes_out_late(self):
         """If the hook is killed before it can clean up after itself, the daemon must not send it hours later."""
         put = "from breglib import outbox; outbox.put({'r/bob/20260101-010000_x.md': 'said'}, 'x', until=%s)"
@@ -819,6 +1654,90 @@ class BregTest(unittest.TestCase):
         self.ann.python(self.DELIVER)
         self.assertEqual(len(self.bob.files("r/bob")), 1)
 
+    def test_unknown_subcommands_do_not_change_settings_or_apply_updates(self):
+        result = self.ann.python("""
+from unittest.mock import patch
+import breg
+from breglib import hooks, updates
+with patch.object(hooks, "change_hooks") as edit, patch.object(updates, "apply_updates", return_value="") as apply:
+    with patch("builtins.print"), patch.object(breg, "run_hook") as event:
+        codes = [breg.main([command, "--help"]) for command in ("hooks", "update", "hook-help")]
+    print(codes, edit.call_count, apply.call_count, event.call_count)
+""")
+        self.assertEqual(result, "[1, 1, 1] 0 0 0")
+
+    def test_question_text_is_not_an_option(self):
+        result = self.ann.python("""
+from unittest.mock import patch
+import breg
+with patch.object(breg, "ask") as ask:
+    for args in (["--wait", "--menu"], ["--menu", "--wait"]):
+        breg.main(["ask", *args])
+        print(ask.call_args.args)
+""")
+        self.assertEqual(result.splitlines(), ["('--wait', False, True)", "('--menu', True, False)"])
+
+    def test_polling_and_chore_intervals(self):
+        self.ann.python("""
+from breglib import daemon as d
+from unittest.mock import Mock
+c, service, ran = d.load_config(), d.Daemon(), Mock()
+assert service._is_due(c)
+d.push_presence = Mock()
+service._check_mailbox(c)
+assert not service._is_due(c) and service.link["link"] == "ok"
+d.push_presence.assert_called_once()
+for _ in range(2):
+    service._do_chore("check", lambda: ran())
+    service.chores["check"][0].join()
+ran.assert_called_once()
+""")
+
+    def test_clock_corrections_do_not_suspend_checks_or_presence(self):
+        self.ann.python("""
+from breglib import daemon as d
+from unittest.mock import Mock
+c, service, sent = d.load_config(), d.Daemon(), []
+d.push_presence = Mock()
+service._check_mailbox(c)
+service._do_chore("mailbox", lambda: sent.append(1))
+service.chores["mailbox"][0].join()
+d.time.time = Mock(return_value=d.time.time() - 3600)
+d.time.monotonic = Mock(return_value=d.time.monotonic() + 700)
+due = service._is_due(c)
+service._report_presence(c)
+service._do_chore("mailbox", lambda: sent.append(2))
+service.chores["mailbox"][0].join()
+assert (due, sent, d.push_presence.call_count) == (True, [1, 2], 2), (due, sent, d.push_presence.call_count)
+""")
+
+    def test_only_automatic_updates_install_when_idle(self):
+        self.ann.python("""
+from breglib import daemon as d
+service = d.Daemon()
+started = []
+d.update_status = lambda: {"news": ["available"]}
+service._is_busy = lambda: busy
+service._do_chore = lambda kind, *args: started.append(kind)
+for setting, busy in [("off", False), ("notify", False), ("auto", True), ("auto", False)]:
+    service._keep_up_to_date({"update": setting})
+assert started == ["check"] * 3 + ["install"], started
+""")
+
+    def test_new_releases_get_their_own_retry(self):
+        result = self.ann.python("""
+from breglib import daemon as d
+d.check_updates = lambda: None
+d.apply_updates = lambda: print(news)
+d.update_status = lambda: {"news": [news]}
+service = d.Daemon()
+for news in ("one", "one", "next"):
+    service._keep_up_to_date({"update": "auto"})
+    for thread, _ in list(service.chores.values()):
+        thread.join()
+""")
+        self.assertEqual(result.splitlines(), ["one", "next"])
+
     def test_the_same_failure_is_logged_once(self):
         code = (
             "from breglib.daemon import Daemon\nd = Daemon()\ndef deliver(): raise RuntimeError(why)\n"
@@ -828,6 +1747,49 @@ class BregTest(unittest.TestCase):
         self.assertEqual(
             [line.split(" ", 2)[2] for line in self.log(self.ann).splitlines()].count("deliver failed: no network"), 2
         )
+
+    def test_a_callers_git_checkout_cannot_redirect_mailbox_commands(self):
+        # A Git hook can launch the CLI with these set. Both checkouts here are test fixtures.
+        env = {"GIT_DIR": self.bob.box + "/.git", "GIT_WORK_TREE": self.bob.box}
+        index = os.path.join(self.temp.name, "caller-index")
+        with self.subTest("checkout"):
+            result = self.ann.run("ask", "Use the mailbox", env=env)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(len(self.bob.files("q/bob")), 1)
+        with self.subTest("index"):
+            self.ann.run("ask", "Use the mailbox index", env={"GIT_INDEX_FILE": index})
+            self.assertFalse(os.path.exists(index))
+
+    def test_reserve_both_waiting_and_delivered_names(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import mailbox as m
+m.new_name = lambda _: "stamp_same-7.md"
+m.outbox.put({"q/bob/stamp_same-7.md": "First"}, "ask")
+path = Path(m.load_config()["box"], "q/bob/stamp_same-7-2.md")
+path.parent.mkdir(parents=True)
+path.write_text("Second")
+assert m._free_name("same", "q/bob") == "stamp_same-7-3.md"
+""")
+
+    def test_waiting_questions_cannot_collide_on_a_mac_volume(self):
+        names = self.ann.python("""
+from breglib import mailbox as m
+m._hand_over = lambda *args: None  # all still in the queue when choosing the next name
+m.new_name = lambda title: "20260101-000000_" + title + ".md"
+for text in ("Plan", "plan", "caf\\u00e9", "cafe\\u0301"):
+    print(m.send("q", text, text, "question")[0])
+""").splitlines()
+        self.assertTrue(names[1].endswith("-2.md") and names[3].endswith("-2.md"), names)
+
+    def test_no_question_takes_the_unchecked_last_name(self):
+        self.ann.python("""
+from breglib import mailbox as m
+m.new_name = lambda _: "stamp_same.md"
+taken = {"q/bob/stamp_same.md"} | {"q/bob/stamp_same-%d.md" % i for i in range(2, 100)}
+m.outbox.paths = lambda: taken
+assert m._free_name("same", "q/bob") == "stamp_same-100.md"
+""")
 
     def test_two_questions_in_the_same_second_both_arrive(self):
         code = (
@@ -852,6 +1814,32 @@ class BregTest(unittest.TestCase):
         self.assertNotIn("words the owner", text)
         self.assertIn("a hidden comment, 25 characters", text)
 
+    def test_bearer_values_are_removed_with_or_without_the_label(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib.redact import redact
+path = Path.home() / "settings"
+value = "value" * 4
+source = {"secret_files": [str(path)], "unlocked": []}
+path.write_text("Bearer " + value)
+assert redact(value, source) == "[redacted]"
+assert redact("Bearer " + value, dict(source, secret_files=[])) == "Bearer [redacted]"
+assert redact("Bearer short", source) == "Bearer short"
+""")
+
+    def test_bearer_values_use_the_whole_http_token(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib.redact import redact
+path = Path.home() / "settings"
+value = "test+data/example~" + "abc" * 6 + "=="
+for label in ("Bearer ", "bearer ", "BEARER  "):
+    source = {"secret_files": [], "unlocked": []}
+    assert redact(label + value, source) == label + "[redacted]"
+    path.write_text("Authorization: " + label + value)
+    assert redact(value, dict(source, secret_files=[str(path)])) == "[redacted]"
+""")
+
     def test_a_secret_file_we_cannot_read_is_closed_to_the_agent_too(self):
         path = self.bob.work + "/api.md"
         with open(path, "w") as file:
@@ -861,6 +1849,17 @@ class BregTest(unittest.TestCase):
         self.assertEqual(self.bob.python(code), "[]")
         os.chmod(path, 0)
         self.assertEqual(self.bob.python(code), str([path]))
+
+    def test_secrets_after_the_first_million_characters_are_removed(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib.redact import redact
+path = Path.home() / "settings"
+token, password = "value" * 4, "other-value"
+path.write_text("x" * 999999 + "\\nlogin sample\\npassword cross-boundary\\nBearer " + token + "\\nPASSWORD=" + password)
+c = {"secret_files": [str(path)], "unlocked": [str(path)]}
+assert redact(token + " " + password + " cross-boundary", c) == "[redacted] [redacted] [redacted]"
+""")
 
     def test_secrets_in_unlocked_files_are_still_removed(self):
         path = self.bob.work + "/.env"
@@ -872,6 +1871,30 @@ class BregTest(unittest.TestCase):
         self.assertEqual(
             self.bob.python(code % text), "production uses [redacted], the cache is redis://app:[redacted]@cache"
         )
+
+    def test_key_exceptions_do_not_reopen_version_storage(self):
+        result = self.bob.python("""
+from pathlib import Path
+from breglib import keyfiles as k
+from breglib.access import reach
+from breglib.config import load_config, run_path, write_json
+c = load_config()
+root = c["access"][0]["path"]
+names = ["src/.env", "src/objects/face/a.key", ".git/private.key", "old.git/auth.json",
+         ".bare/.env", "other/objects/pack/a.key", "other/objects/0a/b.key"]
+paths = [Path(root, name) for name in names]
+for path in paths:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("only a fixture")
+c["unlocked"] = list(map(str, paths))
+write_json(run_path("keyfiles.json"), {root: {"files": c["unlocked"], "at": 0}})
+expected = sorted(c["unlocked"][:2])
+print(k.key_files(root) == expected)
+k.scan(c, [root])
+print(k.key_files(root) == expected)
+print(k.unlocked_files(c, reach(c)) == expected)
+""")
+        self.assertEqual(result.splitlines(), ["True"] * 3)
 
     def test_the_list_of_key_files_covers_worktrees_and_keeps_up(self):
         repo, tree = self.bob.folder("repo"), os.path.join(os.path.realpath(self.bob.home), "tree")
@@ -910,8 +1933,9 @@ class BregTest(unittest.TestCase):
 
     def test_no_answer_when_the_lock_does_not_hold(self):
         code = (
-            "from breglib import lock; from breglib.agent import ask_agent; from breglib.config import load_config; %s\n"
-            "try: ask_agent('answer', 'x', 30, load_config(), lambda: True)\nexcept RuntimeError as error: print(error)"
+            "from breglib import lock; from breglib.agent import ask_agent; from breglib.access import load_config, permission; %s\n"
+            "config = load_config()\ntry: ask_agent('answer', 'x', 30, config, permission(config))\n"
+            "except RuntimeError as error: print(error)"
         )
         self.assertIn("no sandbox-exec", self.bob.python(code % "lock.SANDBOX = '/nowhere'"))
         for rule in ("NAMES", "VERSIONS"):  # a rule that does nothing has to show, whichever it is
@@ -979,6 +2003,86 @@ class BregTest(unittest.TestCase):
         closed = {**cloud, "on": False}
         self.assertEqual(self._while_answering(lambda: self.bob.set(access=[closed])), (0, False))
 
+    def _answer_with_key(self, rotate):
+        body = self.bob.python(
+            """
+from pathlib import Path
+from breglib import responder as r
+from breglib.config import CONFIG_PATH, write_json
+from breglib.mailbox import CHANNELS
+c = r.load_config()
+folder = Path(c["access"][0]["path"])
+path, note = folder / ".env", Path(c["box"], "note.md")
+note.write_text("Check the settings")
+(folder / "note.md").write_text("Check the settings")  # something for the summary
+path.write_text("PASSWORD=fixture-old")
+write_json(CONFIG_PATH, dict(c, unlocked=[str(path)]))
+def answer(*args):
+    if %r:
+        path.write_text("PASSWORD=fixture-new")
+    return "Ready fixture-old", "fixture"
+r.ask_agent = answer
+# Check the body even before it goes through a second filter with the header.
+print(r._compose("test", "Which?", "answer", [], r.load_config(), lambda: True)[0])
+path.write_text("PASSWORD=fixture-old")
+r.respond("test.md", note, CHANNELS[0])
+path.write_text("PASSWORD=fixture-old")
+r.send_daily_summary(by_hand=True)
+"""
+            % rotate
+        )
+        for folder in ["daily", "a/bob"]:
+            with self.subTest(folder):
+                self.assertIn("Ready [redacted]", self.ann.read(folder))
+        self.assertEqual(body, "Ready [redacted]")
+
+    def test_a_key_used_in_an_answer_cannot_be_repeated(self):
+        self._answer_with_key(False)
+
+    def test_rotating_a_key_during_a_run_keeps_the_previous_value_hidden(self):
+        self._answer_with_key(True)
+
+    def test_newly_available_folders_wait_for_the_next_run(self):
+        result = self.bob.python("""
+from pathlib import Path
+from breglib import access, agent, config
+c = config.load_config()
+mount = str(Path(c["box"]).parent / "drive")
+selected = dict(c, access=c["access"] + [dict(path=mount, on=True, history=False)])
+config.write_json(config.CONFIG_PATH, selected)
+allowed = access.permission(selected, "connected", "accept")
+Path(mount).mkdir()
+def run(settings, binary, choice, background, scope, *args):
+    config.write_json(config.CONFIG_PATH, c)  # the owner now removes the new drive
+    return ("late" if mount in scope["read"] else "original"), "fake"
+agent._run_claude = run
+answer, _ = agent.ask_agent("answer", "question", 1, selected, allowed)
+print(answer, allowed())
+""")
+        self.assertEqual(result, "original True")
+
+    def test_notes_and_agent_use_the_same_permission(self):
+        result = self.bob.python("""
+from pathlib import Path
+from breglib import config, responder as r
+c = config.load_config()
+drive = Path(c["box"]).parent / "drive"
+Path(c["access"][0]["path"], "today.md").touch()
+c["access"].append(dict(path=str(drive), on=True, history=False))
+config.write_json(config.CONFIG_PATH, c)
+scan = r._recent_notes
+def mount(*args):
+    drive.mkdir()
+    (drive / "later.md").touch()
+    return scan(*args)
+def answer(kind, prompt, *args):
+    print("today.md" in prompt, "later.md" in prompt)
+    return r.NO_PROGRESS, "fake"
+r._recent_notes, r.ask_agent = mount, answer
+r.send_daily_summary(by_hand=True)
+""")
+        self.assertEqual(result, "True False")
+
     def test_switching_the_daily_summary_off_stops_the_one_being_written(self):
         with open(self.bob.work + "/today.md", "w") as file:
             file.write("x")
@@ -995,6 +2099,41 @@ class BregTest(unittest.TestCase):
         self.bob.python(code % "by_hand=True")
         self.assertEqual(len(self.ann.files("daily")), 1, "asked for by hand, it doesn't depend on that switch")
 
+    def test_history_permission_tracks_the_original_folder(self):
+        saved = self.bob.python(
+            "import json; from breglib.access import permission, load_config; print(json.dumps(permission(load_config()).save()))"
+        )
+        legacy = json.loads(saved)
+        legacy["opened"].pop("history_off", None)
+        check = "from breglib.access import Permission; print(Permission.load(%r)())" % legacy
+        self.bob.set(access=[self.bob.item("work"), self.bob.item("extra", history=False)])
+        self.assertEqual(self.bob.python(check), "True")
+        self.bob.set(access=[self.bob.item("work", history=False)])
+        self.assertEqual(self.bob.python(check), "False")
+
+    def test_closing_history_in_a_new_subfolder_revokes_a_pending_answer(self):
+        self.bob.folder("work/sub")
+        self.bob.python("""
+from breglib import outbox
+from breglib.access import permission, load_config
+outbox.put({"a/bob/history.md": "from the subfolder"}, "answer", permission(load_config(), "accept"))
+""")
+        self.bob.set(access=[self.bob.item("work"), self.bob.item("work/sub", history=False)])
+        self.bob.python(self.DELIVER)
+        self.assertEqual(self.ann.files("a/bob"), [])
+        self.assertEqual(self.bob.python(self.PENDING), "0")
+
+    def test_uninstall_stops_a_run_even_when_its_saved_settings_stay_the_same(self):
+        checks = self.bob.python("""
+from breglib.access import load_config, permission
+from breglib.config import run_path
+allowed = permission(load_config(), "connected")
+print(allowed())
+open(run_path("uninstalled"), "w").close()
+print(allowed())
+""")
+        self.assertEqual(checks.splitlines(), ["True", "False"])
+
     def test_opening_more_does_not_stop_the_run(self):
         more = [*self.bob.config["access"], self.bob.item("another")]
         self.assertEqual(self._while_answering(lambda: self.bob.set(access=more, accept=True)), (1, True))
@@ -1007,11 +2146,37 @@ class BregTest(unittest.TestCase):
         )
         self.assertEqual(self.bob.python(code).split(), ["[]", "[]", "[]"], "the parent isn't launchd here")
 
+    def test_recheck_a_stray_identity_before_signalling(self):
+        self.bob.python("""
+from breglib import process as p
+signals = []
+p.os.kill = lambda pid, sig: signals.append(pid)
+p.time.sleep = lambda _: None
+p._strays = lambda: [(10, 2), (11, 0), (12, 3)] if not signals else []
+p._look = lambda pid: (1, {10: 9, 11: 0, 12: 3}[pid])
+p.sweep(set())
+assert signals == [12], signals
+""")
+
+    def test_the_sweep_limit_covers_all_rounds(self):
+        self.bob.python("""
+from breglib import process as p
+signals = []
+p.os.kill = lambda pid, sig: signals.append(pid)
+p.time.sleep = lambda _: None
+p.MAX_STRAYS = 2
+p._strays = lambda: [(10, 1), (11, 1)] if not signals else [(12, 1)]
+p._look = lambda _: (1, 1)
+p.sweep(set())
+assert sorted(signals) == [10, 11] and (12, 1) in p._survivors, signals
+""")
+
     def test_only_what_the_run_left_behind_is_swept(self):
         """Fakes the system's answer, and records what would be killed instead of killing it."""
         code = (
             "from breglib import process\nthere, killed = %s, []\n"
             "process._strays = lambda: [item for item in there if item[0] not in killed]\n"
+            "process._look = lambda pid: (1, dict(there)[pid])\n"
             "process.os.kill = lambda pid, sign: killed.append(pid)\n"
             "process.sweep({(10, 1), (11, 1)})\nprint(sorted(killed), len(process._survivors))"
         )
@@ -1019,6 +2184,76 @@ class BregTest(unittest.TestCase):
         few, many = "[(10, 1), (11, 2), (12, 2)]", "[(pid, 2) for pid in range(100, 151)]"
         self.assertEqual(self.bob.python(code % few), "[11, 12] 0")
         self.assertEqual(self.bob.python(code % many), "[] 51", "that many means we misjudged, so hands off")
+
+    def test_finish_a_command_in_its_own_group(self):
+        self.bob.python("""
+from unittest.mock import Mock
+from breglib import process as p
+child = Mock(pid=10, returncode=0)
+child.communicate.return_value = ("ready", "")
+p.os.killpg = Mock()
+p.subprocess.Popen = Mock(return_value=child)
+assert p.run(["fixture"], 5).stdout == "ready"
+assert p.subprocess.Popen.call_args.kwargs["start_new_session"]
+p.os.killpg.assert_called_once_with(10, p.signal.SIGKILL)
+child.wait.assert_called_once()
+assert not p._running
+""")
+
+    def test_quit_in_the_middle_of_starting_a_group(self):
+        self.bob.python("""
+import threading
+from unittest.mock import Mock
+from breglib import process as p
+starting, release, finished = (threading.Event() for _ in range(3))
+p.os.killpg = Mock()
+def popen(*args, **kwargs):
+    starting.set()
+    release.wait(3)
+    child = Mock(pid=11)
+    child.communicate.return_value = ("", "")
+    return child
+def run():
+    try:
+        p.run(["fixture"], 5)
+    except p.Stopped:
+        pass
+def quit_daemon():
+    p.stop_all()
+    finished.set()
+p.subprocess.Popen = popen
+worker = threading.Thread(target=run)
+worker.start()
+assert starting.wait(2)
+shutdown = threading.Thread(target=quit_daemon)
+shutdown.start()
+try:
+    assert not finished.wait(0.2), "shutdown missed a child being created"
+finally:
+    release.set()
+    worker.join()
+    shutdown.join()
+p.os.killpg.assert_called_once_with(11, p.signal.SIGKILL)
+assert not p._running
+""")
+
+    def test_quit_includes_helpers_and_closes_the_start_gate(self):
+        self.bob.python("""
+from unittest.mock import Mock
+from breglib import process as p
+p.os.killpg = Mock()
+p.subprocess.Popen = Mock(return_value=Mock(pid=10))
+helper = p.start(["fixture"])
+p.stop_all()
+p.os.killpg.assert_called_once_with(10, p.signal.SIGKILL)
+p.stop(helper)  # a timeout handler may still run after shutdown
+p.os.killpg.assert_called_once()
+try:
+    p.start(["too late"])
+except p.Stopped:
+    pass
+assert p.subprocess.Popen.call_count == 1
+""")
 
     def test_quitting_mid_run_is_not_a_failed_run(self):
         code = (
@@ -1093,6 +2328,38 @@ class BregTest(unittest.TestCase):
         found = subprocess.run(find, capture_output=True, text=True, env=self.bob.env)
         self.assertEqual(found.stdout.strip(), "renewed")
 
+    def test_the_chosen_cloud_copy_is_readable(self):
+        self.bob.set(access=[self.cloud_repository()])
+        self.bob.python("""
+from breglib import access as a
+c = a.load_config()
+a.refresh_repos(c)
+path = c["access"][0]["path"]
+assert a.allows(a.reach(c), path) and a.find_item(c, path)["on"]
+""")
+
+    def test_a_cloud_copy_must_match_the_chosen_source(self):
+        item = self.cloud_repository()
+        other = os.path.join(os.path.realpath(self.bob.home), "other")
+        subprocess.run(["git", "clone", "-q", item["url"], other], check=True)
+        self.bob.set(access=[item])
+        result = self.bob.python("""
+import os
+from breglib import access as a
+c = a.load_config()
+item, = c["access"]
+path = item["path"]
+a.refresh_repos(c)
+assert a.allows(a.reach(c), path) and a.find_item(c, path)["on"]
+item["url"] = "file://" + os.path.join(a.real(a.HOME), "other")
+for fresh in (True, False):
+    if not fresh:
+        os.utime(os.path.join(path, ".git", "FETCH_HEAD"), (1, 1))
+    a.refresh_repos(c)
+    print(a.allows(a.reach(c), path), a.find_item(c, path)["on"], bool(a.repo_status.get(path)))
+""")
+        self.assertEqual(result.splitlines(), ["False False True"] * 2)
+
     def test_nothing_open_means_no_agent_is_called(self):
         self.bob.set(access=[])
         self.ann.run("ask", "Hello?")
@@ -1109,6 +2376,50 @@ class BregTest(unittest.TestCase):
         copy = os.path.join(os.path.realpath(self.bob.home), "repos", "origin")
         return {"url": "file://" + origin, "path": copy, "on": True}
 
+    def test_a_connected_cloud_copy_can_be_prepared(self):
+        item = self.cloud_repository()
+        self.bob.set(access=[item])
+        self.bob.python("from breglib.access import refresh_repos, load_config; refresh_repos(load_config())")
+        self.assertTrue(os.path.isfile(os.path.join(item["path"], "note.txt")))
+
+    def test_disconnected_service_and_manual_summary_leave_cloud_copies_alone(self):
+        item = self.cloud_repository()
+        self.bob.set(access=[item], connected=False)
+        result = self.bob.python("""
+from pathlib import Path
+from breglib import daemon as d, responder as r
+c, service = d.load_config(), d.Daemon()
+path = Path(c["access"][0]["path"])
+service._stay_offline = service._write_state = lambda _: None
+service._do_chore = lambda name, fn, *args: fn(*args) if name == "repos" else None
+service.step(c)
+print(path.exists())
+from breglib.config import CONFIG_PATH
+other = path.with_name("manual")
+c["access"][0]["path"] = str(other)
+d.write_json(CONFIG_PATH, c)
+try:
+    r.send_daily_summary(by_hand=True)
+except RuntimeError:
+    pass
+print(other.exists())
+""")
+        self.assertEqual(result.splitlines(), ["False", "False"])
+
+    def test_a_cloud_refresh_stops_after_disconnect(self):
+        self.bob.set(access=[self.cloud_repository()])
+        self.bob.python("""
+from breglib import access as a
+from breglib.config import CONFIG_PATH, write_json
+c, calls = a.load_config(), []
+def clone(*args):
+    calls.append(args[0])
+    write_json(CONFIG_PATH, dict(c, connected=False))
+a._git = clone
+a.refresh_repos(c)
+assert calls == ["clone"], calls
+""")
+
     def test_cloud_repository_gets_a_local_copy(self):
         cloud = self.cloud_repository()
         self.bob.set(access=[cloud])
@@ -1116,6 +2427,16 @@ class BregTest(unittest.TestCase):
         self.bob.respond()
         with open(os.path.join(self.bob.home, "reads.txt")) as file:
             self.assertIn("this is origin", file.read())
+
+    def test_permissions_require_readable_settings(self):
+        result = self.ann.python("""
+from breglib import access, config
+allow = access.permission(config.load_config(), "connected", "accept")
+print(allow())
+config.write_json(config.CONFIG_PATH, None)
+print(allow())
+""")
+        self.assertEqual(result.splitlines(), ["True", "False"])
 
     def test_old_settings_move_over_without_sharing_more(self):
         path = os.path.join(self.ann.home, "config.json")
@@ -1184,6 +2505,33 @@ class BregTest(unittest.TestCase):
         self.assertNotIn("memory from outside", first, "a symlink must not smuggle in a closed folder")
         self.assertEqual([call["memory"] for call in calls], ["1", "1"], "or Claude would load the memory twice")
         self.assertIn("The first question", calls[0]["text"])
+
+    def test_follow_up_carries_a_delivered_answer(self):
+        self.put("q/bob/20260101-010000_a.md", "2026-01-01T01:00:00+00:00", "Question A")
+        result = self.bob.python("""
+from breglib import mailbox as m
+m.publish({"a/bob/20260101-010000_a.md": '---\\nmodel: "agent"\\n---\\nAnswer A'}, "answer")
+print(m.earlier_exchanges(m.load_config(), "20260101-020000_b.md",
+                         {"sent_at": "2026-01-01T02:00:00+00:00"}, m.CHANNELS[0]))
+""")
+        self.assertIn("Answer A", result)
+
+    def test_an_unsent_answer_cannot_be_reused_after_the_folder_closes(self):
+        self.put("q/bob/20260101-010000_a.md", "2026-01-01T01:00:00+00:00", "Question A")
+        self.bob.python("""
+from breglib import mailbox as m, outbox
+from breglib.access import permission
+allowed = permission(m.load_config(), "connected", "accept")
+outbox.put({"a/bob/20260101-010000_a.md": '---\\nmodel: "agent"\\n---\\nPrivate draft'}, "answer", allowed)
+m.pull()
+""")
+        self.bob.set(access=[self.bob.item("another")])
+        result = self.bob.python("""
+from breglib import mailbox as m
+print(m.earlier_exchanges(m.load_config(), "20260101-020000_b.md",
+                         {"sent_at": "2026-01-01T02:00:00+00:00"}, m.CHANNELS[0]))
+""")
+        self.assertEqual(result, "[]")
 
     def test_follow_up_questions_carry_the_last_exchanges(self):
         stamp = "2026-01-0%dT%s:00:00+00:00"
@@ -1308,6 +2656,74 @@ class BregTest(unittest.TestCase):
         finally:
             subprocess.run(["launchctl", "bootout", "x/app.breg.serve"], env=env)
 
+    def test_a_nonblocking_lock_can_only_be_held_once(self):
+        self.ann.python("""
+from breglib.config import FileLock
+with FileLock("same"):
+    try:
+        with FileLock("same", wait=False):
+            raise AssertionError("two holders")
+    except BlockingIOError:
+        pass
+with FileLock("same", wait=False):
+    pass
+""")
+
+    def test_a_busy_installer_does_not_use_up_the_next_automatic_attempt(self):
+        self.ann.python("""
+from breglib import daemon as d
+service, started = d.Daemon(), []
+d.is_installing = lambda: True
+d.update_status = lambda: {"news": ["available"]}
+service._do_chore = lambda kind, *args: started.append(kind)
+service._keep_up_to_date({"update": "auto"})
+assert "install" not in started, started
+""")
+
+    def test_an_update_is_busy_until_the_installer_finishes(self):
+        self.ann.python("""
+from types import SimpleNamespace as Obj
+from breglib import updates as u
+assert not u.is_installing()
+u.check_updates = lambda: ["next"] if u.is_installing() else []
+u.git = lambda *a, **k: Obj(returncode=0, stdout="")
+u.subprocess = Obj(Popen=lambda *a, **k: Obj(poll=lambda: None), STDOUT=None, DEVNULL=None)
+assert u.apply_updates() == "Installing"
+assert u.is_installing()
+""")
+
+    def test_manual_and_automatic_updates_cannot_run_two_installers(self):
+        # The child does nothing except hold the supplied descriptors until its input closes.
+        result = self.ann.python("""
+from types import SimpleNamespace as Obj
+from breglib import updates as u
+import subprocess, sys
+def hold(*args, **kwargs):
+    return subprocess.Popen(["/bin/zsh", "-fc", "echo ready; read -r -t 10 line"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=kwargs.get("pass_fds", ()))
+u.check_updates = lambda: ["next"]
+u.git = lambda *a, **k: Obj(returncode=0, stdout="")
+u.subprocess = Obj(Popen=hold, STDOUT=None, DEVNULL=None)
+assert u.apply_updates() == "Installing"
+with u._installer as child:
+    try:
+        assert child.stdout.readline().strip() == b"ready"
+        other = \"\"\"
+from types import SimpleNamespace as Obj
+from breglib import updates as u
+print(u.is_installing())
+u.check_updates = lambda: ["next"]
+u.git = lambda *a, **k: Obj(returncode=0, stdout="")
+u.subprocess = Obj(Popen=lambda *a, **k: print("duplicate"), STDOUT=None, DEVNULL=None)
+u.apply_updates()
+\"\"\"
+        print(subprocess.check_output([sys.executable, "-c", other], text=True).strip())
+    finally:
+        child.communicate(b"done\\n")
+print(u.is_installing())
+""")
+        self.assertEqual(result.splitlines(), ["True", "False"])
+
     def test_trouble_with_the_server_is_put_in_plain_words(self):
         """Over SSH and over https, a server of your own and GitHub: each says the same thing in its own way."""
         no_repository = "fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists."
@@ -1338,8 +2754,160 @@ class BregTest(unittest.TestCase):
         for said, (text, expected) in zip(json.loads(self.ann.python(code)), cases.items()):
             self.assertIn(expected, said, text)
 
-    def test_updates_follow_a_repository_that_started_over(self):
-        """Same address, new history: that must not cut off everybody who has BREG installed."""
+    def test_update_checks_for_edits_before_either_kind_of_switch(self):
+        """An unavailable status or a preference hiding new files isn't evidence that the source is clean."""
+        for case in ("hidden", "status error", "local edit", "ignored", "ignored fast-forward"):
+            with self.subTest(case):
+                result = self.ann.python(
+                    """
+from pathlib import Path
+from types import SimpleNamespace
+from breglib import updates as u, config
+case = %r
+source = Path(config.HOME, case)
+source.mkdir()
+u.SOURCE_DIR = str(source)
+def git(*args):
+    return u.git(*args, cwd=u.SOURCE_DIR).stdout.strip()
+git("init", "-q", "-b", "main")
+git("config", "user.name", "local")
+git("config", "user.email", "local@example.invalid")
+git("config", "status.showUntrackedFiles", "no")
+local = source / "mine.txt"
+local.write_text("original")
+if case not in ("hidden", "ignored", "ignored fast-forward"):
+    git("add", "mine.txt")
+git("commit", "-qm", "old", "--allow-empty")
+if case != "local edit":
+    local.write_text("new source")
+    git("add", "mine.txt")
+(source / "update.txt").write_text("next")
+git("add", "update.txt")
+parent = ["-p", "HEAD"] if case in ("local edit", "ignored fast-forward") else []
+target = git("commit-tree", git("write-tree"), "-m", "next", *parent)
+git("update-ref", "refs/remotes/origin/main", target)
+git("read-tree", "HEAD")
+(source / "update.txt").unlink()
+local.write_text("my own edit")
+if case.startswith("ignored"):
+    (source / ".git/info/exclude").write_text("mine.txt\\n")
+u.check_updates = lambda: ["next"]
+u.subprocess = SimpleNamespace(Popen=lambda *a, **k: None, DEVNULL=None, STDOUT=None)
+original = u.git
+def run(*args, **kwargs):
+    if args[0] == "status" and case == "status error":
+        return SimpleNamespace(returncode=128, stdout="", stderr="unavailable")
+    return original(*args, **kwargs)
+u.git = run
+print(u.apply_updates())
+print(local.read_text())
+"""
+                    % case
+                )
+                self.assertIn("wasn't merged", result)
+                self.assertTrue(result.endswith("my own edit"))
+
+    def test_only_what_continues_the_running_version_is_an_update(self):
+        """The server can be behind the version that runs here, or hold another history altogether. Taking whatever it
+        has would put an old version over a newer one."""
+        root = os.path.realpath(self.temp.name)
+        origin, source = os.path.join(root, "origin"), os.path.join(self.ann.home, "src")
+        identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+
+        def git(folder, *args):
+            return subprocess.check_output(["git", "-C", folder, *identity, *args], text=True).strip()
+
+        def commit(folder, text):
+            git(folder, "commit", "-q", "--allow-empty", "-m", text)
+            return git(folder, "rev-parse", "HEAD")
+
+        subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
+        published = commit(origin, "old one")
+        newer = commit(origin, "newer one")
+        git(origin, "reset", "-q", "--hard", published)
+        subprocess.run(["git", "clone", "-q", origin, source], check=True)
+        git(source, "fetch", "-q", origin, newer)  # known here, though the server's branch doesn't have it
+        fork = commit(origin, "went another way")
+        os.makedirs(os.path.join(self.ann.home, "core"))
+        code = """
+from types import SimpleNamespace
+from unittest.mock import Mock
+from breglib import daemon as d, updates as u
+u.subprocess = SimpleNamespace(Popen=Mock(), DEVNULL=None, STDOUT=None)
+print(u.check_updates(), u.update_status().get("apart", False))
+d.is_installing = lambda: False
+service = d.Daemon()
+service._do_chore = lambda kind, target, *args: target(*args)
+service._keep_up_to_date(dict(d.load_config(), update="auto"))
+print(u.apply_updates())
+print(u.subprocess.Popen.call_count)
+"""
+        refused = "The source repository doesn't continue the version that runs here"
+        cases = (
+            ("continues it", published, fork, "['went another way']", "False", 1),
+            ("never seen there", "f" * 40, fork, "[]", "True", 0),
+            ("not known at all", "", fork, "[]", "True", 0),
+            ("went another way", newer, fork, "[]", "True", 0),
+            ("is behind", newer, published, "[]", "False", 0),
+        )
+        for case, running, served, news, apart, installs in cases:
+            with self.subTest(case):
+                git(source, "reset", "-q", "--hard", published)
+                git(origin, "reset", "-q", "--hard", served)
+                with open(os.path.join(self.ann.home, "core", "revision.json"), "w") as file:
+                    json.dump(running, file)
+                offered, said, started = self.ann.python(code).splitlines()
+                self.assertEqual((offered, started != "0"), (news + " " + apart, bool(installs)))
+                if not installs:
+                    self.assertIn(refused if apart == "True" else "Up to date", said)
+                    self.assertEqual(git(source, "rev-parse", "HEAD"), published, "nothing was switched")
+
+    def test_a_fetch_in_between_cannot_change_what_gets_installed(self):
+        """The menu, the daemon and the command line all fetch, and only the first of them may have looked."""
+        root = os.path.realpath(self.temp.name)
+        origin, source = os.path.join(root, "origin"), os.path.join(self.ann.home, "src")
+        git = ["git", "-C", origin, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+        subprocess.run(["git", "clone", "-q", origin, source], check=True)
+        before = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "two"], check=True)
+        two = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+        tree = subprocess.check_output([*git, "rev-parse", "HEAD^{tree}"], text=True).strip()
+        other = subprocess.check_output([*git, "commit-tree", tree, "-m", "unrelated"], text=True).strip()
+        code = """
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import Mock
+from breglib import updates as u
+u.subprocess = SimpleNamespace(Popen=Mock(), DEVNULL=None, STDOUT=None)
+look = u.check_updates
+def check():
+    news = look()
+    subprocess.run(["git", "-C", %r, "update-ref", "refs/heads/main", %r], check=True)
+    u.git("fetch", "-q", "origin", cwd=u.SOURCE_DIR)
+    return news
+u.check_updates = check
+said = u.apply_updates()
+print(u.subprocess.Popen.call_count, said)
+""" % (origin, other)
+        said = self.ann.python(code)
+        self.assertEqual(said, "1 Installing")
+        after = subprocess.check_output(["git", "-C", source, "log", "--format=%s"], text=True)
+        self.assertEqual(after, "two\none\n", "what was looked at, not what came afterwards")
+        # The checkout already has more than the server, from an update that never got to run
+        subprocess.run([*git, "reset", "-q", "--hard", two], check=True)
+        os.makedirs(os.path.join(self.ann.home, "core"))
+        with open(os.path.join(self.ann.home, "core", "revision.json"), "w") as file:
+            json.dump(before.strip(), file)
+        identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "-C", source, *identity, "commit", "-q", "--allow-empty", "-m", "more"], check=True)
+        code = code.replace("u.check_updates = check\n", "")
+        self.assertTrue(self.ann.python(code).startswith("0 "), "more than what was looked at")
+
+    def test_updates_follow_a_repository_that_started_over_when_asked_to(self):
+        """Same address, new history: that must not cut off everybody who has BREG installed. But only the owner can
+        tell a new start from an old copy, so it takes a command of its own."""
         root = os.path.realpath(self.temp.name)
         origin, source = os.path.join(root, "origin"), os.path.join(self.ann.home, "src")
 
@@ -1357,25 +2925,29 @@ class BregTest(unittest.TestCase):
             subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
             commit(origin, "version.txt", text)
 
-        def update():
+        def update(switch=True):
             """Everything but running the installer."""
             code = (
                 "from types import SimpleNamespace\nfrom breglib import updates\n"
                 "updates.subprocess = SimpleNamespace(Popen=lambda *a, **k: None, DEVNULL=None, STDOUT=None)\n"
-                "print(updates.apply_updates())"
+                "print(updates.apply_updates(switch=%s))" % switch
             )
+            said = self.ann.python(code)
             with open(os.path.join(source, "version.txt")) as file:
-                return self.ann.python(code), file.read()
+                return said, file.read()
 
         start_over("one")
         subprocess.run(["git", "clone", "-q", origin, source], check=True)
         start_over("two")
+        said, version = update(switch=False)
+        self.assertIn("breg.py update switch", said)
+        self.assertEqual(version, "one", "not without asking")
         self.assertEqual((update()[0], update()), ("Installing", ("Up to date", "two")))
         kept = ["git", "-C", source, "show", "before-the-new-history:version.txt"]
         self.assertEqual(subprocess.run(kept, capture_output=True, text=True).stdout, "one")
 
         commit(origin, "version.txt", "three")
-        self.assertEqual((update()[0], update()[1]), ("Installing", "three"), "and goes on as usual from there")
+        self.assertEqual(update(switch=False), ("Installing", "three"), "and goes on as usual from there")
 
         start_over("four")
         with open(os.path.join(source, "mine.txt"), "w") as file:
@@ -1385,8 +2957,61 @@ class BregTest(unittest.TestCase):
         self.assertEqual(version, "three", "never at the cost of somebody's own edits")
         os.remove(os.path.join(source, "mine.txt"))
         commit(source, "version.txt", "mine")
+        self.assertIn("breg.py update switch", update(switch=False)[0])
         self.assertEqual(update()[0], "Installing")
         self.assertEqual(subprocess.run(kept, capture_output=True, text=True).stdout, "mine", "nothing gets lost")
+
+        commit(origin, "version.txt", "five")
+        commit(source, "version.txt", "mine too")  # both went on from "four"
+        self.assertIn("breg.py update switch", update(switch=False)[0])
+        self.assertEqual(update(), ("Installing", "five"))
+        self.assertEqual(subprocess.run(kept, capture_output=True, text=True).stdout, "mine too")
+
+    def test_fresh_batch_members_reach_the_responder(self):
+        self.bob.python("""
+from breglib import daemon as d, mailbox as m
+from unittest.mock import Mock
+d.respond = Mock()
+d.Daemon()._respond_all([("One", "a", m.CHANNELS[0]), ("Two", "b", m.CHANNELS[0])])
+assert d.respond.call_count == 2
+""")
+
+    def test_check_age_when_a_queued_turn_is_about_to_start(self):
+        self.bob.python("""
+from pathlib import Path
+from breglib import daemon as d, mailbox as m
+from breglib.config import CONFIG_PATH
+c = d.load_config()
+path = Path(c["box"], "turn.md")
+path.write_text('---\\nsent_at: "2020-01-01T00:00:00+00:00"\\n---\\n\\nTurn')
+jobs = [("One", "a", m.CHANNELS[0]), (path.name, path, m.CHANNELS[1])]
+d.write_json(CONFIG_PATH, dict(c, expire={"on": False}))
+calls = []
+def reply(name, *args):
+    calls.append(name)
+    d.write_json(CONFIG_PATH, c)  # turn the age limit back on during the first answer
+d.respond = reply
+d.Daemon()._respond_all(jobs)
+assert calls == ["One"], calls
+""")
+
+    def test_reconsider_a_stale_batch_if_the_owner_changes_the_limit_or_stops(self):
+        self.bob.python("""
+from pathlib import Path
+from breglib import responder as r, mailbox as m
+from breglib.config import CONFIG_PATH
+from unittest.mock import Mock
+c = r.load_config()
+path = Path(c["box"], "turn.md")
+path.write_text('---\\nsent_at: "2020-01-01T00:00:00+00:00"\\n---\\n\\nTurn')
+job = (path.name, path, m.CHANNELS[1])
+assert r.is_stale(c, *job)
+r.publish = Mock()
+for change in [{"accept": False}, {"expire": {"on": False}}]:
+    r.write_json(CONFIG_PATH, dict(c, **change))
+    r.skip_stale([job])
+r.publish.assert_not_called()
+""")
 
     def test_stale_turns_are_closed_without_calling_the_agent(self):
         old = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 30 * 3600))
@@ -1410,6 +3035,60 @@ class BregTest(unittest.TestCase):
         self.put("r/bob/20200101-000003_old.md", old)
         self.assertEqual(self.bob.python(code), "[]", "the limit can be turned off")
 
+    def test_recent_shares_get_a_reply_header(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import responder as r
+from breglib.mailbox import CHANNELS
+path = Path(r.load_config()["box"], "turn.md")
+path.write_text('---\\nbreg: "1.6.0"\\n---\\n\\nCheck the dates')
+r.ask_agent = lambda *args: ("All correct.", "fixture")
+r.respond(path.name, path, CHANNELS[1])
+assert 'model: "fixture"' in Path(r.load_config()["box"], "c/ann/turn.md").read_text()
+""")
+
+    def test_quoted_comments_from_before_version_1_2(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import hooks
+from breglib.mailbox import OLD_NOTHING_TO_ADD, conversations
+c = hooks.load_config()
+for index, (model, body) in enumerate([("m", "Useful"), ("-", "Failed"), ("m", OLD_NOTHING_TO_ADD)]):
+    name = "20260101-00000%d_x.md" % index
+    header = "> bob\\uff5c2026-01-01 00:00 +0000\\uff5c%s\\uff5c2 \\u79d2" % model
+    for folder, text in (("c", header + "\\n\\n" + body), ("r", header + "\\n\\nA quote")):
+        path = Path(c["box"], folder, "bob", name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    hooks._remember_sent(name, "s")
+assert hooks._collect_comments(c, "s") == "Useful"
+items, unread = conversations(c)
+assert unread == 2 and items[0]["quiet"]
+assert items[0]["ask"].startswith("> bob")
+assert items[-1]["reply"] == "Useful"
+""")
+
+    def test_a_peer_without_headers_can_tell_when_a_reply_is_quiet(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import responder as r
+from breglib.mailbox import CHANNELS, NOTHING_TO_ADD, OLD_NOTHING_TO_ADD
+r.ask_agent = lambda *args: (NOTHING_TO_ADD, "fixture")
+for name in ["normal.md", "stale.md"]:
+    path = Path(r.load_config()["box"], name)
+    path.write_text("A shared turn.")
+    job = name, path, CHANNELS[1]
+    if name == "normal.md":
+        r.respond(*job)
+    else:
+        r.skip_stale([job])
+    reply = Path(r.load_config()["box"], "c/ann", name).read_text()
+    # 1.0 and 1.1 strip only one quoted line before checking for the phrase.
+    if reply.startswith(">"):
+        reply = reply.partition("\\n")[2].strip()
+    assert reply.startswith(OLD_NOTHING_TO_ADD), reply
+""")
+
     def test_comments_stay_out_of_other_conversations_and_respect_switch(self):
         self.ann.set(mode="after", inject=False)
         self.prompt(self.ann, LONG_PROMPT)
@@ -1423,6 +3102,31 @@ class BregTest(unittest.TestCase):
         )
         self.assertIn("[decided]", self.prompt(self.ann, "OK").stdout)
 
+    def test_simultaneous_prompts_claim_a_comment_only_once(self):
+        self.ann.set(mode="after")
+        result = self.ann.python("""
+from concurrent.futures import ThreadPoolExecutor
+import threading
+from breglib import config, mailbox, hooks
+c = config.load_config()
+mailbox._write(c["box"] + "/c/bob/one.md", '---\\nmodel: "m"\\n---\\nComment')
+hooks._remember_sent("one.md", "session")
+barrier, read = threading.Barrier(2), hooks.read_json
+def together(path, default):
+    value = read(path, default)
+    if path.endswith("given.json"):
+        # Without the lock both readers can reach this point with an empty list.
+        try:
+            barrier.wait(timeout=0.5)
+        except threading.BrokenBarrierError:
+            pass
+    return value
+hooks.read_json = together
+with ThreadPoolExecutor(max_workers=2) as pool:
+    print(list(pool.map(lambda _: hooks._collect_comments(c, "session"), range(2))).count("Comment"))
+""")
+        self.assertEqual(result, "1")
+
     def test_comments_that_do_not_fit_come_with_the_next_turn(self):
         names = ["20260101-01000%d_x.md" % i for i in range(3)]
         os.makedirs(os.path.join(self.ann.box, "c/bob"))
@@ -1434,6 +3138,41 @@ class BregTest(unittest.TestCase):
         self.ann.set(mode="after")
         given = [self.prompt(self.ann, "OK").stdout for _ in range(3)]
         self.assertEqual([[name in text for name in names] for text in given], [[1, 1, 0], [0, 0, 1], [0, 0, 0]])
+
+    def test_quiet_replies_stay_quiet_across_versions(self):
+        self.ann.python("""
+from breglib.mailbox import OLD_NOTHING_TO_ADD as old, is_quiet
+from breglib.responder import _says_nothing
+from breglib.record import split_record
+assert is_quiet({"quiet": True}, "Late")
+assert is_quiet({}, old + "\\u3002")
+assert is_quiet({"skipped": "stale"}, old + " ...")
+assert _says_nothing("Nothing to add.")
+assert not _says_nothing("Use a counter")
+assert split_record('---\\nmodel: "m"\\n---\\n\\nOK') == ({"model": "m"}, "OK")
+assert split_record("> someone said\\n\\nOK") == ({}, "> someone said\\n\\nOK")
+""")
+
+    def test_a_real_answer_can_start_with_the_old_quiet_phrase(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib.config import load_config
+from breglib.mailbox import OLD_NOTHING_TO_ADD as old, conversations
+c = load_config()
+for folder, body in [("q", "Any budget?"), ("a", old + " budget. Use the reserve.")]:
+    path = Path(c["box"], folder, "bob", "20260101-000000_budget.md")
+    path.parent.mkdir(parents=True)
+    path.write_text('---\\nmodel: "m"\\n---\\n\\n' + body)
+items, unread = conversations(c)
+assert unread == 1 and items[0]["reply"] == body, items
+""")
+
+    def test_a_comment_can_say_more_after_nothing_to_add(self):
+        self.ann.python("""
+from breglib.responder import _says_nothing
+assert not _says_nothing("Nothing to add on costs. The deadline changed.")
+assert not _says_nothing("Nothing to add. 42")
+""")
 
     def test_short_prompts_agents_and_quiet_comments(self):
         self.ann.set(mode="after")
@@ -1449,19 +3188,23 @@ class BregTest(unittest.TestCase):
 
     def test_quiet_comments_work_with_versions_that_know_only_the_old_phrase(self):
         old = "\u6ca1\u6709\u8865\u5145"  # "nothing to add", what 1.6 and earlier look for
-        quiet = "from breglib.mailbox import pull, conversations; from breglib.config import load_config; pull(); print([(i['quiet'], i['reply']) for i in conversations(load_config())[0]], conversations(load_config())[1])"
+        quiet = """
+from breglib.mailbox import pull, conversations
+from breglib.config import load_config
+pull()
+rows, unread = conversations(load_config())
+print([(row["quiet"], row["reply"]) for row in rows], unread)
+"""
         for i, (version, said) in enumerate(
             (("1.7.0", "Nothing to add."), ("1.10.2", "Nothing to add."), ("1.6.1", old), ("", old))
         ):
             text = '---\nkind: "after"\nsent_at: "%s"\nbreg: "%s"\n---\n\n(dull) %s'
             name = "r/bob/20990101-00000%d_turn.md" % i
-            files = {name: text % (time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), version, LONG_PROMPT)}
             path = os.path.join(self.ann.box, name)
-            self.ann.python(self.DELIVER)
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            for body in files.values():  # by hand: publishing would stamp it with our own version
-                with open(path, "w") as file:
-                    file.write(body)
+            # Write an older peer's exact header without going through our own sender.
+            with open(path, "w") as file:
+                file.write(text % (time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), version, LONG_PROMPT))
             git = ["git", "-C", self.ann.box]
             subprocess.run([*git, "add", "-A"], check=True)
             subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
@@ -1486,11 +3229,14 @@ class BregTest(unittest.TestCase):
             self.prompt(self.ann, text)
             payload = {"session_id": "s1", "last_assistant_message": "Re: " + text[:6], "transcript_path": transcript}
             self.ann.run("hook-stop-send", payload=payload)
-            time.sleep(1)  # filenames have one-second resolution
         names = self.ann.files("r/bob")
         self.assertEqual(len(names), 2, names)
-        self.assertNotIn("internal note", self.ann.read("r/bob"))
-        self.assertIn("I typed this", self.ann.read("r/bob"))
+        # Same-second suffixes need not sort in delivery order. Check both copies of the typed prompt.
+        for name in names:
+            with open(os.path.join(self.ann.box, "r/bob", name), encoding="utf-8") as file:
+                shared = file.read()
+            self.assertNotIn("internal note", shared)
+            self.assertIn("I typed this", shared)
 
     def test_time_limits_hold_when_the_agent_is_behind_a_launcher(self):
         launcher = os.path.join(self.bob.home, "launcher")
@@ -1541,6 +3287,50 @@ class BregTest(unittest.TestCase):
     def log(self, side):
         with open(os.path.join(side.home, "run", "breg.log"), encoding="utf-8") as file:
             return file.read()
+
+    def test_a_readable_question_reaches_the_answering_agent(self):
+        self.ann.python("""
+from pathlib import Path
+from breglib import responder as r
+from breglib.mailbox import CHANNELS
+path, messages = Path(r.load_config()["box"], "question.md"), []
+path.write_text("Which one?")
+def answer(kind, message, *args):
+    messages.append(message)
+    return "The first", "fixture"
+r.ask_agent = answer
+r.respond(path.name, path, CHANNELS[0])
+assert len(messages) == 1 and "Which one?" in messages[0]
+""")
+
+    def test_a_temporarily_unreadable_question_waits_for_another_try(self):
+        self.ann.run("ask", "Will the exercise finish?")
+        self.bob.python("""
+from breglib import daemon as d, mailbox as m, responder as r
+from unittest.mock import patch
+m.pull()
+c, service = d.load_config(), d.Daemon()
+jobs = m.unanswered(c)
+with patch.object(r, "read_message", return_value=None):
+    service._respond_all(jobs)
+assert jobs and m.unanswered(c) == jobs and not r.today_usage()["answer"]
+r.ask_agent = lambda *args: ("Yes", "fixture")
+service._respond_all(jobs)
+assert not m.unanswered(c) and r.today_usage()["answer"] == 1
+""")
+        self.assertIn("Yes", self.ann.read("a/bob"))
+
+    def test_unreadable_turns_get_no_stale_receipt(self):
+        self.bob.python("""
+from breglib import responder as r, mailbox as m
+from unittest.mock import Mock
+c = r.load_config()
+job = "20000101-000000_old.md", "missing", m.CHANNELS[1]
+r.publish = Mock()
+stale = r.is_stale(c, *job)
+r.skip_stale([job])
+assert not stale and not r.publish.called
+""")
 
     def test_a_long_question_keeps_its_end_and_says_what_was_left_out(self):
         question = (
@@ -1634,10 +3424,82 @@ class BregTest(unittest.TestCase):
         self.assertIn("No comment on this turn: bob's agent isn't signed in", self.ann.read("c/bob"))
         self.assertEqual(self.prompt(self.ann, "OK").stdout, "", "the app shows it; our agent has no use for it")
 
+    def test_waiting_finds_an_answer_already_here(self):
+        answer = self.ann.python("""
+from breglib import mailbox as m
+m._write(m.load_config()["box"] + "/a/bob/ready.md", "ready")
+print(m.wait_for_reply("a", "ready.md", 5))
+""")
+        self.assertEqual(answer, "ready")
+
+    def test_a_wait_in_progress_stops_fetching_on_disconnect(self):
+        output = self.ann.python("""
+from breglib import config as c, mailbox as m
+def disconnect(seconds):
+    c.write_json(c.CONFIG_PATH, dict(c.load_config(), connected=False))
+def pull():
+    print("fetched after disconnect")
+    m._write(c.load_config()["box"] + "/a/bob/late.md", "late")
+m.time.sleep, m.pull = disconnect, pull
+try:
+    print(m.wait_for_reply("a", "late.md", 5))
+except RuntimeError as error:
+    print(error)
+""")
+        self.assertNotIn("fetched", output)
+        self.assertIn("switched off", output)
+
+    def test_a_clock_jump_does_not_expire_a_reply_wait(self):
+        result = self.ann.python("""
+from breglib import mailbox as m
+m._write(m.load_config()["box"] + "/a/bob/ready.md", "ready")
+ticks = iter((100, 7200))
+m.time.time = lambda: next(ticks)
+print(m.wait_for_reply("a", "ready.md", 5))
+""")
+        self.assertEqual(result, "ready")
+
     def test_the_asker_hears_plainly_when_the_mailbox_cannot_be_reached(self):
         remote = os.path.join(self.temp.name, "mailbox.git")
         os.rename(remote, remote + ".moved")
         self.assertIn("has no such repository", self.ann.run("ask", "Hello?").stdout)
+
+    def test_unreadable_settings_cannot_restore_the_connection(self):
+        self.ann.python("from breglib import outbox; outbox.put({'q/bob/old.md': 'waiting'}, 'ask')")
+        self.ann.set(connected=False)
+        for damaged in ("{", "null", "[]"):
+            with self.subTest(damaged):
+                with open(os.path.join(self.ann.home, "config.json"), "w") as file:
+                    file.write(damaged)
+                self.ann.python("""
+from breglib.mailbox import deliver
+try:
+    deliver()
+except RuntimeError:
+    pass
+""")
+                self.assertEqual(self.bob.files("q/bob"), [])
+                self.assertEqual(self.ann.python(self.PENDING), "1")
+        self.ann.set(connected=True)
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.bob.files("q/bob"), ["old.md"])
+
+    def test_finishing_a_reply_offline_cannot_fetch_new_mail(self):
+        self.bob.set(connected=False)
+        self.bob.python("""
+from breglib import mailbox as m
+from breglib.access import permission
+before = dict(m.load_config(), connected=True)
+m.outbox.put({"q/ann/wait.md": "Later"}, "ask")
+git, calls = m.git, []
+def observe(*args, **kwargs):
+    calls.append(args[0])
+    return git(*args, **kwargs)
+m.git = observe
+outcome = m.publish({"a/bob/reply.md": "Reply"}, "answer", permission(before, "connected"))
+assert outcome.state == m.REFUSED and m.outbox.paths() == {"q/ann/wait.md"}
+assert "fetch" not in calls and "push" not in calls, calls
+""")
 
     def test_disconnected_side_sends_nothing(self):
         self.refuse_pushes(True)
@@ -1654,6 +3516,21 @@ class BregTest(unittest.TestCase):
         self.ann.set(connected=True)
         self.ann.python(self.DELIVER)
         self.assertEqual(len(self.bob.files("q/bob")), 1)
+
+    def test_custom_hooks_that_mention_the_entry_point_are_left_alone(self):
+        path = os.path.join(self.ann.home, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(path))
+        mine = {"type": "command", "command": "echo " + ENTRY + " hook-stop"}
+        original = {"hooks": {event: [{"hooks": [mine]}] for event in ("Stop", "UserPromptSubmit")}}
+        with open(path, "w") as file:
+            json.dump(original, file)
+        check = "from breglib.hooks import hooks_installed; print(hooks_installed())"
+        detected = self.ann.python(check)
+        for action in ("install", "remove"):
+            self.assertEqual(self.ann.run("hooks", action).returncode, 0)
+        with open(path) as file:
+            self.assertEqual(json.load(file), original)
+        self.assertEqual(detected, "False")
 
     def test_hooks_keep_other_settings(self):
         path = os.path.join(self.ann.home, ".claude", "settings.json")
@@ -1682,6 +3559,98 @@ class BregTest(unittest.TestCase):
         )
         self.assertEqual((left["model"], left["hooks"]), ("x", {}))
 
+    def test_hooks_follow_the_choice_of_when_to_share(self):
+        path = os.path.join(self.ann.home, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(path))
+        mine = {"model": "x", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}}
+        with open(path, "w") as file:
+            json.dump(mine, file)
+
+        def after(mode):
+            self.ann.set(mode=mode)
+            result = self.ann.run("hooks", "sync")
+            self.assertEqual(result.returncode, 0, result.stdout)
+            with open(path) as file:
+                return result.stdout.strip(), json.load(file)
+
+        self.assertEqual(after("ask"), ("", mine))
+        self.assertFalse(os.path.exists(path + ".bak_breg"), "nothing to change, so nothing is written")
+        for mode in ("before", "after"):
+            said, settings = after(mode)
+            self.assertEqual((said, len(settings["hooks"]["Stop"])), ("installed" if mode == "before" else "", 2))
+        self.assertEqual(after("ask"), ("removed", mine), "no hook of ours is left when nothing is shared")
+
+    def test_only_acknowledge_the_milestones_in_this_push(self):
+        """A second writer need not wait for the box lock to put its row in the outbox."""
+        self.ann.python("""
+from breglib import mailbox as m, outbox
+write = m._write
+def while_writing(path, text):
+    write(path, text)
+    m._write = write
+    outbox.put({m.MILESTONES: "| today | ann | second |"}, "second")
+m._write = while_writing
+m.add_milestone("first")
+m.deliver()
+""")
+        rows = self.bob.read(".")
+        for text in ("first", "second"):
+            self.assertEqual(rows.count(text), 1)
+        self.assertEqual(self.ann.python(self.PENDING), "0")
+
+    def test_dropping_a_summary_keeps_an_allowed_replacement(self):
+        """A page that was published earlier is tracked. Staging a missing file would publish a deletion."""
+        self.ann.python("""
+from breglib import mailbox as m, outbox
+from breglib.access import permission
+from breglib.config import load_config
+page = "daily/2026-12-26_ann.md"
+m.publish({page: "this morning"}, "first")
+outbox.put({page: "automatic"}, "off", permission(load_config(), "connected", "daily.on"))
+outbox.put({page: "by hand"}, "new", permission(load_config(), "connected"))
+m.deliver()
+""")
+        self.assertEqual(self.bob.files("daily"), ["2026-12-26_ann.md"])
+        self.assertEqual(self.bob.read("daily"), "by hand\n")
+        self.assertEqual(self.ann.python(self.PENDING), "0")
+
+    def test_an_answer_can_be_taken_back_until_push_starts(self):
+        outcome = self.ann.python("""
+from breglib import config as c, mailbox as m
+from breglib.access import permission
+git = m.git
+def before_push(*args, **kwargs):
+    result = git(*args, **kwargs)
+    if args[0] in ("commit", "commit-tree"):
+        c.write_json(c.CONFIG_PATH, dict(c.load_config(), accept=False))
+    return result
+m.git = before_push
+allowed = permission(c.load_config(), "connected", "accept")
+print(m.publish({"a/ann/reply.md": "not sent"}, "reply", allowed).state)
+""")
+        self.assertEqual(self.bob.files("a/ann"), [])
+        self.assertEqual(outcome, "refused")
+        self.assertEqual(self.ann.python(self.PENDING), "0")
+
+    def test_a_rejected_answer_is_not_on_the_branch_an_older_version_pushes(self):
+        self.refuse_pushes(True)
+        self.ann.python("""
+from breglib import mailbox as m
+from breglib.access import permission
+from breglib.config import load_config
+allowed = permission(load_config(), "connected", "accept")
+m.publish({"a/ann/reply.md": "unsent"}, "reply", allowed)
+""")
+        self.ann.set(accept=False)
+        self.refuse_pushes(False)
+        # Version 1.6 pulls with rebase and pushes HEAD, without consulting the outbox.
+        git = ["git", "-C", self.ann.box]
+        subprocess.run([*git, "pull", "-q", "--rebase", "origin", "main"], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "another question"], check=True)
+        subprocess.run([*git, "push", "-q", "origin", "HEAD:main"], check=True)
+        self.assertEqual(self.bob.files("a/ann"), [])
+        self.assertEqual(self.ann.python(self.PENDING), "1")
+
     def test_every_milestone_and_summary_arrives(self):
         """They go into files that are there already, unlike everything else."""
         self.ann.run("milestone", "The first one")
@@ -1702,6 +3671,32 @@ class BregTest(unittest.TestCase):
             code = "from breglib.mailbox import publish; print(publish({'daily/2026-12-26_bob.md': %r}, 'x').state)"
             self.assertEqual(self.bob.python(code % page), "sent")
         self.assertIn("this evening", self.ann.read("daily"))
+
+    def test_a_question_shows_up_before_it_is_answered(self):
+        self.ann.run("ask", "Is it here?")
+        self.assertEqual(len(self.bob.files("q/bob")), 1)
+        self.assertEqual(
+            self.bob.python("""
+from breglib import mailbox as m
+c = m.load_config()
+print(len(m.unanswered(c)), len(m.conversations(c)[0]))
+"""),
+            "1 1",
+        )
+
+    def test_brackets_in_the_mailbox_folder_are_part_of_its_name(self):
+        new_box = os.path.join(self.bob.home, "mail [one]")
+        os.rename(self.bob.box, new_box)
+        self.bob.set(box=new_box)
+        self.ann.run("ask", "Is this visible?")
+        self.bob.python("""
+from pathlib import Path
+from breglib import mailbox as m
+c = m.load_config()
+m.pull()
+assert len(list(Path(c["box"], "q/bob").iterdir())) == 1
+assert len(m.unanswered(c)) == len(m.conversations(c)[0]) == 1
+""")
 
     def test_milestone_and_unread(self):
         self.ann.run("milestone", "The first version works")
