@@ -36,7 +36,8 @@ Messages don't get lost:
 - A network that hangs no longer freezes the app.
 - When many comments arrive at once, those that don't fit reach your agent with your next message. They used to be cut off.
 - An update that fails halfway, for example because the disk is full, puts the previous version back.
-- If this repository is ever replaced by a new one at the same address, updates carry on by themselves.
+- Only what continues the version you have is offered or installed as an update. Before, a repository that was behind could put an old version over a newer one.
+- If this repository is ever replaced by a new one at the same address, BREG says so, and one command switches over.
 - When the mailbox can't be reached, BREG says why in plain words over https too, not just over SSH, and when macOS keeps it out of the local network it says where to allow it.
 
 And:

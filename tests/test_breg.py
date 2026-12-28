@@ -2691,8 +2691,63 @@ print(local.read_text())
                 self.assertIn("wasn't merged", result)
                 self.assertTrue(result.endswith("my own edit"))
 
-    def test_updates_follow_a_repository_that_started_over(self):
-        """Same address, new history: that must not cut off everybody who has BREG installed."""
+    def test_only_what_continues_the_running_version_is_an_update(self):
+        """The server can be behind the version that runs here, or hold another history altogether. Taking whatever it
+        has would put an old version over a newer one."""
+        root = os.path.realpath(self.temp.name)
+        origin, source = os.path.join(root, "origin"), os.path.join(self.ann.home, "src")
+        identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+
+        def git(folder, *args):
+            return subprocess.check_output(["git", "-C", folder, *identity, *args], text=True).strip()
+
+        def commit(folder, text):
+            git(folder, "commit", "-q", "--allow-empty", "-m", text)
+            return git(folder, "rev-parse", "HEAD")
+
+        subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
+        published = commit(origin, "old one")
+        newer = commit(origin, "newer one")
+        git(origin, "reset", "-q", "--hard", published)
+        subprocess.run(["git", "clone", "-q", origin, source], check=True)
+        git(source, "fetch", "-q", origin, newer)  # known here, though the server's branch doesn't have it
+        fork = commit(origin, "went another way")
+        os.makedirs(os.path.join(self.ann.home, "core"))
+        code = """
+from types import SimpleNamespace
+from unittest.mock import Mock
+from breglib import daemon as d, updates as u
+u.subprocess = SimpleNamespace(Popen=Mock(), DEVNULL=None, STDOUT=None)
+print(u.check_updates(), u.update_status().get("apart", False))
+d.is_installing = lambda: False
+service = d.Daemon()
+service._do_chore = lambda kind, target, *args: target(*args)
+service._keep_up_to_date(dict(d.load_config(), update="auto"))
+print(u.apply_updates())
+print(u.subprocess.Popen.call_count)
+"""
+        refused = "The source repository doesn't continue the version that runs here"
+        cases = (
+            ("continues it", published, fork, "['went another way']", "False", 1),
+            ("never seen there", "f" * 40, fork, "[]", "True", 0),
+            ("went another way", newer, fork, "[]", "True", 0),
+            ("is behind", newer, published, "[]", "False", 0),
+        )
+        for case, running, served, news, apart, installs in cases:
+            with self.subTest(case):
+                git(source, "reset", "-q", "--hard", published)
+                git(origin, "reset", "-q", "--hard", served)
+                with open(os.path.join(self.ann.home, "core", "revision.json"), "w") as file:
+                    json.dump(running, file)
+                offered, said, started = self.ann.python(code).splitlines()
+                self.assertEqual((offered, started != "0"), (news + " " + apart, bool(installs)))
+                if not installs:
+                    self.assertIn(refused if apart == "True" else "Up to date", said)
+                    self.assertEqual(git(source, "rev-parse", "HEAD"), published, "nothing was switched")
+
+    def test_updates_follow_a_repository_that_started_over_when_asked_to(self):
+        """Same address, new history: that must not cut off everybody who has BREG installed. But only the owner can
+        tell a new start from an old copy, so it takes a command of its own."""
         root = os.path.realpath(self.temp.name)
         origin, source = os.path.join(root, "origin"), os.path.join(self.ann.home, "src")
 
@@ -2710,25 +2765,29 @@ print(local.read_text())
             subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
             commit(origin, "version.txt", text)
 
-        def update():
+        def update(switch=True):
             """Everything but running the installer."""
             code = (
                 "from types import SimpleNamespace\nfrom breglib import updates\n"
                 "updates.subprocess = SimpleNamespace(Popen=lambda *a, **k: None, DEVNULL=None, STDOUT=None)\n"
-                "print(updates.apply_updates())"
+                "print(updates.apply_updates(switch=%s))" % switch
             )
+            said = self.ann.python(code)
             with open(os.path.join(source, "version.txt")) as file:
-                return self.ann.python(code), file.read()
+                return said, file.read()
 
         start_over("one")
         subprocess.run(["git", "clone", "-q", origin, source], check=True)
         start_over("two")
+        said, version = update(switch=False)
+        self.assertIn("breg.py update switch", said)
+        self.assertEqual(version, "one", "not without asking")
         self.assertEqual((update()[0], update()), ("Installing", ("Up to date", "two")))
         kept = ["git", "-C", source, "show", "before-the-new-history:version.txt"]
         self.assertEqual(subprocess.run(kept, capture_output=True, text=True).stdout, "one")
 
         commit(origin, "version.txt", "three")
-        self.assertEqual((update()[0], update()[1]), ("Installing", "three"), "and goes on as usual from there")
+        self.assertEqual(update(switch=False), ("Installing", "three"), "and goes on as usual from there")
 
         start_over("four")
         with open(os.path.join(source, "mine.txt"), "w") as file:

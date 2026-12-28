@@ -160,6 +160,9 @@ final class Store: ObservableObject {
     var news: [String] { update["news"] as? [String] ?? [] }
     var updateStatus: String {
         if !news.isEmpty { return news.prefix(3).joined(separator: "\n") }
+        if (update["apart"] as? NSNumber)?.boolValue ?? false {
+            return t("The source repository doesn't continue the version that runs here, so it isn't offered as an update. To switch to it anyway, run python3 ~/.breg/core/breg.py update switch")
+        }
         if let failed = update["failed"] as? String {
             return t("\(failed) didn't start, so the previous version was restored")
         }

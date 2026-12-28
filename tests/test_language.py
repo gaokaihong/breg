@@ -70,9 +70,9 @@ def _literal(source, at):
 def from_the_daemon():
     """Sentences the daemon hands to the app, or BREG writes to the other side in place of an agent."""
     code = (
-        "import breg\nfrom breglib import daemon, mailbox, responder as r\n"
+        "import breg\nfrom breglib import daemon, mailbox, updates, responder as r\n"
         "me = {'me_name': '{me}'}\n"
-        "said = [meaning for _, meaning in mailbox.NO_CONNECTION] + [mailbox.NOT_PLAIN, mailbox.NOTHING_TO_ADD, daemon.STILL_RUNNING, breg.KEPT]\n"
+        "said = [meaning for _, meaning in mailbox.NO_CONNECTION] + [mailbox.NOT_PLAIN, updates.NOT_A_CONTINUATION, mailbox.NOTHING_TO_ADD, daemon.STILL_RUNNING, breg.KEPT]\n"
         "said += [r.LIMIT_REACHED, r.NOTHING_OPEN, r.SEEN_TOO_LATE]\n"
         "said += [r._failure_note(why, kind, me) for why in r.FAILED for kind in ('answer', 'reflect')]\n"
         "print('\\0'.join(said))"

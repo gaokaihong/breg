@@ -236,6 +236,7 @@
 /* Updates (core/breglib/updates.py) */
 "The source on this computer has been changed, so the update wasn't merged" = "本机改过源码，没有自动合并";
 "Couldn't check local changes, so the update wasn't merged" = "无法确认本机有没有改动，没有合并更新";
+"The source repository doesn't continue the version that runs here, so it isn't offered as an update. To switch to it anyway, run python3 ~/.breg/core/breg.py update switch" = "源码仓库不是从这里在用的版本接着来的，所以不当作更新。要换过去，请运行 python3 ~/.breg/core/breg.py update switch";
 "Installing" = "正在安装";
 
 /* What BREG writes in place of an agent; %@ is the name of whoever's agent it is (core/breglib/responder.py) */

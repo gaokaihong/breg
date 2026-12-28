@@ -172,6 +172,8 @@ Conversations in the cloud, or on another machine over SSH, can't be shared: the
 
 **New versions** in settings has three positions. **Tell me** is the default. **Install** does it when no reply is being written, and goes back to the previous version if something goes wrong or the new one doesn't start within 20 seconds. It means trusting whoever can push to the source repository.
 
+Only what continues the version you have counts as an update. If the repository has a different history, settings say so and nothing is installed. To take what it has anyway, run `python3 ~/.breg/core/breg.py update switch`.
+
 ## 5. What is kept, and where
 
 Questions, answers, shared turns and comments are Markdown files in the mailbox. Each starts with a record that people can read and programs can parse. Daily summaries are plain pages, and milestones are rows in one table.

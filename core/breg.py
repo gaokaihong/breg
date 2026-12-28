@@ -7,6 +7,7 @@ breg.py daily                      send a daily summary right now
 breg.py seen                       mark all replies as read
 breg.py hooks install|remove       add or remove the agent hooks
 breg.py update check|apply         check for and install a new version
+breg.py update switch              the same, even if it doesn't continue the version that runs here
 breg.py serve                      run the daemon (started by launchd)
 """
 
@@ -113,10 +114,15 @@ def main(args):
         from breglib.hooks import change_hooks
 
         change_hooks(install=args[1] == "install")
-    elif command == "update" and len(args) == 2 and args[1] in ("check", "apply"):
-        from breglib.updates import apply_updates, check_updates
+    elif command == "update" and len(args) == 2 and args[1] in ("check", "apply", "switch"):
+        from breglib.updates import NOT_A_CONTINUATION, apply_updates, check_updates, update_status
 
-        print("\n".join(check_updates()) if args[1] == "check" else apply_updates())
+        if args[1] != "check":
+            print(apply_updates(switch=args[1] == "switch"))
+        else:
+            print("\n".join(check_updates()))
+            if update_status().get("apart"):  # or the app would take silence for "up to date"
+                raise RuntimeError(NOT_A_CONTINUATION)
     else:
         print(__doc__)
         return 1
