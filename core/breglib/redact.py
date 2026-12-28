@@ -8,6 +8,7 @@ HIDDEN = "[redacted]"
 # Keep the label, and match the full token alphabet including padding (RFC 6750 section 2.1).
 BEARER = re.compile(r"(Bearer\s+)([A-Za-z0-9._~+/=\-]{16,})", re.I | re.ASCII)
 
+LONG_HEX = re.compile(r"\b[0-9a-f]{40,}\b")  # long hex strings are usually keys
 PATTERNS = [
     re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),
     re.compile(r"\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}"),
@@ -25,7 +26,7 @@ PATTERNS = [
     re.compile(r"\bLTAI[0-9A-Za-z]{12,}\b"),  # Alibaba Cloud
     re.compile(r"\bAKID[0-9A-Za-z]{32}\b"),  # Tencent Cloud
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
-    re.compile(r"\b[0-9a-f]{40,}\b"),  # long hex strings are usually keys
+    LONG_HEX,
 ]
 PASSWORD_IN_ADDRESS = re.compile(r"(://[^\s:/@]+:)[^\s/@]{3,}(?=@)")  # https://user:password@host
 
@@ -39,6 +40,14 @@ IN_KEY_FILES = [
     re.compile(r"^([A-Za-z0-9+/=]{40,})$", re.M),  # one line of a private key
 ]
 CHARS_PER_BATCH = 1_000_000
+
+# Which rule fired, in words for whoever wrote the message, see findings()
+KEY_SHAPE = "the shape of a key"
+HEX_DIGITS = "a long string of hex digits"
+IN_AN_ADDRESS = "a password inside an address"
+FROM_A_KEY_FILE = "a value from one of your owner's key files"
+ON_THE_LIST = "a phrase from your owner's list"
+BLANKED = "something BREG blanks in what goes out"
 
 
 def _secrets_in(paths, patterns):
@@ -78,3 +87,43 @@ def redact(text, config, before=()):
     for pattern in PATTERNS:
         text = pattern.sub(HIDDEN, text)
     return PASSWORD_IN_ADDRESS.sub(r"\g<1>" + HIDDEN, text)
+
+
+def findings(text, config, never=()):
+    """Where redact() would change this text, and where a phrase from `never` is, in any letter case. Changes nothing.
+    Returns [(line number, that line with the find masked, which rule fired)], empty when the text can go as it is.
+
+    For a message whose writer is right there to fix it. Such a message is refused whole: one that went out with holes
+    in it would mislead its reader. It must refuse whatever redact() takes out, or talk would be held to a lower
+    standard than an answer.
+    """
+    spans = [(match.start(2), match.end(2), KEY_SHAPE) for match in BEARER.finditer(text)]
+    for secret in known_secrets(config):
+        spans += [(*match.span(), FROM_A_KEY_FILE) for match in re.finditer(re.escape(secret), text) if secret]
+    for pattern in PATTERNS:
+        rule = HEX_DIGITS if pattern is LONG_HEX else KEY_SHAPE
+        spans += [(*match.span(), rule) for match in pattern.finditer(text)]
+    spans += [(match.end(1), match.end(), IN_AN_ADDRESS) for match in PASSWORD_IN_ADDRESS.finditer(text)]
+    for phrase in filter(None, (phrase.strip() for phrase in never)):
+        spans += [(*match.span(), ON_THE_LIST) for match in re.finditer(re.escape(phrase), text, re.I)]
+    spans.sort()
+    # A find can run over several lines. Keep the line breaks, so that every line keeps its number
+    masked, at = [], 0
+    for start, end, _ in spans:
+        if end > at:
+            start = max(start, at)
+            masked += [text[at:start], HIDDEN, "\n" * text.count("\n", start, end)]
+            at = end
+    lines = "".join([*masked, text[at:]]).split("\n")
+    found = []
+    for start, _, rule in spans:
+        number = text.count("\n", 0, start)
+        if (number + 1, lines[number], rule) not in found:
+            found.append((number + 1, lines[number], rule))
+    redacted = redact(text, config)
+    if redacted != text and all(rule == ON_THE_LIST for _, _, rule in found):
+        # The rules above have fallen behind redact(). Still refuse, and show the line as it would have gone out
+        after = redacted.split("\n")
+        number = next((i for i, (old, new) in enumerate(zip(text.split("\n"), after)) if old != new), 0)
+        found.append((number + 1, after[number], BLANKED))
+    return found

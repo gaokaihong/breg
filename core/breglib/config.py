@@ -38,6 +38,8 @@ DEFAULTS = {
     "sessions": [],  # conversations switched on one by one, in an open folder that doesn't share the others
     "muted": [],  # conversations switched off one by one: not shared, not searchable
     "inject": True,  # feed incoming comments to our own agent too
+    "talk": False,  # the line between the two owners' own agents, see talk.py; the owner switches it on
+    "talk_never": [],  # words and phrases that must never be said on that line; a message that has one is refused
     "interval": {"value": 5, "unit": "s"},  # mailbox polling interval
     "expire": {"on": True, "value": 24, "unit": "h"},  # skip shared turns older than this; h, d or w
     "recall": {"on": True, "turns": 3, "value": 24, "unit": "h"},  # pick up where the last few exchanges left off
