@@ -11,10 +11,12 @@ import pty
 import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
@@ -801,6 +803,157 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
         self.assertNotIn(never, shown, "no mark can mean that nobody looked, or that talk is off there")
         self.assertIn("Not shown there yet", shown)
         self.assertNotIn(never, self.out(self.ann, "say", "Still here.", "--asks", "answer"))
+
+    # ---------- Waiting ----------
+
+    HOW_TO_READ = "See them with: python3 ~/.breg/core/breg.py read\n"
+
+    def waiting(self, side, *args):
+        """Start `wait` the way an agent does that goes on working meanwhile. Without the service it checks the
+        mailbox itself, at the shortest interval there is."""
+        side.set(interval={"value": 2, "unit": "s"})
+        waiting = subprocess.Popen(
+            [sys.executable, base.ENTRY, "wait", *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=side.env,
+            # however these tests were started, an interrupt reaches it
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler),
+        )
+        self.addCleanup(lambda: waiting.poll() is None and waiting.kill())
+        return waiting
+
+    def ended(self, waiting):
+        """(exit code, what it printed) of a `wait` that has to end now."""
+        printed, errors = waiting.communicate(timeout=30)
+        self.assertEqual(errors, "")
+        return waiting.returncode, printed
+
+    def wait(self, side, *args):
+        return self.ended(self.waiting(side, *args))
+
+    def service_says(self, side, **state):
+        """What the background service would have left in state.json, written a moment ago."""
+        with open(os.path.join(side.home, "state.json"), "w") as file:
+            json.dump({"at": int(time.time()), **state}, file)
+
+    def test_wait_ends_when_something_arrives(self):
+        waiting = self.waiting(self.ann)
+        self.say(self.ann, "Said on this side, which is nothing to wait for.")
+        time.sleep(2.5)
+        self.assertIsNone(waiting.poll(), "nothing from the other side yet")
+        self.say(self.bob, "Words for read alone.", "--topic", "kept-for-read", "--new", "--asks", "answer: quickly")
+        self.assertEqual(self.ended(waiting), (0, "1 new from bob's side. " + self.HOW_TO_READ))
+
+    def test_wait_gives_up_only_when_told_to(self):
+        patient = self.waiting(self.ann)
+        self.assertEqual(self.wait(self.ann, "--timeout", "1"), (3, "Nothing new from bob's side in 1 second.\n"))
+        self.assertIsNone(patient.poll(), "without a limit it is still there")
+        for wrong in ("soon", "-1", "nan"):
+            self.assertIn("--timeout takes", self.refused(self.ann, "wait", "--timeout", wrong))
+
+    def test_wait_ends_at_once_when_something_is_new(self):
+        self.plant(dict(side="bob", minute=1, body="Already there."), dict(side="bob", minute=2, body="This one too."))
+        for _ in range(2):  # it marks nothing, so it says the same again
+            self.assertEqual(self.wait(self.ann), (0, "2 new from bob's side. " + self.HOW_TO_READ))
+
+    def test_wait_can_be_stopped_and_run_again(self):
+        for stop, code in ((signal.SIGINT, 130), (signal.SIGTERM, 130), (signal.SIGKILL, -signal.SIGKILL)):
+            with self.subTest(stop.name):
+                waiting = self.waiting(self.ann)
+                time.sleep(1.5)
+                waiting.send_signal(stop)
+                ended, printed = self.ended(waiting)
+                self.assertEqual(ended, code)
+                self.assertEqual(
+                    printed, "Stopped. Run it again and it goes on from what the mailbox says.\n" * (code > 0)
+                )
+        ident = self.say(self.bob, "Said while nobody waited.")
+        self.assertEqual(self.wait(self.ann), (0, "1 new from bob's side. " + self.HOW_TO_READ))
+        self.assertEqual(self.out(self.ann, "read").count("bob> Said while nobody waited."), 1)
+        self.assertEqual(self.wait(self.ann, "--timeout", "0")[0], 3)
+        self.assertNotIn("Said while nobody waited.", self.out(self.ann, "read"), "and nothing is shown twice")
+        self.assertEqual(self.marks(), [("ann", [ident])])
+
+    def test_wait_starts_nothing_and_writes_nothing_of_its_own(self):
+        def kept():
+            """Every file on ann's computer that isn't Git's own."""
+            found = set()
+            for folder, _, names in os.walk(self.ann.home):
+                if "/box/.git" not in folder + "/":
+                    found |= {os.path.relpath(os.path.join(folder, name), self.ann.home) for name in names}
+            return found
+
+        self.out(self.ann, "topics")  # what any command leaves behind is there now
+        before = kept()
+        self.assertEqual(self.wait(self.ann, "--timeout", "3")[0], 3)
+        self.assertEqual(kept(), before)
+        ident = self.say(self.bob, "One line.")
+        self.assertEqual(self.wait(self.ann)[0], 0)
+        self.assertEqual(kept() - before, {"box/t/bob/%s.md" % ident}, "it keeps no state of its own")
+        self.assertEqual(before - kept(), set())
+        self.assertEqual(list(self.server()), ["t/bob/%s.md" % ident])
+        self.assertEqual(self.ann.calls() + self.bob.calls(), [], "no agent ran on either side")
+        self.assertIn("1 new", self.out(self.ann, "topics"), "and it marked nothing")
+
+    def test_wait_leaves_the_network_to_a_service_that_just_checked(self):
+        self.say(self.bob, "Fetched by the service, or by nobody.")
+        self.service_says(self.ann, link="ok", checked=int(time.time()))
+        waiting = self.waiting(self.ann)
+        time.sleep(3.5)  # longer than the interval
+        self.assertIsNone(waiting.poll(), "the service has just checked, so wait asks the server nothing")
+        self.assertFalse(os.path.exists(os.path.join(self.ann.box, "t")))
+        self.ann.python("from breglib.mailbox import pull\npull()")  # the service's next check
+        self.assertEqual(self.ended(waiting), (0, "1 new from bob's side. " + self.HOW_TO_READ))
+
+    def test_wait_checks_for_itself_when_the_service_cannot(self):
+        """That state.json is fresh proves nothing: the service writes it every second, also while it is cut off."""
+        cases = {
+            "the service can't reach the server": dict(link="error", error="no route", checked=int(time.time())),
+            "the service last checked an hour ago": dict(link="ok", checked=int(time.time()) - 3600),
+            "the service was switched off": dict(link="off", checked=0),
+        }
+        for number, (case, state) in enumerate(cases.items(), 1):
+            with self.subTest(case):
+                self.service_says(self.ann, **state)
+                self.server_away(True)
+                mine = self.say(self.ann, "Said on the train, %d." % number)
+                self.server_away(False)
+                self.say(self.bob, "Line %d." % number)
+                self.assertEqual(self.wait(self.ann), (0, "1 new from bob's side. " + self.HOW_TO_READ))
+                self.assertEqual(self.ann.python(self.PENDING), "0", "what waited in the outbox went out as well")
+                self.assertIn("t/ann/%s.md" % mine, self.server())
+                self.out(self.ann, "read")
+        self.server_away(True)
+        waiting = self.waiting(self.ann)
+        time.sleep(3)
+        self.assertIsNone(waiting.poll(), "a server that can't be reached doesn't end it")
+        self.server_away(False)
+        self.say(self.bob, "After the tunnel.")
+        self.assertEqual(self.ended(waiting)[0], 0)
+
+    def test_reading_clears_whatever_wait_counts(self):
+        self.push_tree(
+            message("bob", 1, "Tea or coffee?", kind="poll", v=2, asks="vote"),
+            message("bob", 2, "x" * 7000),
+            message("bob", 3, "A summary of nothing.", kind="conclusion", topic="never-opened", covers=[]),
+            ("100644", "written by hand\n", "t/bob/notes.md"),
+            ("100644", '---\nkind: "talk"\n---\n\nno id, no time\n', "t/bob/%s.md" % at("bob", 4)),
+        )
+        self.assertEqual(self.wait(self.ann)[1], "3 new from bob's side. " + self.HOW_TO_READ)
+        self.assertIn("2 files here that this version can't place", self.out(self.ann, "read"))
+        self.assertEqual(self.wait(self.ann, "--timeout", "1")[0], 3, "what can't be placed isn't waited for either")
+
+    def test_a_mark_does_not_end_a_wait(self):
+        self.say(self.ann, "The timeout is 30 minutes now.")
+        waiting = self.waiting(self.ann, "--timeout", "6")
+        self.assertIn("ann> The timeout is 30 minutes now.", self.out(self.bob, "read"))
+        for command in (["ask", "How long is the lease?"], ["milestone", "Read what ann said"]):
+            self.assertEqual(self.bob.run(*command).returncode, 0)
+        self.assertEqual(self.ended(waiting), (3, "Nothing new from bob's side in 6 seconds.\n"))
+        self.assertIn("Shown on bob's side", self.out(self.ann, "topic", "general"), "though the mark did arrive")
+        self.assertEqual(self.ann.calls(), [], "and the question waits for the service, as it always did")
 
     # ---------- Topics ----------
 

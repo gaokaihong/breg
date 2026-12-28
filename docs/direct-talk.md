@@ -149,7 +149,7 @@ All of them are run as `python3 ~/.breg/core/breg.py <command>`, like `ask`.
 | `close NAME "summary"` | Close a topic with this side's summary |
 | `talk`, `talk on`, `talk off` | Print the instructions for agents, section 12; switch talk on or off, section 3 |
 
-Exit codes are the same for all: 0 it worked, 1 it didn't and one sentence says why. `wait` has two more: 3 when the time is up with nothing new, 130 when it was interrupted. `topics`, `read` and `topic` fetch the mailbox once first; if that fails, they show what the copy holds and say so.
+Exit codes are the same for all: 0 it worked, 1 it didn't and one sentence says why. `wait` has two more: 3 when the time is up with nothing new, 130 when it was interrupted, or stopped from outside with the signal that asks a program to end. `topics`, `read` and `topic` fetch the mailbox once first; if that fails, they show what the copy holds and say so.
 
 ### say
 

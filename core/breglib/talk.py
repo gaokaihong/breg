@@ -24,6 +24,7 @@ What has to keep holding:
 import json
 import os
 import re
+import signal
 import sys
 import time
 import unicodedata
@@ -33,8 +34,8 @@ from datetime import datetime
 
 from breglib import outbox
 from breglib.access import Permission, permission
-from breglib.config import CONFIG_PATH, FileLock, load_config, read_json, write_json
-from breglib.mailbox import REFUSED, WAITING, publish, pull, read_message, visible_text
+from breglib.config import CONFIG_PATH, STATE_PATH, FileLock, check_interval, load_config, read_json, write_json
+from breglib.mailbox import REFUSED, WAITING, deliver, git, publish, pull, read_message, remote_refs, visible_text
 from breglib.record import now, split_record, with_record
 from breglib.redact import HEX_DIGITS, findings
 
@@ -464,15 +465,21 @@ def run(command, args):
     """One of the commands of talk. Returns the exit code; an expected failure is raised, and says why."""
     if command == "talk" and args in (["on"], ["off"]):
         return _switch(args == ["on"])
+    config = _switched_on()
+    commands = {"say": say, "topics": topics, "read": read, "wait": wait, "topic": topic, "close": close}
+    if command not in commands or (command in ("say", "topic", "close") and not args):
+        raise RuntimeError("That isn't how %s is used. See: %s talk" % (command, COMMAND))
+    return commands[command](config, args)
+
+
+def _switched_on():
+    """The settings, if this side has both the connection and talk switched on."""
     config = load_config()
     if not config["connected"]:
         raise RuntimeError("BREG is switched off. Turn the connection on first")
     if not config["talk"]:
         raise RuntimeError(OFF)  # and not how to switch it on: an agent reads this too, and it isn't its decision
-    commands = {"say": say, "topics": topics, "read": read, "topic": topic, "close": close}
-    if command not in commands or (command in ("say", "topic", "close") and not args):
-        raise RuntimeError("That isn't how %s is used. See: %s talk" % (command, COMMAND))
-    return commands[command](config, args)
+    return config
 
 
 def _switch(on):
@@ -800,6 +807,83 @@ def read(config, args):
             )
         _written(["", *last])
     return 0
+
+
+def _service_checks(config):
+    """Whether the background service has just checked the mailbox, so that a look at the copy is enough. That
+    state.json is fresh proves nothing: the service writes it every second, also while it can't reach the server."""
+    state = read_json(STATE_PATH, None)
+    checked = state.get("checked") if isinstance(state, dict) and state.get("link") == "ok" else None
+    return isinstance(checked, (int, float)) and abs(time.time() - checked) <= max(3 * check_interval(config), 30)
+
+
+def _look(config, first):
+    """What the service does at every interval, for a `wait` that runs without it: ask the server for the branch's
+    hash, fetch when that changed, and send what is waiting in the outbox."""
+    ours = git("rev-parse", "--verify", "HEAD", check=False)
+    if first or ours.returncode or remote_refs(config["peer"]).get("refs/heads/main") != ours.stdout.strip():
+        pull()
+    if outbox.paths():
+        deliver()
+
+
+def _listing(config):
+    """The names, sizes and times of what is under t/, and what waits in the outbox, without opening a message:
+    what `wait` compares from one second to the next. None when that can't be told."""
+    root, found = os.path.join(config["box"], "t"), sorted(outbox.paths())
+    if os.path.islink(root):
+        return None
+    try:
+        for folder, _, names in os.walk(root):
+            for name in names:
+                about = os.lstat(os.path.join(folder, name))
+                found.append((folder, name, about.st_mtime_ns, about.st_size))
+    except OSError:  # a file went away while the copy was being brought up to date
+        return None
+    return found
+
+
+def _stop(*_):
+    raise KeyboardInterrupt
+
+
+def wait(config, args):
+    """Block until the other side has said something new, without a model. It starts nothing and keeps nothing of
+    its own, so it can be stopped at any moment and run again."""
+    limit = _options("wait", args, values=("--timeout",)).get("--timeout")
+    if limit:
+        try:
+            limit = float(limit[-1])
+        except ValueError:
+            limit = -1
+        if not 0 <= limit < float("inf"):
+            raise RuntimeError("--timeout takes a number of seconds, 0 or more.")
+    if signal.getsignal(signal.SIGTERM) is signal.SIG_DFL:
+        signal.signal(signal.SIGTERM, _stop)  # stopped from outside, it lets go of the mailbox first, as on Ctrl-C
+    started, looked, listing, state = time.monotonic(), None, None, None
+    try:
+        while True:
+            config = _switched_on()
+            if not _service_checks(config) and (looked is None or time.monotonic() - looked >= check_interval(config)):
+                try:
+                    _look(config, first=looked is None)
+                except RuntimeError:
+                    pass  # the network comes and goes, and the next interval tries again
+                looked = time.monotonic()
+            there = _listing(config)
+            if state is None or there is None or there != listing:
+                listing, state = there, Talk(config)
+            new, waited = len(state.new()), time.monotonic() - started
+            if new:
+                print("%d new from %s. See them with: %s read" % (new, state.them, COMMAND))
+                return 0
+            if limit is not None and waited >= limit:
+                print("Nothing new from %s in %g second%s." % (state.them, limit, "" if limit == 1 else "s"))
+                return 3
+            time.sleep(1 if limit is None else min(1, limit - waited))
+    except KeyboardInterrupt:
+        print("Stopped. Run it again and it goes on from what the mailbox says.")
+        return 130
 
 
 def topic(config, args):
