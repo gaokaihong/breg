@@ -105,7 +105,9 @@ def describe_sessions(config, rows):
     for row in rows:
         item = _governing_item(roots, row["cwd"]) if row["cwd"] else None
         row["place"] = item["path"] if item else ""
-        row["shared"] = _shared(config, row["id"], item)
+        # It may be somewhere else by now, and that place has a say too, see hooks._share_permission
+        now = _governing_item(roots, row["last"]) if row.get("last") else item
+        row["shared"] = all(_shared(config, row["id"], place) for place in (item, now))
     return rows
 
 
@@ -182,8 +184,8 @@ class Permission:
                 return False
             stands = all(_is_on(now, name) for name in self._switches) and _still_covers(_opened(now), self._opened)
             if stands and "sharing" in self._opened:
-                mode, session, folder = self._opened["sharing"]
-                stands = now["mode"] == mode and is_conversation_shared(now, session, folder)
+                mode, session, *folders = self._opened["sharing"]
+                stands = now["mode"] == mode and all(is_conversation_shared(now, session, place) for place in folders)
             self._seen, self._allowed = seen, stands
         return self._allowed
 

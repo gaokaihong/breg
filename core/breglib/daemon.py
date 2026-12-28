@@ -9,7 +9,7 @@ from breglib import __version__, keyfiles, outbox, process
 from breglib.access import migrate, real, refresh_repos
 from breglib.agent import available_models, find_binary
 from breglib.config import STATE_PATH, FileLock, check_interval, load_config, log, run_path, write_json
-from breglib.hooks import hooks_installed, recent_sessions
+from breglib.hooks import recent_sessions
 from breglib.mailbox import conversations, deliver, git, pull, push_presence, read_presence, remote_refs, unanswered
 from breglib.places import describe_items, recent_places
 from breglib.responder import is_stale, progress, respond, send_daily_summary, skip_stale, today_usage
@@ -267,7 +267,6 @@ class Daemon:
             "places": self.places,
             "problem": progress["problem"],
             "leftover": STILL_RUNNING if process.still_running() else "",
-            "hooks": hooks_installed(),
             "update": update_status(),
         }
         write_json(STATE_PATH, state)

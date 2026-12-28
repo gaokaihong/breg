@@ -6,6 +6,7 @@ breg.py milestone "one line"       log a milestone
 breg.py daily                      send a daily summary right now
 breg.py seen                       mark all replies as read
 breg.py hooks install|remove       add or remove the agent hooks
+breg.py hooks sync                 the one or the other, depending on whether conversations are shared
 breg.py update check|apply         check for and install a new version
 breg.py update switch              the same, even if it doesn't continue the version that runs here
 breg.py serve                      run the daemon (started by launchd)
@@ -114,6 +115,11 @@ def main(args):
         from breglib.hooks import change_hooks
 
         change_hooks(install=args[1] == "install")
+    elif command == "hooks" and args[1:] == ["sync"]:
+        from breglib.hooks import change_hooks, hooks_installed
+
+        if change_hooks():
+            print("installed" if hooks_installed() else "removed")  # the app says what to do next
     elif command == "update" and len(args) == 2 and args[1] in ("check", "apply", "switch"):
         from breglib.updates import NOT_A_CONTINUATION, apply_updates, check_updates, update_status
 

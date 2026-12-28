@@ -59,7 +59,6 @@ STATE = {
     "used": {"answer": 3, "reflect": 12},
     "threads": THREADS,
     "unread": 1,
-    "hooks": True,
     "models": [{"id": name.lower(), "name": name, "efforts": EFFORTS} for name in ("Opus", "Sonnet", "Haiku")],
     "actual": {"answer": "claude-opus"},
     "sessions": [

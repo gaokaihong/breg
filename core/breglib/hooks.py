@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from breglib.access import describe_sessions, is_conversation_shared, permission
+from breglib.access import describe_sessions, is_conversation_shared, permission, started_in
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
 from breglib.mailbox import SENT, is_quiet, read_message, read_text, send, shorten, visible_text, wait_for_reply
@@ -49,7 +49,7 @@ def on_prompt(payload):
     if not config["connected"]:
         return ""
     title = conversation_title(payload, config["harness"])
-    _remember_session(session, title, prompt, payload.get("cwd") or "")
+    _remember_session(session, title, prompt, payload.get("cwd") or "", _started_in(payload))
     allowed = _share_permission(config, session, payload.get("cwd"))
     if not allowed:
         return ""
@@ -141,12 +141,23 @@ def recent_sessions(config, limit=40):
 
 
 def _share_permission(config, session, folder):
-    """Hooks don't always pass a folder; fall back to the last one seen for this conversation."""
-    folder = folder or read_json(run_path("sessions.json"), {}).get(session, {}).get("cwd")
-    if config["mode"] != "ask" and is_conversation_shared(config, session, folder):
-        # Keep the original folder and mode locally, including while Git is working on the delivery.
-        return permission(config, "connected", sharing=(config["mode"], session, folder))
+    """A conversation belongs to the folder it was started in, as it does for history. An agent changes folders while it
+    works, and that must not turn a private conversation into a shared one. Where it is now has to be shared as well:
+    what is said in a closed folder stays there. Hooks don't always pass a folder; then it's the last one seen."""
+    known = read_json(run_path("sessions.json"), {}).get(session, {})
+    folder = folder or known.get("last") or known.get("cwd")
+    places = [known.get("cwd") or folder, folder]
+    if config["mode"] != "ask" and all(is_conversation_shared(config, session, place) for place in places):
+        # Keep the original folders and mode locally, including while Git is working on the delivery.
+        return permission(config, "connected", sharing=(config["mode"], session, *places))
     return None
+
+
+def _started_in(payload):
+    """Claude Code files a transcript under the folder it was started in. For anything else we go by the first folder we
+    heard of."""
+    path = payload.get("transcript_path")
+    return started_in(os.path.expanduser(path)) if path else None
 
 
 def _worth_sending(prompt):
@@ -201,7 +212,7 @@ def _take_prompt(payload):
         return prompt or ""
 
 
-def _remember_session(session, title, prompt, folder):
+def _remember_session(session, title, prompt, folder, started=None):
     with FileLock("sessions"):
         path, now = run_path("sessions.json"), int(time.time())
         sessions = read_json(path, {})
@@ -209,8 +220,9 @@ def _remember_session(session, title, prompt, folder):
         title = title or known.get("title")
         if not title:  # untitled: use the opening words
             title = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", prompt)).strip()[:40]
-        folder = folder or known.get("cwd", "")  # hooks don't always say
-        sessions[session] = {"id": session, "at": now, "cwd": folder, "title": title}
+        last = folder or known.get("last") or known.get("cwd", "")  # hooks don't always say
+        start = started or known.get("cwd") or last
+        sessions[session] = {"id": session, "at": now, "cwd": start, "last": last, "title": title}
         oldest = now - KEEP_SESSIONS_DAYS * 86400
         write_json(path, {key: item for key, item in sessions.items() if item["at"] > oldest})
 
@@ -283,13 +295,22 @@ def hooks_installed():
     )
 
 
-def change_hooks(install):
+def change_hooks(install=None):
     """Merge our hooks into the agent's config, or take them out. Other hooks and settings are left alone; a
-    backup is written first."""
-    path = _settings_path(load_config())
+    backup is written first. Returns whether there was anything to change.
+
+    Without a choice it goes by the settings: as long as nothing is shared, no hook of ours has any business in there.
+    They're read while we hold the lock, so that of two quick clicks in the app the last one counts."""
+    with FileLock("hooks"):
+        config = load_config()
+        return _change_hooks(_settings_path(config), config["mode"] != "ask" if install is None else install)
+
+
+def _change_hooks(path, install):
     settings = read_json(path, None)
     if settings is None and os.path.exists(path):
         raise RuntimeError("Couldn't make sense of %s, so it was left alone" % path)
+    before = json.dumps(settings or {})
     settings = settings or {}
     hooks = settings.setdefault("hooks", {})
     for event in EVENTS:
@@ -307,7 +328,10 @@ def change_hooks(install):
             hooks.pop(event, None)
     if not hooks:
         settings.pop("hooks")
+    if json.dumps(settings) == before:
+        return False
     if os.path.exists(path):
         shutil.copy2(path, path + ".bak_breg")
     write_json(path, settings)
     log("Hooks %s" % ("installed" if install else "removed"))
+    return True

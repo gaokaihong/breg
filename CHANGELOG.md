@@ -22,6 +22,13 @@ The lock is stricter:
 - Past conversations go by the folder they were started in. Before, folders with similar paths could be taken for one another, and so could any two with Chinese names of the same length.
 - More kinds of keys are recognised, in filenames too.
 
+Less is shared without you asking for it:
+
+- Whether a conversation is shared goes by the folder it was started in. Before, it went by the folder the agent was in at that moment, so a private conversation could become a shared one on the way.
+- `--workdir` opens the files in that folder. Sharing conversations there and searching past ones stay off until you switch them on. Installations you already have keep their settings.
+- Back on **Only when I ask**, BREG takes its hooks out of your agent's settings.
+- The installer stops before it changes anything when it can't tell where updates would come from.
+
 The mailbox is trusted less:
 
 - BREG takes only plain files from it. If there is a link or another repository in it, nothing is taken over, the app says so, and once it's gone everything goes on by itself.

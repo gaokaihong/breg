@@ -170,7 +170,6 @@ final class Store: ObservableObject {
         let when = ago(Date(timeIntervalSince1970: at))
         return t("Up to date, checked \(when)")
     }
-    var hooksOn: Bool { (state["hooks"] as? NSNumber)?.boolValue ?? false }
     var threads: [Conversation] {
         (state["threads"] as? [JSON] ?? []).map { d in
             let quiet = (d["quiet"] as? NSNumber)?.boolValue ?? false
@@ -259,14 +258,14 @@ final class Store: ObservableObject {
     }
     func setMode(_ m: String) {
         guard set("mode", m) else { return }
-        if m != "ask" && !hooksOn {
-            run(["hooks", "install"]) { ok, s in
-                self.say(
-                    ok
-                        ? (self.str("harness") == "codex"
-                            ? self.t("Hooks installed. Trust them in Codex under Settings → Hooks, or type /hooks in the CLI")
-                            : self.t("Hooks installed; applies from your next message")) : s)
-            }
+        // Goes by what was just saved: the hooks are only there while something is shared
+        run(["hooks", "sync"]) { ok, s in
+            if !ok { return self.say(s) }
+            if s != "installed" { return }
+            self.say(
+                self.str("harness") == "codex"
+                    ? self.t("Hooks installed. Trust them in Codex under Settings → Hooks, or type /hooks in the CLI")
+                    : self.t("Hooks installed; applies from your next message"))
         }
     }
     func ago(_ d: Date) -> String {

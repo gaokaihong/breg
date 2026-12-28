@@ -532,6 +532,40 @@ print(hooks.on_prompt(%r))
         self.share(LONG_PROMPT)
         self.assertEqual(len(self.ann.files("r/bob")), 1)
 
+    def test_a_conversation_belongs_to_the_folder_it_was_started_in(self):
+        """An agent changes folders while it works. That must not turn a private conversation into a shared one, nor
+        carry a shared one into a folder that is closed."""
+        shared, private = self.ann.item("work"), self.ann.item("private", listen=False)
+        closed = self.ann.item("closed", on=False)
+        self.ann.set(mode="after", access=[shared, private, closed])
+        self.share("OK", session="private", folder=private["path"])
+        self.share(LONG_PROMPT + "from the private one", session="private", folder=shared["path"])
+        self.assertEqual(self.bob.files("r/bob"), [])
+        self.share("OK", session="shared", folder=shared["path"])
+        self.share(LONG_PROMPT + "in the closed folder", session="shared", folder=closed["path"])
+        self.assertEqual(self.bob.files("r/bob"), [])
+        self.share(LONG_PROMPT + "back again", session="shared", folder=shared["path"])
+        self.assertEqual(len(self.bob.files("r/bob")), 1)
+        rows = "from breglib import hooks; c = hooks.load_config(); "
+        rows += "print(sorted((r['id'], r['place'] == %r, r['shared']) for r in hooks.recent_sessions(c)))"
+        self.assertEqual(
+            self.ann.python(rows % shared["path"]), "[('private', False, False), ('shared', True, True)]", "the app too"
+        )
+
+    def test_a_transcript_says_where_an_old_conversation_was_started(self):
+        """The first time we hear of it may be long after it has gone elsewhere."""
+        shared, private = self.ann.item("work"), self.ann.item("private", listen=False)
+        self.ann.set(mode="before", access=[shared, private])
+        slug = re.sub(r"[^A-Za-z0-9]", "-", private["path"])
+        path = os.path.join(self.ann.home, ".claude", "projects", slug, "s1.jsonl")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as file:
+            file.write(json.dumps({"cwd": private["path"]}) + "\n" + json.dumps({"cwd": shared["path"]}) + "\n")
+        code = "from breglib import hooks; hooks.wait_for_reply = lambda *a: None; hooks.on_prompt(%r)"
+        payload = {"session_id": "s1", "cwd": shared["path"], "transcript_path": path, "prompt": LONG_PROMPT}
+        self.ann.python(code % payload)
+        self.assertEqual(self.bob.files("r/bob"), [])
+
     def test_overlapping_turns_stay_paired_and_send_once(self):
         self.ann.set(mode="after")
         for key in ("turn_id", "prompt_id"):
@@ -2848,7 +2882,7 @@ from pathlib import Path
 from breglib import daemon as d, mailbox as m
 from breglib.config import CONFIG_PATH
 c = d.load_config()
-path = Path.home() / "turn.md"
+path = Path(c["box"], "turn.md")
 path.write_text('---\\nsent_at: "2020-01-01T00:00:00+00:00"\\n---\\n\\nTurn')
 jobs = [("One", "a", m.CHANNELS[0]), (path.name, path, m.CHANNELS[1])]
 d.write_json(CONFIG_PATH, dict(c, expire={"on": False}))
@@ -2868,7 +2902,7 @@ from breglib import responder as r, mailbox as m
 from breglib.config import CONFIG_PATH
 from unittest.mock import Mock
 c = r.load_config()
-path = Path.home() / "turn.md"
+path = Path(c["box"], "turn.md")
 path.write_text('---\\nsent_at: "2020-01-01T00:00:00+00:00"\\n---\\n\\nTurn')
 job = (path.name, path, m.CHANNELS[1])
 assert r.is_stale(c, *job)
@@ -2906,7 +2940,7 @@ r.publish.assert_not_called()
 from pathlib import Path
 from breglib import responder as r
 from breglib.mailbox import CHANNELS
-path = Path.home() / "turn.md"
+path = Path(r.load_config()["box"], "turn.md")
 path.write_text('---\\nbreg: "1.6.0"\\n---\\n\\nCheck the dates')
 r.ask_agent = lambda *args: ("All correct.", "fixture")
 r.respond(path.name, path, CHANNELS[1])
@@ -3424,6 +3458,27 @@ assert "fetch" not in calls and "push" not in calls, calls
             left["hooks"].pop("Stop")[1:], [{"hooks": [neighbour]}], "someone may have put theirs with ours"
         )
         self.assertEqual((left["model"], left["hooks"]), ("x", {}))
+
+    def test_hooks_follow_the_choice_of_when_to_share(self):
+        path = os.path.join(self.ann.home, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(path))
+        mine = {"model": "x", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}}
+        with open(path, "w") as file:
+            json.dump(mine, file)
+
+        def after(mode):
+            self.ann.set(mode=mode)
+            result = self.ann.run("hooks", "sync")
+            self.assertEqual(result.returncode, 0, result.stdout)
+            with open(path) as file:
+                return result.stdout.strip(), json.load(file)
+
+        self.assertEqual(after("ask"), ("", mine))
+        self.assertFalse(os.path.exists(path + ".bak_breg"), "nothing to change, so nothing is written")
+        for mode in ("before", "after"):
+            said, settings = after(mode)
+            self.assertEqual((said, len(settings["hooks"]["Stop"])), ("installed" if mode == "before" else "", 2))
+        self.assertEqual(after("ask"), ("removed", mine), "no hook of ours is left when nothing is shared")
 
     def test_only_acknowledge_the_milestones_in_this_push(self):
         """A second writer need not wait for the box lock to put its row in the outbox."""

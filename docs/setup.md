@@ -153,8 +153,8 @@ The more specific choice wins: inside an open folder, a closed one stays closed.
 Three things have to be on. If one is missing, nothing is shared.
 
 1. On the main page, pick **As soon as I send** or **After my agent replies**.
-2. Trust the hooks. Claude Code doesn't need this. In the Codex command line, type `/hooks`; in the Codex app, go to **Settings → Hooks**. Until you do, Codex skips them without a word.
-3. Under **What's open**, the place the conversation is in is on, and so is **Share conversations here**, or at least that one under **Recent conversations**.
+2. Trust the hooks. Claude Code doesn't need this. In the Codex command line, type `/hooks`; in the Codex app, go to **Settings → Hooks**. Until you do, Codex skips them without a word. Back on **Only when I ask**, BREG takes its hooks out again.
+3. Under **What's open**, the place the conversation is in is on, and so is **Share conversations here**, or at least that one under **Recent conversations**. What counts is the folder it was started in. While your agent works in another folder, that one has to be shared as well.
 
 Then just work. If a conversation that was already open doesn't react, open it again. What goes out is what you say and, with **After my agent replies**, your agent's final reply. The steps in between stay here. Very short messages such as "go on", slash commands, scheduled tasks and system messages are not sent, and of a very long message only the beginning and the end.
 
