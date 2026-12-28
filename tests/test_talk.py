@@ -27,6 +27,7 @@ ROOT = os.path.dirname(base.CORE)
 # Put together here, so that scanners don't mistake this file for a leak
 KEY = "ghp_" + "a1" * 15
 COMMIT = "0123456789abcdef" * 2 + "01234567"
+CARD = "4111 1111 " + "1111 1111"  # the number that payment services publish for tests
 OFF = "Talk is switched off on this side. Switching it on is the owner's decision."
 NOTHING_OWED = "Nothing is owed either way."
 ID = re.compile(r"\d{8}T\d{6}Z-(?:ann|bob)")
@@ -149,7 +150,7 @@ class TalkTest(unittest.TestCase):
     FINDINGS += "print(json.dumps(findings(%r, load_config(), %r)))"
 
     def findings(self, side, text, never=()):
-        return [tuple(found) for found in json.loads(side.python(self.FINDINGS % (text, list(never))))]
+        return [tuple(found) for found in json.loads(side.python(self.FINDINGS % (text, never)))]
 
     def test_the_check_finds_what_redaction_would_blank(self):
         """Where, and which rule, and never the value: whoever wrote the message is there to fix it."""
@@ -201,12 +202,100 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
         self.assertEqual(found, [(1, "For the [redacted] account", rule), (2, "[redacted] again", rule)])
         self.assertEqual(self.findings(self.ann, "For the Northwind account"), [], "the list is for talk only")
 
+    def test_a_listed_phrase_is_found_however_its_words_are_set_apart(self):
+        rule, never = (
+            "a phrase from your owner's list",
+            ["Acme Corp", "\u5317\u98ce \u9879\u76ee", "AT&T", "Caf\u00e9 Noir"],
+        )
+        for text, masked in (
+            ("about Acme  Corp today", "about [redacted] today"),
+            ("in acme-corp, see ACME_CORP.", "in [redacted], see [redacted]."),
+            ("the \uff21\uff43\uff4d\uff45\u3000\uff23\uff4f\uff52\uff50 deal", "the [redacted] deal"),
+            ("at Cafe\u0301  noir", "at [redacted]"),
+            ("\u5173\u4e8e\u5317\u98ce\u9879\u76ee\u7684\u8fdb\u5c55", "\u5173\u4e8e[redacted]\u7684\u8fdb\u5c55"),
+            ("\u5317\u98ce-\u9879\u76ee launch", "[redacted] launch"),
+            ("call at&t first", "call [redacted] first"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.findings(self.ann, text, never), [(1, masked, rule)])
+        broken = self.findings(self.ann, "It is Acme\nCorp again", never)
+        self.assertEqual(broken, [(1, "It is [redacted]", rule)], "over a line break, and line 2 is all of the phrase")
+        for text in (
+            "that the pattern is attached at the top",
+            "a cafe, and a film noir",
+            "an acme of corporate prose",
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.findings(self.ann, text, never), [], "other words are not held back")
+
+    def test_a_list_that_is_not_a_list_still_counts(self):
+        rule = "a phrase from your owner's list"
+        self.assertEqual(self.findings(self.ann, "All good here.", "Acme Corp"), [], "one string is one phrase")
+        self.assertEqual(self.findings(self.ann, "For Acme Corp.", "Acme Corp"), [(1, "For [redacted].", rule)])
+        mixed = ["Acme", 13800138000, True, None, {"a": 1}, ["b"]]
+        self.assertEqual(self.findings(self.ann, "All good and true, a and b.", mixed), [])
+        self.assertEqual(self.findings(self.ann, "Call 13800138000.", mixed), [(1, "Call [redacted].", rule)])
+        self.ann.set(talk_never=mixed)
+        self.say(self.ann, "All good and true.")
+        self.assertIn("Call [redacted].", self.refused(self.ann, "say", "Call 13800138000."))
+        self.ann.set(talk_never="Acme Corp")
+        self.say(self.ann, "Still all good.")
+        self.assertIn(rule, self.refused(self.ann, "say", "For acme corp."))
+
+    def test_a_card_number_is_refused(self):
+        rule = "the shape of a card number"
+        for written in (CARD, CARD.replace(" ", ""), CARD.replace(" ", "-"), "3782 822463 " + "10005"):
+            with self.subTest(written):
+                self.assertEqual(self.findings(self.ann, "Pay with %s." % written), [(1, "Pay with [redacted].", rule)])
+        not_cards = (
+            CARD[:-1] + "2",  # the check digit is wrong
+            "the file 20261229-173955_How-long.md",
+            "line 20261229T101502Z-ann, at 1767000000000 ms",
+            "build 1234567 of 4111, on port 8080",
+        )
+        for written in not_cards:
+            with self.subTest(written):
+                self.assertEqual(self.findings(self.ann, written), [])
+        refused = self.refused(self.ann, "say", "The card is %s, exp 12/29." % CARD)
+        self.assertIn("The card is [redacted], exp 12/29.", refused)
+        self.assertIn(rule, refused)
+        self.assertNotIn(CARD, refused)
+        self.nothing_left(self.ann)
+
     def test_answers_are_redacted_as_before(self):
         self.bob.set(talk_never=["decided", "settled"])
         self.ann.run("ask", "How long is the lease?")
         self.bob.respond()
         answer = self.ann.read("a/bob")
         self.assertIn("[decided] We settled this. The key is [redacted]", answer)
+        unchanged = "A card, %s, and a listed word: decided." % CARD
+        self.assertEqual(
+            self.bob.python(
+                """
+from breglib.config import load_config
+from breglib.redact import redact
+print(redact(%r, load_config()))"""
+                % unchanged
+            ),
+            unchanged,
+            "the two new rules are for talk only",
+        )
+
+    def test_a_comment_that_never_ends_costs_no_time(self):
+        """Hidden comments are taken out of everything an agent is shown, also of what the answering agent reads."""
+        started = time.monotonic()
+        taken_out = self.ann.python("""
+from breglib.mailbox import visible_text
+for text, shown in (
+    ("a <!-- b --> c", "a [a hidden comment, 1 characters, not shown to the agent] c"),
+    ("<!---->x<!--\\n\\n-->", "[a hidden comment, 0 characters, not shown to the agent]x[a hidden comment, 0 characters, not shown to the agent]"),
+    ("<!--> stays, and so does <!-- this", "<!--> stays, and so does <!-- this"),
+    ("--> a <!-- b --> c -->", "--> a [a hidden comment, 1 characters, not shown to the agent] c -->"),
+):
+    assert visible_text(text) == shown, (text, visible_text(text))
+print(len(visible_text("<!--" * 250000)), len(visible_text("<!--x-->" * 100000)))""")
+        self.assertEqual(taken_out.split()[0], "1000000")
+        self.assertLess(time.monotonic() - started, 20, "a megabyte of openings used to take minutes")
 
     def nothing_left(self, side):
         """A refused message is nowhere: not waiting, not in the copy, not on the server."""

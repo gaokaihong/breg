@@ -528,7 +528,7 @@ def sent_time(record, name):
 def _time_in_name(name):
     try:
         return int(time.mktime(time.strptime(name[:15], "%Y%m%d-%H%M%S")))
-    except ValueError:
+    except (ValueError, OverflowError):  # not a time, or a year that this computer's clock can't count from
         return 0
 
 
@@ -661,10 +661,16 @@ def read_text(path):
 
 
 def visible_text(text):
-    def note(comment):
-        return "[a hidden comment, %d characters, not shown to the agent]" % len(comment.group(1).strip())
-
-    return re.sub(r"<!--(.*?)-->", note, text, flags=re.S).strip()
+    """Left to right, once: a file full of comments that begin and never end must not take minutes."""
+    shown, at = [], 0
+    while True:
+        start = text.find("<!--", at)
+        end = text.find("-->", start + 4) if start >= 0 else -1
+        if end < 0:
+            return "".join([*shown, text[at:]]).strip()
+        hidden = len(text[start + 4 : end].strip())
+        shown += [text[at:start], "[a hidden comment, %d characters, not shown to the agent]" % hidden]
+        at = end + 3
 
 
 def is_quiet(record, reply):
