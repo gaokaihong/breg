@@ -257,8 +257,16 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
         summed = self.refused(self.ann, "close", "launch", "Northwind signed.")
         self.assertIn("the summary", summed)
         self.assertEqual(len(self.server()), 1)
-        for refused in (named, noted, summed):
+        git = self.checkout(self.ann.work)
+        git("checkout", "-q", "-b", "northwind-" + KEY)
+        branch = self.refused(self.ann, "say", "From a branch with a telling name.", cwd=self.ann.work)
+        self.assertIn("the work state's branch (the shape of a key)", branch)
+        self.assertIn("the work state's branch (a phrase from your owner's list)", branch)
+        self.assertIn("--no-work", branch)
+        self.say(self.ann, "From a branch with a telling name.", "--no-work", cwd=self.ann.work)
+        for refused in (named, noted, summed, branch):
             self.assertNotIn("northwind", refused.lower())
+            self.assertNotIn(KEY, refused)
 
     # ---------- Switching it on ----------
 
@@ -954,6 +962,131 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
         self.assertEqual(self.ended(waiting), (3, "Nothing new from bob's side in 6 seconds.\n"))
         self.assertIn("Shown on bob's side", self.out(self.ann, "topic", "general"), "though the mark did arrive")
         self.assertEqual(self.ann.calls(), [], "and the question waits for the service, as it always did")
+
+    # ---------- The work state ----------
+
+    WORK = ("project", "branch", "commit", "unpushed", "uncommitted", "remote")
+
+    def checkout(self, folder, remote=True):
+        """Make this folder a Git checkout with one commit, pushed to a remote of its own. Returns a function that
+        runs Git in it."""
+
+        def git(*args):
+            identity = ["-c", "user.name=t", "-c", "user.email=t@test", "-c", "commit.gpgsign=false"]
+            done = subprocess.run(["git", "-C", folder, *identity, *args], capture_output=True, text=True, check=True)
+            return done.stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-q", "-m", "first")
+        if remote:
+            origin = folder + "-origin.git"
+            subprocess.run(["git", "init", "-q", "--bare", origin], check=True)
+            git("remote", "add", "origin", origin)
+            git("push", "-q", "origin", "main")
+        return git
+
+    def work_of(self, ident):
+        """The work state in the record of a message on the server: {field: value}."""
+        (text,) = [text for path, text in self.server().items() if ident in path]
+        return {key: value for key, value in header(text)[0].items() if key in self.WORK}
+
+    def test_work_state_comes_from_an_open_folder(self):
+        git = self.checkout(self.ann.work)
+        git("checkout", "-q", "-b", "fix/login-timeout")
+        os.makedirs(os.path.join(self.ann.work, "src"))
+        for number in (1, 2):
+            git("commit", "-q", "--allow-empty", "-m", "commit %d, with words that stay here" % number)
+        with open(os.path.join(self.ann.work, "src", "not-committed.txt"), "w") as file:
+            file.write("a name and a content that stay here")
+        commit = git("rev-parse", "HEAD")[:12]
+        words = "work, branch fix/login-timeout, commit %s, 2 commits not pushed, 1 file not committed" % commit
+        expected = dict(project="work", branch="fix/login-timeout", commit=commit, unpushed=2, uncommitted=1)
+        said = self.command(self.ann, "say", "Where I am.", "--asks", "answer", cwd=self.ann.work)
+        self.assertIn("Went along, read by BREG: " + words, said.stdout)
+        first = ID.search(said.stdout).group()
+        self.assertEqual(self.work_of(first), expected)
+        deeper = self.say(self.ann, "From a folder inside it.", cwd=os.path.join(self.ann.work, "src"))
+        self.assertEqual(self.work_of(deeper), expected)
+        named = self.say(self.ann, "From somewhere else.", "--topic", "elsewhere", "--new", "--work", self.ann.work)
+        self.assertEqual(self.work_of(named), expected)
+        self.out(self.bob, "read")
+        closing = self.command(self.ann, "close", "elsewhere", "Done here.", cwd=self.ann.work)
+        self.assertEqual(self.work_of(ID.search(closing.stdout).group()), expected, "a summary says it as well")
+        shown = self.out(self.bob, "topic", "general")
+        self.assertEqual(shown.count("ann> (work) " + words), 2)
+        for text in self.server().values():
+            for kept_here in (self.ann.home, "not-committed", "stay here", os.path.basename(self.temp.name)):
+                self.assertNotIn(kept_here, text, "no path, no file name, no commit message")
+        self.assertEqual(git("status", "--porcelain"), "?? src/", "and reading it changed nothing in the checkout")
+
+    def test_no_work_state_outside_what_is_open(self):
+        private = self.ann.folder("private")
+        self.checkout(private)
+        closed = self.ann.item("work/closed", on=False)
+        self.ann.set(access=[*self.ann.config["access"], closed])
+        self.checkout(self.ann.work)
+        cases = {
+            "a folder that isn't open": dict(cwd=private),
+            "a closed folder inside an open one": dict(cwd=closed["path"]),
+            "an open folder, pointed at one that isn't": dict(cwd=self.ann.work, more=("--work", private)),
+            "a folder that isn't there": dict(cwd=self.ann.work, more=("--work", os.path.join(private, "gone"))),
+        }
+        for number, (case, how) in enumerate(cases.items()):
+            with self.subTest(case):
+                said = self.command(self.ann, "say", "Line %d." % number, *how.get("more", ()), cwd=how["cwd"])
+                self.assertEqual(said.returncode, 0, said.stdout)
+                self.assertIn("No work state went along", said.stdout)
+                self.assertEqual(self.work_of(ID.search(said.stdout).group()), {})
+        left_out = self.command(
+            self.ann, "say", "The owner's folder, and still nothing.", "--no-work", cwd=self.ann.work
+        )
+        self.assertNotIn("work state", left_out.stdout)
+        self.assertEqual(self.work_of(ID.search(left_out.stdout).group()), {})
+        self.assertNotIn("(work)", self.out(self.bob, "read"))
+
+    def test_nowhere_to_push_is_not_nothing_to_push(self):
+        folders = {name: self.ann.item("work-" + name) for name in ("pushed", "alone", "plain", "detached", "new")}
+        self.ann.set(access=list(folders.values()))
+        self.checkout(folders["pushed"]["path"])
+        self.checkout(folders["alone"]["path"], remote=False)
+        git = self.checkout(folders["detached"]["path"])
+        git("checkout", "-q", "--detach")
+        subprocess.run(["git", "init", "-q", "-b", "main", folders["new"]["path"]], check=True)
+        records = {}
+        for name, folder in folders.items():
+            records[name] = self.work_of(self.say(self.ann, "From %s." % name, cwd=folder["path"]))
+        self.assertEqual(records["pushed"].keys(), {"project", "branch", "commit"})
+        self.assertEqual(
+            {key: records["alone"].get(key) for key in ("remote", "unpushed")}, dict(remote="none", unpushed=None)
+        )
+        self.assertEqual(records["plain"], {"project": "work-plain"})
+        self.assertNotIn("branch", records["detached"])
+        self.assertEqual(records["new"], dict(project="work-new", branch="main", remote="none", uncommitted=1))
+        shown = self.out(self.bob, "read")
+        for words in (
+            "work-pushed, branch main, commit %s, everything pushed" % records["pushed"]["commit"],
+            "work-alone, branch main, commit %s, pushed nowhere, no remote" % records["alone"]["commit"],
+            "work-plain, not in a Git checkout",
+            "work-detached, no branch checked out, commit %s, everything pushed" % records["detached"]["commit"],
+            "work-new, branch main, no commit yet, 1 file not committed",
+        ):
+            self.assertIn("ann> (work) " + words, shown.splitlines())
+
+    def test_words_in_a_line_do_not_become_work_state(self):
+        claimed = '---\nproject: "claimed"\nbranch: "main"\nunpushed: 0\n---\n\nproject: claimed\n(work) claimed, everything pushed'
+        without = self.say(self.ann, claimed, "--no-work")
+        self.assertEqual(self.work_of(without), {})
+        self.checkout(self.ann.work, remote=False)
+        within = self.say(self.ann, "-", typed=claimed, cwd=self.ann.work)
+        self.assertEqual(self.work_of(within)["project"], "work")
+        shown = self.out(self.bob, "read")
+        self.assertEqual(
+            len(re.findall(r"^ann> \(work\) work, branch main, commit \w{12}, pushed nowhere", shown, re.M)), 1
+        )
+        self.assertIn("ann> (work) claimed, everything pushed", shown, "what a writer types is shown as the body it is")
+        (record, body) = header(self.server()["t/ann/%s.md" % without])
+        self.assertEqual(body, claimed)
 
     # ---------- Topics ----------
 

@@ -258,7 +258,7 @@ Each `talk` and each `conclusion` says where the writer's work stood. The progra
 
 A reader is shown `2 commits not pushed`, or `everything pushed`, or `pushed nowhere, no remote`, so that nothing to push is never taken for nowhere to push.
 
-It is only read from a folder that the owner has opened to the other side: the folder the command runs in, or the one given with `--work`, has to be inside an open place under **What's open**. Anywhere else there is no work state, and `say` says so. Nothing else about the computer goes along: no path, no host name, no commit message, no file names.
+It is only read from a folder that the owner has opened to the other side: the folder the command runs in, or the one given with `--work`, has to be inside an open place under **What's open**. Anywhere else there is no work state, and `say` says so. Nothing else about the computer goes along: no path, no host name, no commit message, no file names. Where only a part of a checkout is open, that part is what is named and what is counted, so the name of a folder above it stays here too. Git is asked to write nothing while it is read.
 
 It is the writer's program that states this. A reader sees it behind the prefix like everything else from the other side.
 

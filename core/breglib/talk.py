@@ -25,6 +25,7 @@ import json
 import os
 import re
 import signal
+import subprocess
 import sys
 import time
 import unicodedata
@@ -33,7 +34,7 @@ from contextlib import contextmanager
 from datetime import datetime
 
 from breglib import outbox
-from breglib.access import Permission, permission
+from breglib.access import Permission, allows, permission, reach, real
 from breglib.config import CONFIG_PATH, STATE_PATH, FileLock, check_interval, load_config, read_json, write_json
 from breglib.mailbox import REFUSED, WAITING, deliver, git, publish, pull, read_message, remote_refs, visible_text
 from breglib.record import now, split_record, with_record
@@ -569,6 +570,53 @@ def _asked(option):
     return word, note
 
 
+def _git_says(folder, *args):
+    """What Git answers about a folder, or None where it has no answer. It is told to write nothing and to start
+    no program of the folder's own."""
+    command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder, *args]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _work_state(config, folder):
+    """Where the writer's work stands, read by the program and not typed by the writer: ({field: value}, ""), or
+    ({}, why there is none). Only a folder the owner has opened to the other side is read, and nothing else about
+    this computer goes along: no path, no file name, no commit message."""
+    scope = reach(config)
+    if not (os.path.isdir(folder) and allows(scope, folder)):
+        return {}, "that folder isn't inside a place your owner has opened to %s's side" % config["peer_name"]
+    try:
+        top = _git_says(folder, "rev-parse", "--show-toplevel")
+        if top is None:
+            return {"project": os.path.basename(real(folder))}, ""
+        if allows(scope, top):
+            folder = top  # otherwise only a part of the checkout is open, and that part is all that is named or counted
+        state = {"project": os.path.basename(real(folder)), "branch": _git_says(folder, "branch", "--show-current")}
+        commit = _git_says(folder, "rev-parse", "--verify", "--quiet", "HEAD")
+        if not _git_says(folder, "remote"):
+            state["remote"] = "none"
+        elif commit:
+            state["unpushed"] = int(_git_says(folder, "rev-list", "--count", "HEAD", "--not", "--remotes"))
+        changed = _git_says(folder, "status", "--porcelain", "--untracked-files=all", "--", ".")
+        state.update(commit=(commit or "")[:12], uncommitted=len(changed.splitlines()))
+    except (OSError, TypeError, ValueError, AttributeError, subprocess.TimeoutExpired):
+        return {}, "Git gave no answer for that folder"
+    return {field: state[field] for field in WORK if state.get(field)}, ""
+
+
+def _work(config, options):
+    """The work state for a message, and what to tell its writer about it: ({field: value}, [lines])."""
+    if "--no-work" in options:
+        return {}, []
+    try:
+        state, why = _work_state(config, options["--work"][-1] if "--work" in options else os.getcwd())
+    except OSError:  # the folder this runs in is gone
+        state, why = {}, "this folder can't be read"
+    if state:
+        return state, ["Went along, read by BREG: " + _work_words(state)]
+    return state, ["No work state went along: %s. --work FOLDER reads it from one that is." % why]
+
+
 def _check(config, parts):
     """Refuse a message that redact() would change, or that has a phrase from the owner's list in it. Say where and
     which rule, and never the value."""
@@ -577,6 +625,7 @@ def _check(config, parts):
         for number, line, rule in findings(text, config, config["talk_never"]):
             where = "%s, line %d" % (what, number) if "\n" in text else what
             hint = " If it is a commit id, its first 12 characters are enough." if rule == HEX_DIGITS else ""
+            hint += " To send without the work state: --no-work" if what.startswith("the work state") else ""
             found.append("  %s (%s): %s%s" % (where, rule, line, hint))
     if found:
         raise RuntimeError(
@@ -618,7 +667,8 @@ def _sent(outcome):
 
 
 def say(config, args):
-    options = _options("say", args[1:], ("--new", "--later", "--dry-run"), ("--topic", "--re", "--asks"))
+    flags, values = ("--new", "--later", "--dry-run", "--no-work"), ("--topic", "--re", "--asks", "--work")
+    options = _options("say", args[1:], flags, values)
     body = (sys.stdin.read() if args[0] == "-" else args[0]).strip()
     _fits(body, "a line")
     state, replied = Talk(config), options.get("--re", [])
@@ -649,9 +699,11 @@ def say(config, args):
     else:
         state, name = _topic_named(config, state, typed)
     asks, note = _asked(options["--asks"][-1]) if "--asks" in options else ("nothing", "")
-    _check(config, [("the line", body), ("the note", note), ("the topic's name", name)])
+    work, about_work = _work(config, options)
+    parts = [("the line", body), ("the note", note), ("the topic's name", name)]
+    _check(config, parts + [("the work state's " + field, str(value)) for field, value in work.items()])
     fields = {"kind": TALK, "topic": name, "reply_to": replied, "later": "--later" in options}
-    fields.update(asks=asks, asks_note=note)
+    fields.update(asks=asks, asks_note=note, **work)
     was_closed = state.closed_by(name)
     ident, outcome = _send(config, fields, body, "say: " + name, "--dry-run" in options)
     if outcome is None:
@@ -663,7 +715,7 @@ def say(config, args):
         said.append("It asks nothing, so nothing is owed for it.")
     else:
         said.append("You %s%s" % (ASKS[asks][True], ": " + note if note else "."))
-    said += _sent(outcome)
+    said += about_work + _sent(outcome)
     if not state.heard:
         said.append(_never_heard(state))
     if asks != "nothing":
@@ -934,7 +986,7 @@ def close(config, args):
     if len(args) < 2:
         raise RuntimeError('close takes the topic and your summary: %s close NAME "what was settled"' % COMMAND)
     state, name = _topic_named(config, Talk(config), args[0])
-    _options("close", args[2:], ("--dry-run",))
+    options = _options("close", args[2:], ("--dry-run", "--no-work"), ("--work",))
     closed = state.closed_by(name)
     if name == GENERAL:
         raise RuntimeError("The topic general stays open: it is the place for remarks that need no topic of their own.")
@@ -949,14 +1001,15 @@ def close(config, args):
         )
     summary = (sys.stdin.read() if args[1] == "-" else args[1]).strip()
     _fits(summary, "a summary")
-    _check(config, [("the summary", summary)])
+    work, about_work = _work(config, options)
+    _check(config, [("the summary", summary), *(("the work state's " + field, str(work[field])) for field in work)])
     covers = [line.id for line in state.said(name)]
-    fields = {"kind": CONCLUSION, "topic": name, "covers": covers}
-    ident, outcome = _send(config, fields, summary, "close: " + name, "--dry-run" in args[2:])
+    fields = {"kind": CONCLUSION, "topic": name, "covers": covers, **work}
+    ident, outcome = _send(config, fields, summary, "close: " + name, "--dry-run" in options)
     if outcome is None:
         print("\nNothing was sent: this is the file as it would leave.")
         return 0
     said = ["Closed %s with your summary: %s" % (name, ident)]
     said.append("It covers %s. A line that it doesn't cover opens the topic again." % _count(len(covers), "line"))
-    print("\n".join(said + _sent(outcome)))
+    print("\n".join(said + about_work + _sent(outcome)))
     return 0
