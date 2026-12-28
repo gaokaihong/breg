@@ -1254,6 +1254,32 @@ breg.ask("How long is the lease?", True, False)
         self.assertNotIn("answering agent", self.out(self.ann, "read"), "listed once")
         self.assertEqual(self.marks(), [], "and none of it is talk")
 
+    # ---------- The instructions for agents ----------
+
+    def test_the_instructions_name_only_commands_that_exist(self):
+        self.ann.set(peer_name="Robert")
+        text = self.out(self.ann, "talk")
+        self.assertIn("BREG talk: you and the agent Robert works with, in person.", text)
+        self.assertNotIn("Bob", text)
+        self.assertNotIn("{", text)
+        with open(base.ENTRY, encoding="utf-8") as file:
+            listed = file.read().split('"""')[1]
+        with open(os.path.join(base.CORE, "breglib", "talk.py"), encoding="utf-8") as file:
+            source = file.read()
+        commands = set(re.findall(r"^  ([a-z]+)\b", text, re.M))
+        self.assertEqual(commands, {"topics", "read", "say", "topic", "close", "wait"})
+        for command in commands:
+            with self.subTest(command):
+                self.assertRegex(listed, r"breg\.py [a-z |]*\b%s\b" % command, "it is in the list at the top")
+                tried = self.command(self.ann, command, *(["--timeout", "0"] if command == "wait" else []))
+                self.assertNotIn("breg.py serve", tried.stdout, "and the entry point knows it")
+                self.assertIn(tried.returncode, (0, 1, 3))
+        for option in set(re.findall(r"--[a-z-]+", text)):
+            with self.subTest(option):
+                self.assertIn('"%s"' % option, source)
+        self.ann.set(talk=False)
+        self.assertEqual(self.refused(self.ann, "talk").strip(), OFF)
+
     # ---------- Topics ----------
 
     def test_topics_lists_open_ones_and_closed_ones_on_request(self):

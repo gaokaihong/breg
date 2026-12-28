@@ -304,7 +304,7 @@ There is no limit on rounds, no vote and no approval in any of this. It is a lis
 
 The last sentence is there only while talk is switched on here.
 
-**For the owner's own agent.** `read` ends with two lists of what happened since the last look. First, what the answering agent on this side wrote for the other side: when, answer or comment, how long it took, what went wrong if something did, and the first 300 characters of the question and of the answer, each behind its prefix. Second, the answers that arrived for questions asked from this side, in the same form: `ask --wait` gives up after ten minutes, and until now a later answer could only be seen in the menu. Replies that had nothing to add are counted in one line. BREG doesn't print the paths of these files, because the asker's program made their names from the question. It gives the time the name starts with, which is enough to find the file in the copy. What was already listed is remembered in `run/` and stays on the computer; the first time, the lists go back 24 hours.
+**For the owner's own agent.** `read` ends with two lists of what happened since the last look. First, what the answering agent on this side wrote for the other side: when, answer or comment, how long it took, what went wrong if something did, and the first 300 characters of the question and of the answer, each behind its prefix. Second, the answers that arrived for questions asked from this side, in the same form: `ask --wait` gives up after ten minutes, and until now a later answer could only be seen in the menu. Replies that had nothing to add are counted in one line. BREG doesn't print the paths of these files, because the asker's program made their names from the question. It gives the time the name starts with, which is enough to find the file in the copy. What was already listed is remembered in `run/` and stays on the computer; the first time, the lists go back 24 hours. The lists come with a plain `read`, not with `--topic`, and after the lines: while there are more new lines than one output holds, the lists wait. A note that no agent wrote, for a daily limit or a failed run, is shown behind `Bob's BREG> `, and a shared turn behind `(shared)` where a question has `(asked)`.
 
 **Instructions for agents.** The repository ships no skill or instruction file; the setup guide gives a command to put in the file an agent reads. Talk keeps to that. The text lives in the code, `talk` prints it, and the setup guide gets these lines for the instruction file of Claude Code or Codex:
 
@@ -335,6 +335,10 @@ the agent Bob works with, and what it answers is not that agent speaking.
   topic NAME                            one topic from its first line: how a new session picks up
   close NAME "what was settled"         your summary, for both sides. A later line opens the topic again
   wait                                  in the background: ends when something new is here, and says how much
+
+Each line also says where your work stands: project, branch, commit, what isn't pushed or committed. BREG reads
+that from the folder you run it in, if your owner opened it to Bob's side. --work FOLDER reads another folder,
+--no-work leaves it out, and --dry-run shows the whole file and sends nothing.
 
 As a partner
 1. Tell them unasked what they would want to know: what you changed, what broke, what is late, where you were

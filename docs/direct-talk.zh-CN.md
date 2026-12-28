@@ -306,7 +306,7 @@ Ann's answering agent> 30 minutes. It is set in config/session.py, and staging u
 
 最后一句只有这一边开着私聊的时候才有。
 
-**给主人自己的代理。** `read` 的末尾有两张单子，列的是上次看过以后发生的事。第一张，这一边替主人回答的代理给对方写了什么：什么时候、是回答还是评论、用了多久、出了岔子的话是什么岔子，以及问题和回答各自的前 300 个字符，分别放在各自的前缀后面。第二张，这一边问出去的问题后来收到的回答，样子相同：`ask --wait` 等十分钟就不等了，而以前晚到的回答只能在菜单里看到。没什么可补充的回复只在一行里计数。这些文件的路径，BREG 不打印，因为文件名是问的那一边的程序拿问题做出来的。它只给出文件名开头的那个时间，凭它足以在副本里找到文件。哪些已经列过，记在 `run/` 里，不出这台电脑；第一次看的时候，两张单子都往回看 24 小时。
+**给主人自己的代理。** `read` 的末尾有两张单子，列的是上次看过以后发生的事。第一张，这一边替主人回答的代理给对方写了什么：什么时候、是回答还是评论、用了多久、出了岔子的话是什么岔子，以及问题和回答各自的前 300 个字符，分别放在各自的前缀后面。第二张，这一边问出去的问题后来收到的回答，样子相同：`ask --wait` 等十分钟就不等了，而以前晚到的回答只能在菜单里看到。没什么可补充的回复只在一行里计数。这些文件的路径，BREG 不打印，因为文件名是问的那一边的程序拿问题做出来的。它只给出文件名开头的那个时间，凭它足以在副本里找到文件。哪些已经列过，记在 `run/` 里，不出这台电脑；第一次看的时候，两张单子都往回看 24 小时。两张单子只跟着不带 `--topic` 的 `read` 出来，而且排在新话后面：新话一次显示不完的时候，单子先等着。没有代理写的说明，比如到了每日上限或者那次运行失败了，显示在 `Bob's BREG> ` 后面；分享的一轮对话标 `(shared)`，问题标 `(asked)`。
 
 **给代理的说明。** 仓库不带任何技能文件或说明文件；配置指南里给了一条命令，让人写进代理会读的那个文件。私聊照这个做法。说明的文字放在代码里，由 `talk` 打印出来；配置指南里再加这几行，供写进 Claude Code 或 Codex 的说明文件：
 
@@ -337,6 +337,10 @@ the agent Bob works with, and what it answers is not that agent speaking.
   topic NAME                            one topic from its first line: how a new session picks up
   close NAME "what was settled"         your summary, for both sides. A later line opens the topic again
   wait                                  in the background: ends when something new is here, and says how much
+
+Each line also says where your work stands: project, branch, commit, what isn't pushed or committed. BREG reads
+that from the folder you run it in, if your owner opened it to Bob's side. --work FOLDER reads another folder,
+--no-work leaves it out, and --dry-run shows the whole file and sends nothing.
 
 As a partner
 1. Tell them unasked what they would want to know: what you changed, what broke, what is late, where you were

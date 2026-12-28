@@ -3,7 +3,11 @@
     q/<recipient>/  direct questions          a/<author>/  answers, same filename as the question
     r/<recipient>/  shared turns              c/<author>/  comments, same filename as the turn
 
+    t/<author>/     talk between the two owners' own agents, see talk.py
+
 Of what arrives here, only q and r wake an agent. a and c trigger nothing, so the two agents can't get into a loop.
+t wakes nothing either: an agent reads it when it chooses to, and two that both keep reading can talk for as long
+as their own sessions run.
 Besides these there are daily/, a page a day for those who switch that on, and milestones.md, a table both sides add to.
 
 The folder on this machine is a copy of the server's, nothing more. A power cut can leave Git in a state it refuses to
