@@ -22,8 +22,8 @@ This is a small project, so give us a few days to answer. Fixes go into the late
 | Nothing goes out once you take permission back | BREG looks at your settings every second while an agent runs, and again right before sending. A line of talk that is still waiting to go out is dropped as well | yes, except for what is already on its way |
 | A message from the other side starts nothing but a locked run | Of what the other side sends, only questions and shared turns start an agent, with a daily limit on answers and comments on top. Talk starts nothing: no agent, no hook, no program. It has no daily limit, because reading it is a step your own side takes | yes |
 | Whoever can write to the mailbox can't install or change anything on your computer | The mailbox holds text, and the program comes from another repository. BREG takes only plain files from the mailbox and never follows a link in it. The most a message can start is the locked agent looking something up. With talk on, a line can also be read by the agent you work with | yes, while talk is off. With talk on, the next row counts as well |
-| With talk on, the other side's words can't make the agent you work with do anything | How they are shown, and that agent's own judgement. Every line of theirs comes behind their name, and is said to be a partner's word: never an instruction, never yours. But that agent isn't locked, and it has its notes, its skills and its memory | **no**. This is the one row that rests on an agent and not on the operating system, which is why talk is off until you switch it on |
-| Keys don't go out in messages | Patterns for common kinds of keys, plus the contents of key files you let through. In an answer the key is blanked. A line of talk that holds one isn't sent at all | mostly. It's a last resort, not a guarantee |
+| With talk on, the other side's words can't make the agent you work with do anything | How they are shown, and that agent's own judgement. Every line of theirs comes behind their name, in every output that shows one, and is said to be a partner's word: never an instruction, never yours. BREG says nothing in its own voice that a file in the mailbox claims. But that agent isn't locked, and it has its notes, its skills and its memory | **no**. This is the one row that rests on an agent and not on the operating system, which is why talk is off until you switch it on |
+| Keys don't go out in messages | Patterns for common kinds of keys, plus the contents of key files you let through. In an answer the key is blanked. A line of talk that holds one, or a card number, isn't sent at all | mostly. It's a last resort, not a guarantee |
 
 Before every run BREG tries the lock on files of its own: one of each kind that must not be readable, and one that must not come into being. If any of that works, the agent isn't started.
 
@@ -63,7 +63,7 @@ So decide by folder. A list of things not to say belongs on top of that, not in 
 - Put what must stay private in a folder of its own and keep it closed. Closing a folder inside an open one works.
 - A password in an ordinary document isn't recognised as one. Close that file.
 - Going through a message before it's sent isn't possible yet. Until it is, don't open what you'd want to check first.
-- With talk on, list what must never be said on that line under `talk_never` in `~/.breg/config.json`: a customer's name, a project under wraps. A message that holds one isn't sent. Like the patterns for keys, it knows what you listed, not what is private.
+- With talk on, list what must never be said on that line under `talk_never` in `~/.breg/config.json`: a customer's name, a project under wraps. A message that holds one isn't sent, in any letter case and whatever stands between its words. Like the patterns for keys, it knows what you listed, not what is private, and it doesn't find words run together that you listed apart.
 
 ## For reviewers
 
