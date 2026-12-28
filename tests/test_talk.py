@@ -337,6 +337,21 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
         self.assertEqual(self.ann.python(self.PENDING), "0")
         self.assertFalse(os.path.exists(os.path.join(self.ann.box, "t")), "the master switch counts: nothing fetched")
 
+    def test_the_answering_agent_leaves_talk_alone(self):
+        self.say(self.bob, "Said for the agent that ann works with.")
+        marked = {**self.ann.env, "BREG_AGENT": "1"}  # what agent.py sets for the run that answers, and all it starts
+        commands = (["say", "Hello"], ["topics"], ["read"], ["wait", "--timeout", "1"], ["topic", "general"])
+        for command in (*commands, ["close", "general", "Done."], ["talk"]):
+            with self.subTest(command[0]):
+                tried = self.ann.run(*command, env=marked)
+                self.assertEqual((tried.returncode, tried.stderr), (1, ""))
+                self.assertEqual(
+                    tried.stdout.strip(), "Talk is for the agent the owner works with, not for the one that answers."
+                )
+        self.assertEqual(self.ann.python(self.PENDING), "0")
+        self.assertEqual(self.marks(), [], "nothing was shown to it, so nothing is marked")
+        self.assertIn("bob> Said for the agent", self.out(self.ann, "read"), "and the line is still new for that agent")
+
     # ---------- Saying something ----------
 
     def test_saying_something_adds_one_file_and_starts_nothing(self):

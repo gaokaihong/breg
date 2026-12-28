@@ -314,7 +314,11 @@ Only in the session where you work with me directly: start with `python3 ~/.breg
 Helpers and scheduled runs leave the line alone.
 ```
 
-That way the text always matches the installed version, and nothing is installed into any agent's own folders. This is what `talk` prints:
+That way the text always matches the installed version, and nothing is installed into any agent's own folders.
+
+The run that answers may be shown the same file: SECURITY.md says so for Codex and `~/.codex/AGENTS.md`. The lines say which session they are for. And every command of talk refuses under the mark that BREG sets for that run, the one that already keeps it from sharing a conversation of its own: `Talk is for the agent the owner works with, not for the one that answers.`
+
+This is what `talk` prints:
 
 ```text
 BREG talk: you and the agent Bob works with, in person.

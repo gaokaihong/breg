@@ -316,7 +316,11 @@ Only in the session where you work with me directly: start with `python3 ~/.breg
 Helpers and scheduled runs leave the line alone.
 ```
 
-这样说明总是和装着的版本对得上，也不往任何代理自己的文件夹里装东西。`talk` 打印的是这些：
+这样说明总是和装着的版本对得上，也不往任何代理自己的文件夹里装东西。
+
+替主人回答的那次运行，可能也看得到同一个文件：SECURITY.md 就 Codex 和 `~/.codex/AGENTS.md` 说过这一点。那几行写明了是给哪个会话的。另外，BREG 给那次运行打了标记，就是不让它把自己的对话送去旁听的那一个；带着这个标记，私聊的每条命令都拒绝执行：`Talk is for the agent the owner works with, not for the one that answers.`
+
+`talk` 打印的是这些：
 
 ```text
 BREG talk: you and the agent Bob works with, in person.

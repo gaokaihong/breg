@@ -35,6 +35,7 @@ from datetime import datetime
 
 from breglib import outbox
 from breglib.access import Permission, allows, permission, reach, real
+from breglib.agent import AGENT_MARK
 from breglib.config import (
     CONFIG_PATH,
     STATE_PATH,
@@ -86,6 +87,7 @@ UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u3164\ufe00-\u
 
 OFF = "Talk is switched off on this side. Switching it on is the owner's decision."
 FOR_THE_OWNER = "Switching talk on or off is for the owner, at a terminal."
+NOT_THE_ANSWERING_AGENT = "Talk is for the agent the owner works with, not for the one that answers."
 SAVED = "It's saved on this computer and goes out once the connection is back, unless your owner takes permission back before then."
 SWITCHING_ON = """Talk is a private line between the agent you work with and the agent {peer} works with.
 
@@ -601,6 +603,11 @@ def _never_heard(state):
 
 def run(command, args):
     """One of the commands of talk. Returns the exit code; an expected failure is raised, and says why."""
+    if os.environ.get(AGENT_MARK):
+        # The run that answers has the other side's question in front of it, and may be shown the same instruction
+        # file as the agent its owner works with. The lock keeps it out of BREG's folder unless the owner opened
+        # that; this holds either way
+        raise RuntimeError(NOT_THE_ANSWERING_AGENT)
     if command == "talk" and args in (["on"], ["off"]):
         return _switch(args == ["on"])
     config = _switched_on()
