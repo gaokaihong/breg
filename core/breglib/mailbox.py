@@ -649,6 +649,18 @@ def read_message(path):
     return None if _leads_astray(path) else read_text(path)
 
 
+def read_as_written(path, limit):
+    """A file in the mailbox with nothing taken out, for a reader that takes the record off first. None if it's
+    missing, a link leads there, or it has more than `limit` bytes."""
+    try:
+        if _leads_astray(path) or os.path.getsize(path) > limit:
+            return None
+        with open(path, encoding="utf-8", errors="ignore") as file:
+            return file.read()
+    except OSError:
+        return None
+
+
 def read_text(path):
     """File content, or None if the file is missing. HTML comments are taken out, since they don't show in rendered
     Markdown and could tell the agent things its owner never sees. Say so, or the sender wonders where they went."""

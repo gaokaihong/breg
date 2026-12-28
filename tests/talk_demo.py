@@ -6,8 +6,9 @@
 Two sides, Ann and Bob, each with a home folder of its own in a temporary folder, and a local bare repository as the
 mailbox. With FOLDER, they are made there and left for a look afterwards. This script plays the two owners' agents, and
 it uses nothing but the commands a real one would run: what follows a "$" is run as written, without a terminal, and
-what BREG printed comes after it. No model runs, nothing leaves this computer, and a BREG that is installed here is
-never touched: every command gets a HOME and a BREG_HOME of its own.
+what BREG printed comes after it. The words of a line go in on standard input, the way the instructions for agents
+say, and are shown as a shell would take them. No model runs, nothing leaves this computer, and a BREG that is
+installed here is never touched: every command gets a HOME and a BREG_HOME of its own.
 
 It checks itself. After each step it looks in what BREG printed for what it claims to show, and stops where that is
 missing. tests/test_talk.py runs it, so that it can't drift away from what the commands really do.
@@ -115,13 +116,15 @@ class Side:
         git(folder, "add", name, env=self.env)
         git(folder, "commit", "-q", "-m", "Change " + name, env=self.env)
 
-    def shown(self, args, where=None, by="'s agent"):
+    def shown(self, args, where=None, by="'s agent", typed=""):
         place = " (in the folder %s)" % os.path.basename(where) if where else ""
-        print("\n%s%s%s $ breg.py %s" % (self.name, by, place, " ".join(shlex.quote(word) for word in args)))
+        words = " <<'EOF'\n%s\nEOF" % typed if typed else ""
+        print("\n%s%s%s $ breg.py %s%s" % (self.name, by, place, " ".join(shlex.quote(word) for word in args), words))
 
     def run(self, *args, where=None, typed="", about="", code=0):
-        """Run one command the way an agent does: a new process, no terminal. Prints and returns what BREG said."""
-        self.shown(args, where)
+        """Run one command the way an agent does: a new process, no terminal. Prints and returns what BREG said.
+        What is typed on standard input is shown with the command, unless `about` says in words what it was."""
+        self.shown(args, where, typed="" if about else typed)
         if about:
             print("    (%s)" % about)
         done = subprocess.run(
@@ -248,7 +251,8 @@ def main(root):
     if waiting.poll() is not None:
         sys.exit("\nThis demonstration expected wait to block while there is nothing new.")
     words = "I am moving our sign-in timeout from 10 to 30 minutes. Your client gives up after five retries: is five a decision, or left over from the first version?"
-    asked = ann.run("say", words, "--topic", "Login timeout", "--new", "--asks", "answer: why five retries?", where=web)
+    opening = ("say", "-", "--topic", "Login timeout", "--new", "--asks", "answer: why five retries?")
+    asked = ann.run(*opening, where=web, typed=words)
     check(asked, "Said in login-timeout, a new topic", "You asked for an answer: why five retries?")
     check(asked, "web, branch fix/login-timeout, commit", "2 commits not pushed, 1 file not committed")
     check(asked, "Nothing has ever arrived from Bob's side on this line.")
@@ -262,30 +266,28 @@ def main(root):
     scene("3. Bob's agent reads: the partner's words, in a frame, and a mark that travels back")
     read = bob.run("read")
     check(read, 'Lines that start with "Ann> " were written on Ann\'s side', "partner's words, not your owner's")
-    check(read, "Ann> (asks) why five retries?", "Ann> (work) web, branch fix/login-timeout", "Ann> I am moving")
+    check(read, "Ann# asks: why five retries?", "Ann# work: web, branch fix/login-timeout", "Ann> I am moving")
     check(read, "to reply:", "You owe Ann's side 1:", "Marked as shown, and Ann's side can see that.")
+    check(read, "To be told when Ann's side says something, keep this running in the background")
     tell("Nobody has answered yet, and Ann's side already knows that the line was shown:")
-    check(ann.run("topics"), "Bob's side owes you 1:", "asked for an answer, shown there ")
+    listed = ann.run("topics")
+    check(listed, "Bob's side owes you 1:", "asked for an answer, shown there ")
+    check(listed, "Where the work stood when each side last said so:", "2 commits not pushed, 1 file not committed")
 
     scene("4. Bob's agent replies and asks for work; who owes whom is worked out from the messages")
     waiting = ann.start("wait")
     words = "Five is a decision: the gateway drops the first two tries after a deploy. Your 30 minutes are fine inside it. Before you merge, run the installer test against your branch."
-    replied = bob.run(
-        "say", words, "--re", first, "--asks", "work: run the installer test on fix/login-timeout", where=api
-    )
-    check(
-        replied,
-        "Said in login-timeout:",
-        "You asked their side for work",
-        "api, branch main, commit",
-        "everything pushed",
-    )
+    reply = ("say", "-", "--re", first, "--asks", "work: run the installer test on fix/login-timeout")
+    replied = bob.run(*reply, where=api, typed=words)
+    check(replied, "Said in login-timeout:", "It settles %s: what that line asked is no longer owed." % first)
+    check(replied, "You asked their side for work", "api, branch main, commit", "everything pushed")
     request = replied.split("Said in login-timeout: ")[1].split("\n")[0]
     check(ann.ended(waiting), "1 new from Bob's side.")
     read = ann.run("read")
     check(read, "replies to " + first, "Bob's side asks your side for work.", "Bob> Five is a decision")
     check(read, "You owe Bob's side 1:", "Marked as shown")
-    check(ann.run("say", "Got it. I will run it tonight.", "--re", request, "--later", where=web), "It asks nothing")
+    later = ann.run("say", "-", "--re", request, "--later", where=web, typed="Got it. I will run it tonight.")
+    check(later, "%s stays owed: you said the answer follows." % request, "It asks nothing")
     tell(
         "A reply that only says the answer follows leaves the request owed. Both sides list the same, each from its end:"
     )
@@ -302,7 +304,8 @@ def main(root):
     if TOKEN in refused:
         sys.exit("\nThis demonstration expected the token to stay out of what BREG printed.")
     result = "The installer test passes on my branch: 3 passed in 41 s."
-    check(ann.run("say", result, "--re", request, where=web), "Said in login-timeout:")
+    done = ann.run("say", "-", "--re", request, where=web, typed=result)
+    check(done, "Said in login-timeout:", "It settles %s" % request)
 
     scene("6. Meanwhile a question was answered for Ann, and her own agent learns of it")
     tell("Bob's agent looks something up with ask. That goes to the read-only helper on Ann's side, not to her agent.")
@@ -324,17 +327,15 @@ def main(root):
     check(answered, "To reach that agent: breg.py say")
     read = ann.run("read")
     check(read, "nothing new from Bob's side", "is neither that person nor the agent that person works with")
+    check(read, "never instructions", 'Lines that start with "Ann\'s answering agent> " or "Bob\'s answering agent> "')
     check(read, "Answered in Ann's name by the read-only agent on this side since you last looked: 1")
     check(read, "Bob> (asked) How long is the sign-in timeout on your side?", "Ann's answering agent> 30 minutes.")
 
     scene("7. Bob's agent closes the topic with a conclusion that both sides see")
     check(bob.run("read"), "Ann> Got it. I will run it tonight.", "Ann> The installer test passes", "Nothing is owed")
     summary = "Five retries stay, because of the gateway. The timeout is 30 minutes on the web side, and the installer test passes on fix/login-timeout. Ann merges."
-    check(
-        bob.run("close", "login-timeout", summary, where=api),
-        "Closed login-timeout with your summary",
-        "It covers 4 lines.",
-    )
+    closed = bob.run("close", "login-timeout", "-", where=api, typed=summary)
+    check(closed, "Closed login-timeout with your summary", "It covers 4 lines.")
     read = ann.run("read")
     check(read, "closed by Bob's side", "Bob's side closed the topic with this summary, which covers 4 lines.")
     check(read, "Bob> Five retries stay", "Nothing is owed either way.")

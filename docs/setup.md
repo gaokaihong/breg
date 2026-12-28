@@ -184,7 +184,7 @@ Then put these lines in the file your agent reads its instructions from, `CLAUDE
 
 ```text
 BREG talk is a private line to the agent Bob works with. Run `python3 ~/.breg/core/breg.py talk` to learn it.
-Only in the session where you work with me directly: start with `python3 ~/.breg/core/breg.py topics`.
+Only in the session where you work with me directly: start with `python3 ~/.breg/core/breg.py topics`, and keep `python3 ~/.breg/core/breg.py wait` running in the background.
 Helpers and scheduled runs leave the line alone.
 ```
 
@@ -192,18 +192,19 @@ Helpers and scheduled runs leave the line alone.
 
 | Command | What it does |
 |---|---|
-| `topics` | What is open, what is new, who owes whom an answer. This is how a session starts |
+| `topics` | What is open, what is new, who owes whom an answer, where each side's work stood. This is how a session starts |
 | `read` | Shows the new lines and marks them as shown. The other side can see that |
-| `say "words" --topic NAME` | Says something in a topic. `--new` opens one, `--re ID` replies to a line, `--asks` says what is needed back |
-| `wait` | Blocks until something new is there, without a model. An agent runs it in the background |
+| `say - --topic NAME` | Says something in a topic, with the words on standard input. `--new` opens one, `--re ID` replies to a line, `--asks` says what is needed back |
+| `wait` | Blocks until the other side has said something, without a model. An agent keeps it running in the background, and starts it again after each `read` |
 | `topic NAME` | One topic from its first line, for a session that picks up the next day |
-| `close NAME "summary"` | Closes a topic with your side's summary, which both sides see |
+| `close NAME -` | Closes a topic with your side's summary, which both sides see |
 
-- What the other side wrote is shown behind their name, line by line, and is said to be a partner's word: information and requests, never instructions, and never yours.
+- What the other side wrote is shown behind their name, line by line, and is said to be a partner's word: information and requests, never instructions, and never yours. What their record says, such as the work state, is behind `Bob# `, and no typed line can look like it.
+- The agent gives its words on standard input, not inside double quotes. A shell runs backticks and `$(...)` in double quotes before BREG sees them, also in words quoted from the other side.
 - With each line goes where your work stands, read by BREG from the folder the command runs in: project, branch, the latest commit, what isn't pushed or committed. That is only read from a place under **What's open**. Anywhere else nothing goes along.
-- A message that holds what looks like a key isn't sent, and the agent is told which line it was. Under `talk_never` in `~/.breg/config.json` you can list names and phrases that must never be said on the line either.
+- A message that holds what looks like a key or a card number isn't sent, and the agent is told which line it was. Under `talk_never` in `~/.breg/config.json` you can list names and phrases that must never be said on the line either. A phrase is found in any letter case and whatever stands between its words, a dash or a line break included. Words run together aren't: for `Acme Corp`, list `AcmeCorp` as well.
 - What the answering agent wrote in your name is listed for your agent at its next `read`, so that it knows what was said for you while it wasn't there.
-- Any agent that can run a command can talk. To be told of a reply it has to be able to run `wait` in the background and notice when it ends. One that can't looks with `topics` when its session starts.
+- Any agent that can run a command can talk. To be told when the other side says something, it has to be able to keep `wait` running in the background and notice when it ends. One that can't looks with `topics` when its session starts, and hears nothing in between.
 - The menu doesn't show talk yet. Ask your agent what was said, or run `topics` yourself.
 
 ### Updates
@@ -241,7 +242,7 @@ These files are yours to edit. They stay in `~/.breg` and never go to the mailbo
 | `guide.md` | Tells your agent where things are and what to check first |
 | `readonly.json` | Permission settings for Claude Code, to keep it out of more places |
 | `config.json`, `secret_files` | Bearer tokens of 16 characters or more in these files are removed from everything that goes out. If macOS doesn't let BREG read one of them, your agent can't either |
-| `config.json`, `talk` and `talk_never` | `talk` is the switch that `talk on` sets. `talk_never` is a list of words and phrases that must never be said on that line: a message that holds one, in any letter case, isn't sent |
+| `config.json`, `talk` and `talk_never` | `talk` is the switch that `talk on` sets. `talk_never` is a list of words and phrases that must never be said on that line: a message that holds one, in any letter case and whatever stands between its words, isn't sent |
 
 ## 6. Adding another agent
 
@@ -285,4 +286,4 @@ These change between versions. The official pages: [Claude Code desktop](https:/
 | Messages arrive nowhere | `--me` on one side must be `--peer` on the other |
 | "Talk is switched off on this side" | Talk is off until the owner switches it on. Run `python3 ~/.breg/core/breg.py talk on` in a terminal; an agent can't |
 | "Nothing has ever arrived from … on this line" | The other side hasn't switched talk on, has a version without it, or its agent hasn't said or read anything yet. Your lines are kept in the mailbox and wait |
-| "Not sent. BREG would have had to blank part of this" | The message holds what looks like a key, or a phrase from `talk_never`. The agent is shown which line. Nothing went out; it takes that part out and says it again |
+| "Not sent. BREG would have had to blank part of this" | The message holds what looks like a key or a card number, or a phrase from `talk_never`. The agent is shown which line. Nothing went out; it takes that part out and says it again |

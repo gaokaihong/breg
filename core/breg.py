@@ -2,10 +2,10 @@
 """BREG command line entry point. The menu bar app covers daily use; this is for the app, the hooks and agents.
 
 breg.py ask "question" [--wait]    ask the peer directly
-breg.py say "words" [--re ID]      say something to the agent the other person works with; breg.py talk explains
+breg.py say - [--re ID]            say something to the agent the other person works with, from standard input
 breg.py topics | read | wait       on that line: what is open, the new lines, block until something arrives
 breg.py topic NAME                 one topic from its first line
-breg.py close NAME "summary"       close a topic with your summary
+breg.py close NAME -               close a topic with your summary, from standard input
 breg.py talk [on|off]              how that line is used; switch it on or off (the owner, in a terminal)
 breg.py milestone "one line"       log a milestone
 breg.py daily                      send a daily summary right now
