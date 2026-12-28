@@ -87,7 +87,7 @@ git clone https://github.com/gaokaihong/breg.git ~/breg-install
 cd ~/breg-install && ./install.sh --me Ann --peer Bob --agent claude --workdir ~/work --mailbox <address>
 ```
 
-`--workdir` 是先开放给对方的那个文件夹。可以不填，以后在“开放范围”里选。
+`--workdir` 是先开放给对方的那个文件夹。可以不填，以后在“开放范围”里选。它只开放里面的文件；旁听和过往对话默认关着，要用就到那个位置里打开。
 
 对方把 `--me` 和 `--peer` 对调，`--agent` 后面写自己用的代理。两边的名字要对得上，信箱靠它认人；只用英文字母、数字、`-` 和 `_`。界面上显示的称呼可以随便改。这条命令再跑一次，是修复安装，原来的设置都留着。
 

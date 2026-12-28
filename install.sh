@@ -7,7 +7,8 @@
 #   --me / --peer   your name and theirs, ASCII only; the other side must mirror them
 #   --mailbox       mailbox repo address, the same on both sides
 #   --agent         your agent: claude or codex
-#   --workdir       first folder to open up to the peer; optional, edit later under "What's open" in settings
+#   --workdir       first folder to open up to the peer; optional, edit later under "What's open" in settings.
+#                   Only its files: sharing conversations and past ones are switched on there
 set -e
 # Like breg.py, keep an invoking project's checkout and index out of our own Git operations.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
@@ -30,6 +31,25 @@ while (( $# )); do
   esac
 done
 
+# Everything that can be wrong with the options is found out before anything on this computer changes.
+if [[ -z "$update" ]]; then
+  if [[ ! "$me" =~ '^[A-Za-z0-9_-]+$' || ! "$peer" =~ '^[A-Za-z0-9_-]+$' || -z "$mailbox" || ! "$agent" =~ '^(claude|codex)$' ]]; then
+    sed -n '2,11p' "$0" | cut -c3-
+    exit 1
+  fi
+  # Mail is routed by lowercased names, so a case difference alone sends questions back to the writer.
+  if [[ ! -f "$home_dir/config.json" && "${me:l}" == "${peer:l}" ]]; then
+    echo "Choose two different names for --me and --peer. Letter case doesn't count." >&2
+    exit 1
+  fi
+  # Settings look for updates in a clone of wherever this copy came from. A downloaded archive doesn't say.
+  origin=$(git -C "$source_dir" remote get-url origin 2>/dev/null) || origin=
+  if [[ -z "$origin" && ! -d "$home_dir/src/.git" ]]; then
+    echo "This copy of BREG has no Git remote named origin, so it couldn't look for updates. Get it with git clone and run install.sh from there. Nothing was changed." >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "$home_dir/run" "$agents_dir" "$HOME/Applications"
 # Removal can arrive while an update has already stopped the old jobs. Hold this through rollback too.
 if ! zmodload zsh/system || ! : >> "$home_dir/run/deploy.lock" ||
@@ -44,15 +64,6 @@ if [[ -n "$update" && -f "$home_dir/run/uninstalled" ]]; then
 fi
 
 if [[ -z "$update" ]]; then
-  if [[ ! "$me" =~ '^[A-Za-z0-9_-]+$' || ! "$peer" =~ '^[A-Za-z0-9_-]+$' || -z "$mailbox" || ! "$agent" =~ '^(claude|codex)$' ]]; then
-    sed -n '2,10p' "$0" | cut -c3-
-    exit 1
-  fi
-  # Mail is routed by lowercased names, so a case difference alone sends questions back to the writer.
-  if [[ ! -f "$home_dir/config.json" && "${me:l}" == "${peer:l}" ]]; then
-    echo "Choose two different names for --me and --peer. Letter case doesn't count." >&2
-    exit 1
-  fi
   box="$home_dir/box"
   # A repair keeps its settings and its mailbox. Never change the alias or push local commits from it.
   if [[ ! -d "$box/.git" || ! -f "$home_dir/config.json" ]]; then
@@ -81,7 +92,6 @@ if [[ -z "$update" ]]; then
     fi
   fi
   # Keep a separate source checkout; settings uses it to look for updates
-  origin=$(git -C "$source_dir" remote get-url origin)
   [[ -d "$home_dir/src/.git" ]] || git clone -q "$origin" "$home_dir/src"
   if [[ ! -f "$home_dir/config.json" ]]; then
     ME=$me PEER=$peer AGENT=$agent WORKDIR=$workdir /usr/bin/python3 - <<'PYTHON'
@@ -93,7 +103,7 @@ config = {
     "harness": env["AGENT"], "connected": True, "mode": "ask", "access": [],
 }
 if env["WORKDIR"]:
-    config["access"] = [{"path": env["WORKDIR"], "on": True, "listen": True, "history": True}]
+    config["access"] = [{"path": env["WORKDIR"], "on": True, "listen": False, "history": False}]
 if env["AGENT"] == "codex":  # start with Codex's own default model; change it in settings
     config["answer"] = {"model": "", "effort": "medium"}
     config["reflect"] = {"model": "", "effort": "low"}

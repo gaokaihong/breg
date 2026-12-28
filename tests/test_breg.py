@@ -350,6 +350,39 @@ assert sorted((row["id"], row["place"], row["shared"]) for row in rows) == sorte
         ).splitlines()
         self.assertEqual(authors, ["Ann ann@breg.local Ann ann@breg.local"] * 2)
 
+    def test_install_stops_before_it_changes_anything_and_opens_no_more_than_it_was_told(self):
+        root = self.temp.name
+        source, home, stubs = (os.path.join(root, name) for name in ("source", "home", "stubs"))
+        for folder in (home, stubs):
+            os.makedirs(folder)
+        with open(os.path.join(stubs, "launchctl"), "w") as file:
+            file.write("#!/bin/sh\n")  # keep away from this machine's real launchd agents
+        os.chmod(file.name, 0o755)
+        repo = os.path.dirname(CORE)
+        ignore = shutil.ignore_patterns("__pycache__")
+        shutil.copytree(CORE, os.path.join(source, "core"), ignore=ignore)
+        shutil.copytree(os.path.join(repo, "dist"), os.path.join(source, "dist"))
+        shutil.copy2(os.path.join(repo, "install.sh"), source)
+        git = ["git", "-C", source]
+        subprocess.run(["git", "init", "-q", "-b", "main", source], check=True)
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("BREG_")}
+        env.update(HOME=home, PATH=stubs + ":" + env["PATH"])
+        command = [source + "/install.sh", "--me", "Ann", "--peer", "Bob", "--workdir", self.ann.work]
+        command += ["--mailbox", os.path.join(root, "mailbox.git")]
+        result = subprocess.run(command, capture_output=True, text=True, env=env)
+        self.assertEqual((result.returncode, os.listdir(home)), (1, []), result.stdout + result.stderr)
+        self.assertIn("remote named origin", result.stderr)
+        subprocess.run([*git, "remote", "add", "origin", source], check=True)
+        result = subprocess.run(command, capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(os.path.join(home, ".breg", "config.json")) as file:
+            (item,) = json.load(file)["access"]
+        self.assertEqual(item, {"path": os.path.realpath(self.ann.work), "on": True, "listen": False, "history": False})
+        setting = ["git", "-C", os.path.join(home, ".breg", "box"), "config", "core.symlinks"]
+        self.assertEqual(subprocess.check_output(setting, text=True).strip(), "false")
+
     def test_shared_text_is_redacted_before_it_is_shortened(self):
         token = "example" * 4
 

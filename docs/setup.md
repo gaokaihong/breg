@@ -85,7 +85,7 @@ git clone https://github.com/gaokaihong/breg.git ~/breg-install
 cd ~/breg-install && ./install.sh --me Ann --peer Bob --agent claude --workdir ~/work --mailbox <address>
 ```
 
-`--workdir` is the first folder to open to the other side. Leave it out if you like, and choose later under **What's open**.
+`--workdir` is the first folder to open to the other side. Leave it out if you like, and choose later under **What's open**. It opens the files in there and nothing else: sharing conversations and past conversations are off until you switch them on for that place.
 
 The other side swaps `--me` and `--peer`, and puts its own agent after `--agent`. The names must match, because that's how the mailbox tells the two of you apart; use letters, digits, `-` and `_`. The names shown in the app can be changed freely. Running the command again repairs an installation and keeps the settings you have.
 
