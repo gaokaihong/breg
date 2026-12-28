@@ -28,6 +28,7 @@ import sys
 import time
 import unicodedata
 from collections import namedtuple
+from contextlib import contextmanager
 from datetime import datetime
 
 from breglib import outbox
@@ -388,6 +389,12 @@ def _status(state, line):
     return words + (" Shown on %s %s." % (state.them, _when(shown)) if shown else " Not shown there yet.")
 
 
+def _topic_head(state, name):
+    closed = state.closed_by(name)
+    how = "closed by %s" % state.by(closed) if closed else "open"
+    return "== %s == opened by %s, %s" % (name, state.by(state.topics[name][0]), how)
+
+
 def _pages(blocks, used):
     """As many of these blocks as fit into one output, and always the first: (lines, how many blocks)."""
     shown, count = [], 0
@@ -423,6 +430,8 @@ def _owed_list(state):
                 shown = state.shown[False].get(line.id)
                 words += ", shown there %s" % _when(shown) if shown else ", not shown there yet"
             listed.append(words)
+    if any(line.mine for line in owed):
+        listed.append("  To be told when something arrives, run in the background: %s wait" % COMMAND)
     return listed
 
 
@@ -460,7 +469,7 @@ def run(command, args):
         raise RuntimeError("BREG is switched off. Turn the connection on first")
     if not config["talk"]:
         raise RuntimeError(OFF)  # and not how to switch it on: an agent reads this too, and it isn't its decision
-    commands = {"say": say, "topics": topics, "topic": topic, "close": close}
+    commands = {"say": say, "topics": topics, "read": read, "topic": topic, "close": close}
     if command not in commands or (command in ("say", "topic", "close") and not args):
         raise RuntimeError("That isn't how %s is used. See: %s talk" % (command, COMMAND))
     return commands[command](config, args)
@@ -646,7 +655,7 @@ def say(config, args):
     if asks == "nothing":
         said.append("It asks nothing, so nothing is owed for it.")
     else:
-        said.append("You %s%s." % (ASKS[asks][True], ": " + note if note else ""))
+        said.append("You %s%s" % (ASKS[asks][True], ": " + note if note else "."))
     said += _sent(outcome)
     if not state.heard:
         said.append(_never_heard(state))
@@ -709,6 +718,87 @@ def topics(config, args):
     if news:
         notes.append("See what is new, and mark it as shown: %s read" % COMMAND)
     print("\n".join(out + ([""] + notes if notes else [])))
+    return 0
+
+
+@contextmanager
+def _one_reader():
+    """Readers on this side take turns, so that two that start together don't both show the same lines. One that
+    hangs must not keep the others out for good, so nobody waits for more than a few seconds."""
+    lock, until = None, time.monotonic() + 5
+    while lock is None and time.monotonic() < until:
+        try:
+            lock = FileLock("talk-read", wait=False)
+            lock.__enter__()
+        except OSError:
+            lock = None
+            time.sleep(0.1)
+    try:
+        yield
+    finally:
+        if lock:
+            lock.__exit__()
+
+
+def _written(lines):
+    """Whether this reached whoever asked. Nothing may be marked as shown for a reader that is gone."""
+    try:
+        print("\n".join(lines))
+        sys.stdout.flush()
+    except OSError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # or Python fails once more on its way out
+        return False
+    return True
+
+
+def read(config, args):
+    options = _options("read", args, ("--keep",), ("--topic",))
+    trouble = _fetch()
+    with _one_reader():
+        state, name = Talk(config), None
+        if "--topic" in options:
+            state, name = _topic_named(config, state, options["--topic"][-1])
+        new, first = state.new(name), {}
+        for line in new:
+            first.setdefault(line.topic, len(first))
+        new.sort(key=lambda line: first[line.topic])  # by topic, and still oldest first within each
+        blocks, headed = [], set()
+        for line in new:
+            head = [] if line.topic in headed else [_topic_head(state, line.topic), ""]
+            headed.add(line.topic)
+            blocks.append(head + _block(state, line))
+        where = " in %s" % name if name else ""
+        out = ["BREG talk: %s from %s%s." % (_count(len(new), "new line") if new else "nothing new", state.them, where)]
+        if new:
+            out.append(_frame(state))
+        tail = ["", *_owed_list(state)]
+        notes = _notes(state, trouble)
+        tail += ["", *notes] if notes else []
+        shown, count = _pages(blocks, sum(len(line) + 1 for line in out + tail))
+        if count < len(new):
+            out[0] += " This output holds the oldest %d." % count
+        if not _written(out + shown + tail):
+            return 1
+        if not new:
+            return 0
+        if "--keep" in options:
+            last = ["Not marked as shown: with --keep they stay new."]
+        else:
+            _, outcome = _send(config, {"kind": SHOWN, "shown": [line.id for line in new[:count]]}, "", "read")
+            if outcome.state == REFUSED:
+                raise RuntimeError("Not marked as shown: your owner took permission back before the mark could go out.")
+            last = ["Marked as shown, and %s can see that." % state.them]
+            if outcome.state == WAITING:
+                last = [
+                    "Marked as shown on this computer. The mark isn't sent yet: %s." % outcome.why.rstrip("."),
+                    SAVED,
+                ]
+        if count < len(new):
+            again = "%s read%s" % (COMMAND, " --topic " + name if name else "")
+            last.append(
+                "%d more %s new. Go on with: %s" % (len(new) - count, "is" if len(new) - count == 1 else "are", again)
+            )
+        _written(["", *last])
     return 0
 
 

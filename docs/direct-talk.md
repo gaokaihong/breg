@@ -172,7 +172,7 @@ Prints the lines from the other side that haven't been shown yet, oldest first a
 
 - **A budget.** It stops before the line that would take the output past 12,000 characters, and always shows at least one. The programs that run agents cut long output, and a line that was marked but never reached the agent would be lost. The last line says how many are left, for the next `read`.
 - **Then the mark.** Once the output is written, it writes one `shown` mark that names exactly the ids it printed, and sends it. If the output couldn't be written, there is no mark. A mark that waits in the outbox already counts here, so a line is shown once.
-- **It marks for the whole side.** Whoever runs `read` uses up the new lines for everyone on this side. `--keep` shows them without a mark, for a look that shouldn't count. `--topic NAME` shows and marks only that topic.
+- **It marks for the whole side.** Whoever runs `read` uses up the new lines for everyone on this side. Two that start at the same moment take turns, so that both don't show the same lines. `--keep` shows them without a mark, for a look that shouldn't count. `--topic NAME` shows and marks only that topic.
 
 Below the lines, whether there was anything new or not, come who owes whom (section 11) and what the answering agents wrote since the last look (section 12).
 

@@ -585,7 +585,7 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
 
     def shown(self, side, topic="general"):
         """Every command that shows what was written, each with what it printed."""
-        return {command: self.out(side, *command) for command in (("topic", topic),)}
+        return {command: self.out(side, *command) for command in (("topic", topic), ("read", "--keep"))}
 
     def test_the_other_sides_words_come_inside_a_frame(self):
         self.ann.set(peer_name="Robert")
@@ -650,6 +650,157 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
                     self.assertIn(expected, output.splitlines())
                 self.assertIn("bob> and a short one", output.splitlines())
                 self.assertLessEqual(max(len(line) for line in output.splitlines()), 206)
+
+    # ---------- Reading, and the mark that lines were shown ----------
+
+    def marks(self):
+        """The marks the server holds: [(who wrote it, the ids it names)], oldest first."""
+        records = [
+            header(text)[0] for _, text in sorted(self.server().items(), key=lambda file: os.path.basename(file[0]))
+        ]
+        return [(record["from"], record["shown"]) for record in records if record["kind"] == "shown"]
+
+    def test_a_message_is_shown_once(self):
+        ident = self.say(self.bob, "The timeout is 30 minutes now.")
+        first = self.out(self.ann, "read")
+        for expected in ("1 new line from bob's side", "== general == opened by bob's side, open", "[%s]" % ident):
+            self.assertIn(expected, first)
+        self.assertIn("bob> The timeout is 30 minutes now.", first)
+        self.assertIn("Marked as shown", first)
+        again = self.out(self.ann, "read")
+        self.assertIn("nothing new from bob's side", again)
+        self.assertNotIn("30 minutes", again)
+        self.assertEqual(self.marks(), [("ann", [ident])])
+
+    def test_reading_stops_at_its_budget(self):
+        ids = self.plant(*(dict(side="bob", minute=n, body="%d " % n + "word " * 900) for n in range(1, 7)))
+        pages = []
+        for _ in range(4):
+            pages.append(self.out(self.ann, "read"))
+            if not re.search(r"\d more\b.*breg\.py read$", pages[-1], re.M):
+                break
+            self.assertLess(len(pages[-1]), 13000, "the programs that run agents cut long output")
+        printed = [[line[1:].split("]")[0] for line in page.splitlines() if line.startswith("[")] for page in pages]
+        self.assertEqual(sum(printed, []), ids, "every line once, oldest first")
+        self.assertEqual(len(pages), 3)
+        self.assertEqual(self.marks(), [("ann", page) for page in printed], "a mark names exactly what was printed")
+        self.assertIn("nothing new", self.out(self.ann, "read"))
+        # Even where nothing fits, one line is shown, or reading would never get anywhere
+        one = self.bob.python("from breglib import talk\ntalk.BUDGET = 10\ntalk.run('topic', ['general'])")
+        self.assertEqual(len([line for line in one.splitlines() if line.startswith("[")]), 1)
+
+    def test_a_message_that_is_too_long_is_cut_and_marked(self):
+        body = "START " + "x" * 7000 + " END"
+        (ident,) = self.plant(dict(side="bob", minute=1, body=body))
+        page = self.out(self.ann, "read")
+        self.their_words(page, "START")
+        self.their_words(page, " END")
+        self.assertIn("(%d characters left out here" % (len(body) - 6000), page)
+        self.assertLess(len(page), 8000)
+        self.assertEqual(self.marks(), [("ann", [ident])], "or it would be new for ever")
+
+    def test_reading_one_topic_leaves_the_others_new(self):
+        retries, order = self.plant(
+            dict(side="bob", minute=1, body="Five retries stay.", topic="retries"),
+            dict(side="bob", minute=2, body="Database first.", topic="deploy-order"),
+        )
+        one = self.out(self.ann, "read", "--topic", "Retries")
+        self.assertIn("Five retries stay.", one)
+        self.assertNotIn("Database first.", one)
+        self.assertEqual(self.marks(), [("ann", [retries])])
+        rest = self.out(self.ann, "read")
+        self.assertIn("Database first.", rest)
+        self.assertNotIn("Five retries stay.", rest)
+        self.assertEqual(self.marks()[1:], [("ann", [order])])
+        self.assertIn('no topic "retrys"', self.refused(self.ann, "read", "--topic", "retrys"))
+
+    def test_keep_shows_without_marking(self):
+        (ident,) = self.plant(dict(side="bob", minute=1, body="Only a look."))
+        for _ in range(2):
+            looked = self.out(self.ann, "read", "--keep")
+            self.assertIn("bob> Only a look.", looked)
+            self.assertIn("Not marked", looked)
+        self.assertEqual(self.marks(), [])
+        self.assertEqual(self.ann.python(self.PENDING), "0")
+        self.assertIn("bob> Only a look.", self.out(self.ann, "read"))
+        self.assertEqual(self.marks(), [("ann", [ident])])
+
+    def test_no_mark_when_the_output_could_not_be_written(self):
+        self.plant(dict(side="bob", minute=1, body="Was this ever seen?"))
+        reader, writer = os.pipe()
+        os.close(reader)  # whoever asked is gone, and took the other end along
+        gone = subprocess.run(
+            [sys.executable, base.ENTRY, "read"], stdout=writer, stderr=subprocess.PIPE, env=self.ann.env
+        )
+        os.close(writer)
+        self.assertEqual((gone.returncode, gone.stderr), (1, b""))
+        self.assertEqual(self.marks(), [])
+        self.assertEqual(self.ann.python(self.PENDING), "0")
+        self.assertIn("bob> Was this ever seen?", self.out(self.ann, "read"), "a line that reached nobody is still new")
+
+    def test_to_reply_is_only_under_a_line_that_asks(self):
+        told, asked = self.plant(
+            dict(side="bob", minute=1, body="The timeout is 30 minutes now."),
+            dict(side="bob", minute=2, body="Is that enough on your side?", asks="answer"),
+        )
+        page = self.out(self.ann, "read")
+        replies = [line for line in page.splitlines() if "to reply" in line]
+        self.assertEqual(replies, ['  to reply: python3 ~/.breg/core/breg.py say "..." --re ' + asked])
+        (said,) = [line for line in page.splitlines() if line.startswith("[%s]" % told)]
+        self.assertIn("Asks nothing", said, "the mark that it was shown is the receipt")
+
+    def test_a_mark_travels_back(self):
+        first = self.say(self.ann, "The timeout is 30 minutes now.")
+        self.assertIn("Not shown there yet", self.out(self.ann, "topic", "general"))
+        self.assertIn("1 of yours not shown there yet", self.out(self.ann, "topics"))
+        self.assertIn("ann's side can see that", self.out(self.bob, "read"))
+        (mark,) = [header(text)[0] for text in self.server().values() if 'kind: "shown"' in text]
+        self.assertEqual(list(mark), ["v", "id", "kind", "from", "sent_at", "shown", "breg"])
+        self.assertEqual((mark["from"], mark["shown"]), ("bob", [first]))
+        self.assertRegex(self.out(self.ann, "topic", "general"), r"Shown on bob's side \d{4}-\d\d-\d\d \d\d:\d\d\.")
+        self.assertNotIn("not shown there yet", self.out(self.ann, "topics"))
+
+    def test_a_mark_that_cannot_go_out_still_counts_here(self):
+        (ident,) = self.plant(dict(side="bob", minute=1, body="Read on the train."))
+        self.out(self.ann, "topics")
+        self.server_away(True)
+        page = self.out(self.ann, "read")
+        self.assertIn("bob> Read on the train.", page)
+        self.assertIn("goes out once the connection is back", page)
+        again = self.out(self.ann, "read")
+        self.assertNotIn("Read on the train.", again, "a mark that waits already counts on this computer")
+        self.assertIn("Couldn't check the mailbox", again)
+        self.server_away(False)
+        self.ann.python(self.DELIVER)
+        self.assertEqual(self.marks(), [("ann", [ident])])
+
+    def test_two_readers_on_one_side_lose_no_mark(self):
+        ids = self.plant(dict(side="bob", minute=1, body="Line one."), dict(side="bob", minute=2, body="Line two."))
+        pages = []
+        readers = [threading.Thread(target=lambda: pages.append(self.out(self.ann, "read"))) for _ in range(2)]
+        for reader in readers:
+            reader.start()
+        for reader in readers:
+            reader.join()
+        self.ann.python(self.DELIVER)
+        self.assertEqual(len(pages), 2)
+        for words in ("bob> Line one.", "bob> Line two."):
+            self.assertEqual(sum(words in page for page in pages), 1, "readers take turns, so a line is shown once")
+        self.assertEqual(self.marks(), [("ann", ids)])
+        after = self.out(self.ann, "read")
+        self.assertIn("nothing new", after)
+        self.assertNotIn("can't place", after, "every mark is a file of its own, and a whole one")
+
+    def test_a_side_that_never_wrote_is_told_apart(self):
+        never = "Nothing has ever arrived from bob's side"
+        self.assertIn(never, self.out(self.ann, "say", "Anyone there?", "--asks", "answer"))
+        for command in (["topics"], ["topic", "general"], ["read"]):
+            self.assertIn(never, self.out(self.ann, *command))
+        self.say(self.bob, "Here, but I haven't read yours yet.")
+        shown = self.out(self.ann, "topic", "general")
+        self.assertNotIn(never, shown, "no mark can mean that nobody looked, or that talk is off there")
+        self.assertIn("Not shown there yet", shown)
+        self.assertNotIn(never, self.out(self.ann, "say", "Still here.", "--asks", "answer"))
 
     # ---------- Topics ----------
 
@@ -792,6 +943,26 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
         self.assertEqual(summary, "Database first.")
         self.assertEqual((record["topic"], len(record["covers"])), ("deploy-order", 1))
 
+    def test_closing_shows_that_sides_summary_on_both_sides(self):
+        asked = self.say(
+            self.ann, "Merge before the release or after?", "--topic", "merge", "--new", "--asks", "answer"
+        )
+        unseen = self.refused(self.bob, "close", "merge", "After the release.")
+        self.assertIn("read --topic merge", unseen, "a summary can't settle what its writer never saw")
+        self.out(self.bob, "read")
+        self.out(self.bob, "close", "merge", "After the release.\nBoth sides are fine with it.")
+        page = self.out(self.ann, "read")
+        self.assertIn("== merge == opened by you, closed by bob's side", page, "it arrives as something new")
+        self.assertIn("bob's side closed the topic with this summary, which covers 1 line", page)
+        self.assertIn("bob> After the release.", page)
+        self.assertNotIn(asked, page[page.index("bob> Both sides") :], "what it covers is settled")
+        for side, whose in ((self.ann, "closed by bob's side"), (self.bob, "closed by you")):
+            listed = self.out(side, "topics", "--all")
+            self.assertRegex(
+                listed, r"merge: opened by .*, %s \d{4}-.* summary starts:\nbob> After the release\." % whose
+            )
+            self.assertIn(NOTHING_OWED, listed)
+
     # ---------- Who owes whom ----------
 
     def test_who_owes_whom_comes_from_the_messages(self):
@@ -874,6 +1045,71 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
         self.assertEqual(self.bob.files("t/ann"), [ident + ".md"])
         self.assertEqual(list(self.server()), ["t/ann/%s.md" % ident])
         self.assertEqual(len(self.server("a")), 1)
+
+    def test_a_message_from_a_later_version_is_still_read(self):
+        poll, plain = self.plant(
+            dict(
+                side="bob",
+                minute=1,
+                body="Tea or coffee?",
+                topic="kitchen",
+                kind="poll",
+                v=2,
+                asks="vote",
+                options=["tea", "coffee"],
+            ),
+            dict(
+                side="bob", minute=2, body="An ordinary line in a newer format.", v=3, mood="calm", asks_note="no hurry"
+            ),
+        )
+        page = self.out(self.ann, "read")
+        for expected in (
+            "bob> Tea or coffee?",
+            "bob> (kind) poll",
+            "bob> (asks) vote",
+            'bob> (other) options: ["tea", "coffee"]',
+            "bob> (other) v: 2",
+            "A kind of message this version doesn't know",
+            "bob's side asks for something this version has no word for",
+            "bob> An ordinary line in a newer format.",
+            'bob> (other) mood: "calm"',
+            "bob> (asks) no hurry",
+        ):
+            self.assertIn(expected, page)
+        self.assertEqual(self.marks(), [("ann", [poll, plain])], "an unknown kind counts as new and is marked as shown")
+        owed = self.owed(self.ann)
+        self.assertIn("You owe bob's side 1", owed, "an unknown word still asks")
+        self.assertIn(poll, owed)
+        self.assertEqual(self.ann.calls(), [], "nothing is started by any of it")
+
+    def test_both_sides_writing_at_once_lose_nothing(self):
+        pages = {"ann": [], "bob": []}
+
+        def talk(side, name):
+            for n in range(3):
+                self.command(side, "say", "%s's line %d." % (name, n))
+                pages[name].append(self.command(side, "read").stdout)
+
+        sides = (self.ann, "ann"), (self.bob, "bob")
+        threads = [threading.Thread(target=talk, args=side) for side in sides]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        for _ in range(2):  # whatever lost the race for the server four times in a row goes out now
+            for side, name in sides:
+                side.python(self.DELIVER)
+                pages[name].append(self.out(side, "read"))
+        for (_, reader), writer in zip(sides, ("bob", "ann")):
+            for n in range(3):
+                line = "%s> %s's line %d." % (writer, writer, n)
+                self.assertEqual(sum(page.count(line) for page in pages[reader]), 1, line)
+        kinds = [header(text)[0]["kind"] for text in self.server().values()]
+        self.assertEqual(kinds.count("talk"), 6)
+        self.assertEqual(sorted(set(sum((shown for _, shown in self.marks()), []))), sorted(self.lines_on_server()))
+
+    def lines_on_server(self):
+        return [header(text)[0]["id"] for text in self.server().values() if header(text)[0]["kind"] == "talk"]
 
     def released(self):
         """Every release this clone knows of: [(tag, the folder its core was unpacked into)]."""
