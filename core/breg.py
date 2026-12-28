@@ -26,6 +26,11 @@ from breglib.config import load_config, log, run_path, write_json
 ASK_WAIT_SECONDS = 600
 SAVED = "It's saved on this computer and goes out once the connection is back."
 KEPT = SAVED + " No need to ask again."
+# Under an answer that an agent wrote, so that nobody takes it for the person or for the agent that person works with
+BY_THE_AGENT = (
+    "(Answered by the read-only agent on {peer}'s side, from what {peer} has opened. It isn't {peer}, and it isn't the "
+    "agent {peer} works with: it can't decide or promise anything.{reach})"
+)
 
 
 def ask(question, wait, from_menu):
@@ -45,8 +50,12 @@ def ask(question, wait, from_menu):
     elif not wait:
         print(name)
     if wait:
-        _, answer = split_reply(wait_for_reply("a", name, ASK_WAIT_SECONDS))
+        record, answer = split_reply(wait_for_reply("a", name, ASK_WAIT_SECONDS))
         print(answer or "No answer within ten minutes. It will show up in the app when it arrives.")
+        if answer and (record.get("locked") or record.get("model")):  # older versions only name the model
+            config = load_config()
+            reach = " To reach that agent: breg.py say" if config["talk"] else ""
+            print(BY_THE_AGENT.format(peer=config["peer_name"], reach=reach))
     return 0
 
 

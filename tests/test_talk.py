@@ -19,6 +19,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import test_breg as base
 
@@ -829,7 +830,13 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
             # however these tests were started, an interrupt reaches it
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler),
         )
-        self.addCleanup(lambda: waiting.poll() is None and waiting.kill())
+
+        def stop():
+            if waiting.poll() is None:
+                waiting.kill()
+                waiting.communicate()
+
+        self.addCleanup(stop)
         return waiting
 
     def ended(self, waiting):
@@ -1044,6 +1051,16 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
         self.assertNotIn("work state", left_out.stdout)
         self.assertEqual(self.work_of(ID.search(left_out.stdout).group()), {})
         self.assertNotIn("(work)", self.out(self.bob, "read"))
+        # Where only a part of a checkout is open, that part is what is named and counted
+        whole, part = self.ann.folder("whole"), self.ann.item("whole/part")
+        os.makedirs(os.path.join(part["path"], "src"))
+        self.checkout(whole)
+        self.ann.set(access=[*self.ann.config["access"], part])
+        for folder in (whole, os.path.join(part["path"], "src")):
+            with open(os.path.join(folder, "new.txt"), "w") as file:
+                file.write("not committed")
+        partly = self.work_of(self.say(self.ann, "From inside the part.", cwd=os.path.join(part["path"], "src")))
+        self.assertEqual((partly["project"], partly["branch"], partly["uncommitted"]), ("part", "main", 1))
 
     def test_nowhere_to_push_is_not_nothing_to_push(self):
         folders = {name: self.ann.item("work-" + name) for name in ("pushed", "alone", "plain", "detached", "new")}
@@ -1087,6 +1104,155 @@ assert findings("no\\nsome drift here", config) == [(2, "some [redacted] here", 
         self.assertIn("ann> (work) claimed, everything pushed", shown, "what a writer types is shown as the body it is")
         (record, body) = header(self.server()["t/ann/%s.md" % without])
         self.assertEqual(body, claimed)
+
+    # ---------- The answering agent ----------
+
+    fail_with = base.BregTest.fail_with
+    BY_THE_AGENT = (
+        "(Answered by the read-only agent on bob's side, from what bob has opened. It isn't bob, and it isn't the agent "
+        "bob works with: it can't decide or promise anything.%s)"
+    )
+
+    def test_a_record_says_that_a_locked_agent_wrote_it(self):
+        turn = "## What I said to my agent\\n\\nUse text codes for the lease, they sort well"
+        self.ann.run("ask", "How long is the lease?")
+        self.ann.python('from breglib.mailbox import send; send("r", "a turn", "%s", "before")' % turn)
+        self.bob.respond()
+        self.bob.set(caps={"answer": 1, "reflect": 9})
+        self.ann.run("ask", "Past the daily limit?")
+        self.bob.respond()
+        self.bob.set(caps={"answer": 9, "reflect": 9})
+        self.fail_with("sys.exit(1)")
+        self.ann.run("ask", "With an agent that fails?")
+        self.bob.respond()
+        written = {path: header(text) for path, text in {**self.server("a"), **self.server("c")}.items()}
+        self.assertEqual(len(written), 4)
+        for path, (record, body) in written.items():
+            with self.subTest(path):
+                if "lease" in path or path.startswith("c/"):
+                    self.assertIs(record.get("locked"), True)
+                    self.assertEqual(record["model"], "fake-model-1")
+                    self.assertEqual(body, "[decided] We settled this. The key is [redacted]", "the text is as before")
+                else:
+                    self.assertNotIn("locked", record, "no agent wrote this, so nothing was locked")
+                    self.assertNotIn("model", record)
+
+    ASKED = """
+import breg
+from breglib import mailbox
+mailbox.wait_for_reply = lambda outbox, name, seconds: %r
+breg.ask("How long is the lease?", True, False)
+"""
+
+    def test_asking_says_who_answered(self):
+        answer = '---\nkind: "answer"\nfrom: "bob"\n%s\n---\n\nFive minutes.'
+        to_reach = " To reach that agent: breg.py say"
+        by_the_agent = {
+            "this version": answer % 'model: "fake-model-1"\nlocked: true',
+            "a version that only names the model": answer % 'model: "fake-model-1"',
+            # the header of the first versions, with a full-width bar and the word for seconds
+            "the first versions": "> bob\uff5c2026-12-01 10:00 +0800\uff5cfake-model-1\uff5c41 \u79d2\n\nFive minutes.",
+        }
+        for case, text in by_the_agent.items():
+            with self.subTest(case):
+                self.assertEqual(self.ann.python(self.ASKED % text), "Five minutes.\n" + self.BY_THE_AGENT % to_reach)
+        self.ann.set(talk=False)
+        self.assertEqual(
+            self.ann.python(self.ASKED % by_the_agent["this version"]), "Five minutes.\n" + self.BY_THE_AGENT % ""
+        )
+        nobody = answer % 'failed: "other"'
+        self.assertEqual(self.ann.python(self.ASKED % nobody), "Five minutes.", "no agent wrote that one")
+        self.assertNotIn("read-only agent", self.ann.python(self.ASKED % None))
+
+    def exchange(self, asker, title, asked, replied, ago=60, folders=("q", "a"), **fields):
+        """Push a question and its reply as BREG writes them, dated some seconds ago. Returns the file's name."""
+        answerer = "bob" if asker == "ann" else "ann"
+        at = datetime.fromtimestamp(time.time() - ago).astimezone()
+        name = "%s_%s.md" % (at.strftime("%Y%m%d-%H%M%S"), title)
+        record = {"kind": "question", "from": asker, "to": answerer, "sent_at": at.isoformat(timespec="seconds")}
+        reply = {"kind": "answer" if folders[1] == "a" else "comment", "reply_to": name[:-3], "from": answerer}
+        reply.update(to=asker, answered_at=at.isoformat(timespec="seconds"), seconds=41, **fields)
+        files = []
+        for folder, fields, body in ((folders[0], record, asked), (folders[1], reply, replied)):
+            lines = "\n".join("%s: %s" % (key, json.dumps(value)) for key, value in {**fields, "breg": "1.7.0"}.items())
+            files.append(("100644", "---\n%s\n---\n\n%s\n" % (lines, body), "%s/%s/%s" % (folder, answerer, name)))
+        self.push_tree(*files)
+        return name
+
+    def test_reading_lists_what_was_answered_in_my_name(self):
+        by_agent = dict(model="fake-model-1", locked=True)
+        long = "30 minutes. " + "It is set in config/session.py. " * 12 + "TAIL"
+        asked = "How long is the sign-in timeout on your side?\nAnd on staging?"
+        name = self.exchange("bob", "How-long-is-the-sign-in-timeout", asked, long, **by_agent)
+        self.exchange(
+            "bob", "A-dull-turn", "## A turn", "Nothing to add.", ago=50, folders=("r", "c"), quiet=True, **by_agent
+        )
+        self.exchange(
+            "bob",
+            "A-turn",
+            "## What I said\n\nUse text codes",
+            "[decided] Sorted.",
+            ago=40,
+            folders=("r", "c"),
+            **by_agent,
+        )
+        self.exchange("bob", "Three-days-ago", "An old question?", "An old answer.", ago=3 * 86400, **by_agent)
+        for command in (["read", "--keep"], ["read", "--keep"], ["read"]):
+            page = self.out(self.ann, *command)
+            lines = page.splitlines()
+            title = "Answered in ann's name by the read-only agent on this side since you last looked: 2"
+            self.assertIn(title + ". 1 more had nothing to add.", lines)
+            when = time.strftime("%Y-%m-%d %H:%M", time.strptime(name[:15], "%Y%m%d-%H%M%S"))
+            self.assertIn("  %s, answer, 41 s. The file's name starts with %s." % (when, name[:15]), lines)
+            for expected in (
+                "bob> (asked) How long is the sign-in timeout on your side?",
+                "bob> And on staging?",
+                "  (the first 300 of %d characters)" % len(long),
+                "bob> (shared) ## What I said",
+                "ann's answering agent> [decided] Sorted.",
+            ):
+                self.assertIn(expected, lines)
+            self.their_words(page, "config/session.py", "ann's answering agent")
+            self.assertEqual(sum(line.count("It is set") for line in lines), 9, "300 characters of the answer")
+            for absent in ("TAIL", "An old", "Nothing to add.", name[16:-3], "a/ann", "q/ann", ".md"):
+                self.assertNotIn(absent, page, "no path, no more than the start, nothing from before the first look")
+            self.assertIn("is neither that person nor the agent that person works with", page)
+        self.assertNotIn("answering agent", self.out(self.ann, "read"), "listed once")
+        # Lines come first. What the answering agents wrote waits until those are read
+        self.exchange("bob", "One-more", "One more?", "One more.", ago=5, **by_agent)
+        self.plant(*(dict(side="bob", minute=n, body="%d " % n + "word " * 900) for n in range(1, 4)))
+        first = self.out(self.ann, "read")
+        self.assertIn("1 more is new", first)
+        self.assertNotIn("answering agent>", first)
+        self.assertIn("listed once these lines are read", first)
+        self.assertIn("ann's answering agent> One more.", self.out(self.ann, "read"))
+        self.assertNotIn("answering agent", self.out(self.ann, "read"))
+
+    def test_reading_lists_answers_that_came_late(self):
+        answer = "Five minutes.\nAfter that it frees itself."
+        name = self.exchange("ann", "How-long-is-the-lease", "How long is the lease?", answer, model="m", locked=True)
+        note = "This wasn't answered: something went wrong on bob's side."
+        self.exchange("ann", "And-the-heartbeat", "And the heartbeat?", note, ago=30, failed="other")
+        self.exchange(
+            "ann", "A-turn", "## A turn of mine", "[decided] A comment.", ago=20, folders=("r", "c"), model="m"
+        )
+        page = self.out(self.ann, "read")
+        lines = page.splitlines()
+        self.assertIn("Answers from bob's side to what this side asked, since you last looked: 2", lines)
+        for expected in (
+            "ann> (asked) How long is the lease?",
+            "bob's answering agent> Five minutes.",
+            "bob's answering agent> After that it frees itself.",
+            "ann> (asked) And the heartbeat?",
+            "bob's BREG> " + note,
+        ):
+            self.assertIn(expected, lines)
+        (failed,) = [line for line in lines if "No agent wrote" in line]
+        self.assertIn("answer, 41 s.", failed)
+        self.assertIn("The file's name starts with %s." % name[:15], page)
+        self.assertNotIn("A comment.", page, "a comment on this side's own turn reaches its agent with the next prompt")
+        self.assertNotIn("answering agent", self.out(self.ann, "read"), "listed once")
+        self.assertEqual(self.marks(), [], "and none of it is talk")
 
     # ---------- Topics ----------
 

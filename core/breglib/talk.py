@@ -35,8 +35,28 @@ from datetime import datetime
 
 from breglib import outbox
 from breglib.access import Permission, allows, permission, reach, real
-from breglib.config import CONFIG_PATH, STATE_PATH, FileLock, check_interval, load_config, read_json, write_json
-from breglib.mailbox import REFUSED, WAITING, deliver, git, publish, pull, read_message, remote_refs, visible_text
+from breglib.config import (
+    CONFIG_PATH,
+    STATE_PATH,
+    FileLock,
+    check_interval,
+    load_config,
+    read_json,
+    run_path,
+    write_json,
+)
+from breglib.mailbox import (
+    REFUSED,
+    WAITING,
+    conversations,
+    deliver,
+    git,
+    publish,
+    pull,
+    read_message,
+    remote_refs,
+    visible_text,
+)
 from breglib.record import now, split_record, with_record
 from breglib.redact import HEX_DIGITS, findings
 
@@ -48,6 +68,8 @@ MAX_NOTE_CHARS = 200
 MAX_NAME_CHARS = 48
 WIDTH = 200  # of a line of the other side's words, before it goes on behind the prefix
 BUDGET = 12000  # characters per output. The programs that run agents cut long output, and what is cut was never read
+START = 300  # characters of a question and of its answer, where `read` lists what the answering agents wrote
+LISTED = "talk-listed.json"  # in run/: which of those `read` has listed, so that each is listed once
 # What a line asks for, about one of theirs and about one of ours
 ASKS = {
     "answer": ("asks for an answer", "asked for an answer"),
@@ -437,6 +459,75 @@ def _owed_list(state):
     return listed
 
 
+def _replied_at(item):
+    try:
+        return datetime.fromisoformat(item["reply_record"]["answered_at"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return item["at"]
+
+
+def _exchange(state, item):
+    """One exchange with an answering agent, as `read` lists it: a line of BREG's own, then the start of what was
+    asked and of what was written back, each behind the prefix of whoever wrote it. No path: the asker's program
+    made the file's name from the question."""
+    record, name = item["reply_record"], os.path.basename(item["id"])
+    ours = item["dir"] == "in"  # asked from the other side, and written back in this side's name
+    head = "  %s, %s" % (_when(_replied_at(item)), "answer" if item["kind"] == "answer" else "comment")
+    if isinstance(record.get("seconds"), int):
+        head += ", %d s" % record["seconds"]
+    by_agent = record.get("locked") or record.get("model")  # older versions only name the model
+    head += "." if by_agent else ". No agent wrote this: it is BREG's own note."
+    if re.match(r"\d{8}-\d{6}", name):
+        head += " The file's name starts with %s." % name[:15]
+    asker, answerer = (state.peer, state.me) if ours else (state.me, state.peer)
+    asked = "(%s) %s" % ("asked" if item["kind"] == "answer" else "shared", item["ask"])
+    lines = [head]
+    for who, text in ((asker, asked), (answerer + ("'s answering agent" if by_agent else "'s BREG"), item["reply"])):
+        lines += _behind(who, text[:START].rstrip())[0]
+        if len(text) > START:
+            lines.append("  (the first %d of %d characters)" % (START, len(text)))
+    return lines
+
+
+def _since_last_look(config, state):
+    """What the answering agents wrote that `read` hasn't listed yet: ([(lines, the exchanges they are about)],
+    what to remember once they were shown). The first look goes back a day."""
+    memory = read_json(run_path(LISTED), None)
+    memory = memory if isinstance(memory, dict) else {}
+    since = memory.get("since") if isinstance(memory.get("since"), (int, float)) else time.time() - 24 * 3600
+    listed = set(_ids(memory.get("listed")))
+    items, _ = conversations(config, limit=200)
+    # A comment on this side's own turn isn't listed: it reaches this side's agent with its owner's next prompt
+    fresh = [
+        item
+        for item in sorted(items, key=_replied_at)
+        if item["reply"] and item["id"] not in listed and _replied_at(item) >= since
+        if item["dir"] == "in" or item["kind"] == "answer"
+    ]
+    titles = (
+        (True, "Answered in %s's name by the read-only agent on this side since you last looked" % state.me),
+        (False, "Answers from %s to what this side asked, since you last looked" % state.them),
+    )
+    blocks = []
+    for ours, title in titles:
+        group = [item for item in fresh if (item["dir"] == "in") == ours]
+        quiet = [item for item in group if item["quiet"]]
+        if not group:
+            continue
+        title += ": %d" % (len(group) - len(quiet))
+        title += ". %d more had nothing to add." % len(quiet) if quiet else ""
+        if not blocks:
+            title = (
+                "An answering agent is the locked, read-only helper that answers for a person from the folders that "
+                "person opened.\nIt is neither that person nor the agent that person works with: what it wrote decides "
+                "and promises nothing.\n\n" + title
+            )
+        said = [(_exchange(state, item), [item["id"]]) for item in group if item not in quiet] or [([], [])]
+        said[0] = (title.split("\n") + said[0][0], [item["id"] for item in quiet] + said[0][1])
+        blocks += said
+    return blocks, {"since": since, "listed": sorted(listed & {item["id"] for item in items})}
+
+
 def _notes(state, trouble):
     """What a reader has to know about the listing itself."""
     notes = []
@@ -584,13 +675,18 @@ def _work_state(config, folder):
     this computer goes along: no path, no file name, no commit message."""
     scope = reach(config)
     if not (os.path.isdir(folder) and allows(scope, folder)):
-        return {}, "that folder isn't inside a place your owner has opened to %s's side" % config["peer_name"]
+        opened = "BREG reads it only from a folder your owner has opened to %s's side. --work FOLDER names one."
+        return {}, opened % config["peer_name"]
     try:
         top = _git_says(folder, "rev-parse", "--show-toplevel")
         if top is None:
             return {"project": os.path.basename(real(folder))}, ""
         if allows(scope, top):
-            folder = top  # otherwise only a part of the checkout is open, and that part is all that is named or counted
+            folder = top
+        else:  # only a part of the checkout is open, and that part is all that is named or counted
+            folder = real(folder)
+            while allows(scope, os.path.dirname(folder)):
+                folder = os.path.dirname(folder)
         state = {"project": os.path.basename(real(folder)), "branch": _git_says(folder, "branch", "--show-current")}
         commit = _git_says(folder, "rev-parse", "--verify", "--quiet", "HEAD")
         if not _git_says(folder, "remote"):
@@ -600,7 +696,7 @@ def _work_state(config, folder):
         changed = _git_says(folder, "status", "--porcelain", "--untracked-files=all", "--", ".")
         state.update(commit=(commit or "")[:12], uncommitted=len(changed.splitlines()))
     except (OSError, TypeError, ValueError, AttributeError, subprocess.TimeoutExpired):
-        return {}, "Git gave no answer for that folder"
+        return {}, "Git gave no answer for that folder."
     return {field: state[field] for field in WORK if state.get(field)}, ""
 
 
@@ -611,10 +707,10 @@ def _work(config, options):
     try:
         state, why = _work_state(config, options["--work"][-1] if "--work" in options else os.getcwd())
     except OSError:  # the folder this runs in is gone
-        state, why = {}, "this folder can't be read"
+        state, why = {}, "the folder this runs in is gone."
     if state:
         return state, ["Went along, read by BREG: " + _work_words(state)]
-    return state, ["No work state went along: %s. --work FOLDER reads it from one that is." % why]
+    return state, ["No work state went along: " + why]
 
 
 def _check(config, parts):
@@ -830,14 +926,28 @@ def read(config, args):
         out = ["BREG talk: %s from %s%s." % (_count(len(new), "new line") if new else "nothing new", state.them, where)]
         if new:
             out.append(_frame(state))
-        tail = ["", *_owed_list(state)]
-        notes = _notes(state, trouble)
-        tail += ["", *notes] if notes else []
-        shown, count = _pages(blocks, sum(len(line) + 1 for line in out + tail))
+        owed, notes = ["", *_owed_list(state)], _notes(state, trouble)
+        shown, count = _pages(blocks, sum(len(line) + 1 for line in out + owed + notes))
         if count < len(new):
             out[0] += " This output holds the oldest %d." % count
-        if not _written(out + shown + tail):
+        # What the answering agents wrote comes after the lines, and not at all for a look at one topic
+        answered, memory = ([], None) if name else _since_last_look(config, state)
+        if answered and count < len(new):
+            answered, listed = (
+                [],
+                ["", "The answering agents wrote something as well. It is listed once these lines are read."],
+            )
+        else:
+            used = sum(len(line) + 1 for line in out + shown + owed + notes)
+            listed, fit = _pages([lines for lines, _ in answered], used)
+            if fit < len(answered):
+                listed += ["", "There is more from the answering agents, at the next read."]
+            answered = answered[:fit]
+        if not _written(out + shown + owed + listed + (["", *notes] if notes else [])):
             return 1
+        if memory and "--keep" not in options:
+            memory["listed"] = sorted({*memory["listed"], *(key for _, keys in answered for key in keys)})
+            write_json(run_path(LISTED), memory)
         if not new:
             return 0
         if "--keep" in options:

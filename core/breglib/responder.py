@@ -102,6 +102,8 @@ def respond(name, path, channel):
     }
     if model:  # absent when the cap was hit or the run failed, since no agent answered
         fields.update(agent=config["harness"], model=model, effort=config[kind]["effort"], earlier=len(earlier))
+        # Whoever reads this can then say, in their own language, that the read-only run wrote it and not the person
+        fields["locked"] = True
     reply_path = "%s/%s/%s" % (channel.outbox, config["side"], name)
     reply = with_record(fields, body, config, legacy=not asked)
     outcome = publish({reply_path: reply}, "%s: %s" % (label, title_of(name)), allowed)
