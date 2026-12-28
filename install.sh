@@ -64,7 +64,7 @@ if [[ -z "$update" ]]; then
         exit 1
       fi
     else
-      git clone -q -- "$mailbox" "$box"
+      git clone -q -c core.symlinks=false -- "$mailbox" "$box"  # only plain files belong in there
     fi
     git -C "$box" config user.name "$me"
     git -C "$box" config user.email "${me:l}@breg.local"

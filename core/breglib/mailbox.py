@@ -9,6 +9,11 @@ Besides these there are daily/, a page a day for those who switch that on, and m
 The folder on this machine is a copy of the server's, nothing more. A power cut can leave Git in a state it refuses to
 work with, and until 1.6.1 that meant no mail at all until someone cleaned up by hand. So anything we write goes to the
 outbox first (see outbox.py), and a copy that's in a bad state is simply taken from the server again.
+
+Whoever can push to the mailbox decides what is in it, and Git can store more than text: links, and references to other
+repositories. We read and write these files outside the agent's sandbox, so a link must never lead us out of the
+folder. That's checked twice: a version with anything but plain files in it isn't taken over at all, and every path is
+looked at again before it's read or written, because an older BREG may have left something here.
 """
 
 import glob
@@ -36,6 +41,8 @@ GIT_ENV = {
 # git likes to tidy up in a detached process. That would look like something our agent left behind, see process.py
 IN_FRONT = ("-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false")
 IN_FRONT += ("-c", "http.lowSpeedLimit=100", "-c", "http.lowSpeedTime=15")  # give up on a server that stops talking
+# Should a link get past us after all, Git writes it down as a small text file
+NO_LINKS = ("-c", "core.symlinks=false")
 PUSH_ATTEMPTS = 4
 NOW = 60  # seconds that something may take to go out when it has to go out now
 MILESTONES = "milestones.md"
@@ -43,6 +50,7 @@ MILESTONES_START = "# Milestones\n\n| Date | Side | Milestone |\n|---|---|---|"
 MAX_SHOWN_CHARS = 6000
 MAX_ASK_CHARS = 8000  # how much of a question the answering agent reads; past that, the middle is left out
 MAX_TITLE_CHARS = 48  # of a filename
+NOT_PLAIN = "Something in the mailbox isn't a plain file, so BREG takes nothing from it and sends nothing. Its name is in run/breg.log. Once it's removed from the mailbox, everything goes on by itself"
 NOTHING_TO_ADD = "Nothing to add."
 # Since 1.7 the record says when a reply is quiet. Older versions look for this phrase instead, "nothing to add" in
 # Chinese. Spelled out in escapes because the text itself no longer appears anywhere
@@ -94,7 +102,8 @@ CHANNELS = (Channel("q", "a", "answer"), Channel("r", "c", "reflect"))
 
 
 def git(*args, check=True, cwd=None, timeout=60):
-    command = ["git", *IN_FRONT, "-C", cwd or load_config()["box"], *args]
+    # The update's source goes through here as well, and what's in there is none of the mailbox's business
+    command = ["git", *IN_FRONT, *(() if cwd else NO_LINKS), "-C", cwd or load_config()["box"], *args]
     env = {**os.environ, **GIT_ENV}
     # A calling agent's identity variables override the alias configured in the mailbox, even for presence.
     for key in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
@@ -116,6 +125,37 @@ def _git_failure(output):
     return output.strip().split("\n")[-1][:160]
 
 
+_last_odd = None
+
+
+class NotPlain(RuntimeError):
+    """The mailbox holds something that isn't a plain file. Our copy is fine, so there's nothing to repair."""
+
+    def __init__(self):
+        super().__init__(NOT_PLAIN)
+
+
+def _refuse_links(commit):
+    """Before any of it reaches the folder. We stay on the last version that was fine, keep what's waiting to go out,
+    and look again at the next check."""
+    # Without -z, Git spells out unusual names, so none of them can break the output or our log
+    rows = git("ls-tree", "-r", commit).stdout.splitlines()
+    odd = [row.partition("\t")[2] for row in rows if not row.startswith("100")]  # 120000 is a link, 160000 a repository
+    if odd:
+        global _last_odd
+        if odd != _last_odd:  # we look again every few seconds
+            log("Not a plain file in the mailbox: %s" % ", ".join(odd[:5])[:400])
+        _last_odd = odd
+        raise NotPlain
+
+
+def _leads_astray(path, box=None):
+    """Whether anything between the mailbox folder and this file is a link, or the path leaves the folder. Where the
+    folder itself is doesn't matter: the owner may have put it behind a link of their own."""
+    box = box or load_config()["box"]
+    return os.path.realpath(path) != os.path.join(os.path.realpath(box), os.path.relpath(path, box))
+
+
 def pull():
     with FileLock("box"):
         _connected()  # the switch can change while another writer holds the lock
@@ -126,6 +166,8 @@ def _sync():
     """Make our copy match the server's, whatever state it's in. Call with the lock held."""
     try:
         return _take_servers_version()
+    except NotPlain:
+        raise
     except RuntimeError:
         if _is_sound():
             raise  # the network, or the server said no
@@ -139,6 +181,7 @@ def _take_servers_version():
         path = os.path.join(box, ".git", name)
         shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else _remove(path)
     git("fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    _refuse_links("origin/main")
     # A clone may have no first commit locally when the server's default branch isn't main.
     head = git("rev-parse", "--verify", "-q", "HEAD", check=False)
     behind = head.stdout != git("rev-parse", "origin/main").stdout
@@ -151,8 +194,9 @@ def _take_servers_version():
     waiting = outbox.items()
     outbox.drop_what_is_no_longer_allowed(waiting)
     for path in git("ls-files", "--others", "-z").stdout.split("\0"):
-        if path and not any(path in item["files"] for item in waiting.values()):
-            _remove(os.path.join(box, path))
+        whole = os.path.join(box, path)
+        if path and (_leads_astray(whole, box) or not any(path in item["files"] for item in waiting.values())):
+            _remove(whole)  # a link itself, never what it leads to
     # What's still waiting to go out stays visible. Whatever is there already gets replaced, not trusted: it may have
     # been cut short, or be what the server has, like this morning's summary when there's a new one
     for item in waiting.values():
@@ -164,6 +208,8 @@ def _take_servers_version():
 def _with_row(path, row):
     """Both sides add to the milestones, so what waits is only our row, and it goes under whatever is there by now."""
     table = MILESTONES_START
+    if _leads_astray(path):
+        raise NotPlain
     if os.path.exists(path):
         with open(path, encoding="utf-8") as file:
             table = file.read().rstrip("\n")
@@ -226,7 +272,8 @@ def _start_over():
     # A pre-existing box.new need not be ours. Only discard the scratch directory we made.
     with tempfile.TemporaryDirectory(dir=os.path.dirname(box)) as staging:
         fresh = os.path.join(staging, "box")
-        git("clone", "-q", settings.pop("remote.origin.url"), fresh, cwd=os.path.dirname(box))
+        # After the word clone the setting also stays in the new copy, for Git used by hand
+        git("clone", "-q", *NO_LINKS, settings.pop("remote.origin.url"), fresh, cwd=os.path.dirname(box))
         for key, value in settings.items():
             git("config", key, value, cwd=fresh)
         # An unreadable index can stop the first fetch before we see 1.6's unsent mail. Ask just for
@@ -244,6 +291,8 @@ def _start_over():
 
 def _write(path, text):
     """Renamed into place, so that a hook waiting for a comment never reads half of it."""
+    if _leads_astray(path) or _leads_astray(path + ".new"):
+        raise NotPlain
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".new", "w", encoding="utf-8") as file:
         file.write(text.rstrip("\n") + "\n")
@@ -486,7 +535,7 @@ def wait_for_reply(outbox, name, seconds):
     while time.monotonic() < deadline:
         if os.path.exists(path):
             _connected()
-            return read_text(path)
+            return read_message(path)
         time.sleep(3)
         # CLI and hook waits run in their own processes. Stopping the daemon's poll cannot stop these.
         _connected()
@@ -500,7 +549,9 @@ def wait_for_reply(outbox, name, seconds):
 def _inbox_files(config, channel, owner):
     # Only the extension is a pattern. A mailbox folder can have brackets in its name.
     folder = os.path.join(config["box"], channel.inbox, owner)
-    return glob.glob(os.path.join(glob.escape(folder), "*.md"))
+    if _leads_astray(folder, config["box"]):
+        return []
+    return [path for path in glob.glob(os.path.join(glob.escape(folder), "*.md")) if not os.path.islink(path)]
 
 
 def unanswered(config):
@@ -535,7 +586,7 @@ def earlier_exchanges(config, name, asked, channel, scan=60):
                 older.append((old_name, path, source))
     older.sort(reverse=True)
     for old_name, path, source in older[:scan]:
-        record, ask = split_record(read_text(path))
+        record, ask = split_record(read_message(path))
         age = sent - sent_time(record, old_name)
         if age > recall_window(config) or len(found) >= config["recall"]["turns"]:
             break
@@ -566,6 +617,11 @@ def shorten(text, limit):
     head, tail = limit // 2, limit - limit // 2
     left_out = len(text) - head - tail
     return "%s\n\n[... %d characters left out here ...]\n\n%s" % (text[:head], left_out, text[-tail:]), left_out
+
+
+def read_message(path):
+    """A file in the mailbox, or None if it's missing or a link leads there."""
+    return None if _leads_astray(path) else read_text(path)
 
 
 def read_text(path):
@@ -621,7 +677,7 @@ def conversations(config, limit=30, scan=200):
     entries = sorted(entries, key=lambda entry: entry[:2], reverse=True)[:scan]
     dated = []
     for _, name, direction, owner, channel, path in entries:
-        ask_record, ask = split_record(read_text(path))
+        ask_record, ask = split_record(read_message(path))
         shown, _ = shorten(ask, MAX_SHOWN_CHARS)
         dated.append((sent_time(ask_record, name), name, direction, owner, channel, ask_record, shown))
     dated.sort(key=lambda entry: entry[:2], reverse=True)
@@ -632,7 +688,7 @@ def conversations(config, limit=30, scan=200):
         # Beyond the visible rows only unread replies to us can still affect the badge.
         if len(items) >= limit and (direction == "in" or key in seen):
             continue
-        reply_text = read_text(os.path.join(config["box"], key))
+        reply_text = read_message(os.path.join(config["box"], key))
         reply_record, reply = split_reply(reply_text) if reply_text else ({}, None)
         quiet = is_quiet(reply_record, reply)
         is_new = direction == "out" and bool(reply) and not quiet and key not in seen

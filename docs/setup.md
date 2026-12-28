@@ -229,6 +229,7 @@ These change between versions. The official pages: [Claude Code desktop](https:/
 |---|---|
 | Can't reach mailbox | Run `git ls-remote <address>` in a terminal. Does it ask for a password? Is the machine in between down? What you asked meanwhile is kept and goes out by itself |
 | Can't reach mailbox, though `git ls-remote` works | The mailbox is on your local network, and macOS doesn't let the background service (python3) in. Allow it under **System Settings → Privacy & Security → Local Network** |
+| "Something in the mailbox isn't a plain file" | Somebody put a link or another repository into the mailbox. BREG only takes plain files from it, and stops until that one is gone. Its name is in `~/.breg/run/breg.log`. Ask the other side about it, then delete it from the repository. What you asked meanwhile is kept |
 | You chose to share, and nothing goes out | The hooks aren't trusted, sharing is off for that place, or the message was very short |
 | The answer says "that part isn't open" | It isn't among the folders the other side has opened. Ask them to |
 | The agent can't be locked in | Usually an old version of the agent. Update it. Until then BREG doesn't answer |

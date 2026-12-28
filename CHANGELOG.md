@@ -22,6 +22,11 @@ The lock is stricter:
 - Past conversations go by the folder they were started in. Before, folders with similar paths could be taken for one another, and so could any two with Chinese names of the same length.
 - More kinds of keys are recognised, in filenames too.
 
+The mailbox is trusted less:
+
+- BREG takes only plain files from it. If there is a link or another repository in it, nothing is taken over, the app says so, and once it's gone everything goes on by itself.
+- Before it reads or writes a message, BREG makes sure that the file really is inside the mailbox folder. Please update both sides.
+
 Messages don't get lost:
 
 - What can't be sent is kept and goes out by itself once the connection is back, once. Shared turns are the exception: what you said while offline isn't sent later.

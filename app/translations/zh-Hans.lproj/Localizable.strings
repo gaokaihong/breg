@@ -213,6 +213,7 @@
 "This computer may read the mailbox but not write to it. Ask whoever owns the repository for write access" = "这台电脑能读信箱，但不能写。让仓库的主人给你写的权限";
 "The mailbox server wants a sign-in that Git on this computer doesn't have, or no longer accepts the one it has. Sign in with Git once, or use an SSH address" = "信箱要登录，这台电脑的 Git 没有登录过，或者原来的登录失效了。用 Git 登录一次，或者改用 SSH 地址";
 "Can't reach the mailbox. The network is down, the server is off, or it didn't let this computer in" = "连不上信箱：网络不通、那台机器没开，或者没让这台电脑进";
+"Something in the mailbox isn't a plain file, so BREG takes nothing from it and sends nothing. Its name is in run/breg.log. Once it's removed from the mailbox, everything goes on by itself" = "信箱里有一样东西不是普通文件，所以 BREG 先不收也不发。名字记在 run/breg.log 里。从信箱里删掉它以后，会自己恢复";
 "The mailbox server took too long to respond" = "信箱所在的机器太久没有回应";
 "BREG is switched off. Turn the connection on first" = "现在是断开的，先打开连接";
 "Can't read config.json. Check the settings file before reconnecting" = "读不到 config.json。请先检查设置文件，再重新连接";

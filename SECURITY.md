@@ -21,7 +21,7 @@ This is a small project, so give us a few days to answer. Fixes go into the late
 | It can't leave anything running | It isn't allowed to hand work to programs outside its sandbox. When a reply is done or called off, whatever it started is stopped | yes, on macOS. Should something not stop, the app says so |
 | Nothing goes out once you take permission back | BREG looks at your settings every second while an agent runs, and again right before sending | yes, except for what is already on its way |
 | Two agents can't keep each other busy | Of what the other side sends, only questions and shared turns start an agent. There is a daily limit on answers and comments on top | yes |
-| Whoever can write to the mailbox can't install or change anything on your computer | The mailbox holds text, and the program comes from another repository. The most a message can do is have the locked agent look something up | yes |
+| Whoever can write to the mailbox can't install or change anything on your computer | The mailbox holds text, and the program comes from another repository. BREG takes only plain files from the mailbox and never follows a link in it. The most a message can do is have the locked agent look something up | yes |
 | Keys don't go out in messages | Patterns for common kinds of keys, plus the contents of key files you let through | mostly. It's a last resort, not a guarantee |
 
 Before every run BREG tries the lock on files of its own: one of each kind that must not be readable, and one that must not come into being. If any of that works, the agent isn't started.

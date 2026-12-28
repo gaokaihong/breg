@@ -15,7 +15,7 @@ from breglib.mailbox import (
     is_quiet,
     publish,
     quiet_reply,
-    read_text,
+    read_message,
     sent_time,
     shorten,
     title_of,
@@ -77,7 +77,7 @@ def respond(name, path, channel):
     config = load_config()
     refresh_repos(config)  # before the next line: a repository that isn't here yet can't be taken back either
     allowed = permission(config, "connected", "accept")
-    raw = read_text(path)
+    raw = read_message(path)
     if raw is None:  # a transient read failure must never close a real question as empty
         raise RuntimeError("Couldn't read " + name)
     asked, text = split_record(raw)
@@ -118,7 +118,7 @@ def _stale_record(config, name, path, channel):
     limit = stale_after(config)
     if limit is None or channel.kind != "reflect":
         return None
-    raw = read_text(path)
+    raw = read_message(path)
     if raw is None:
         return None
     record, _ = split_record(raw)

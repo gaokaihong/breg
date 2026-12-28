@@ -1162,6 +1162,148 @@ m.git("commit", "-qm", "still offline")
                 self.bob.respond()
                 self.assertEqual(len(self.ann.files("a/bob")), i)
 
+    def push_tree(self, *entries, start_over=False):
+        """Put entries into the mailbox that BREG itself never writes: [(mode, kind, content, path)]."""
+        git = ["git", "-C", os.path.join(self.temp.name, "seed")]
+        identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+
+        def run(*args, text=None):
+            return subprocess.run([*git, *args], input=text, capture_output=True, text=True, check=True).stdout.strip()
+
+        run("fetch", "-q", os.path.join(self.temp.name, "mailbox.git"), "main")
+        run("read-tree", "--empty")
+        if not start_over:
+            run("read-tree", "FETCH_HEAD")
+        for mode, content, path in entries:
+            made = content if mode == "160000" else run("hash-object", "-w", "--stdin", text=content)
+            run("update-index", "--add", "--replace", "--cacheinfo", "%s,%s,%s" % (mode, made, path))
+        commit = run(*identity, "commit-tree", run("write-tree"), "-p", "FETCH_HEAD", "-m", "by hand")
+        run("push", "-q", os.path.join(self.temp.name, "mailbox.git"), commit + ":refs/heads/main")
+        return commit
+
+    def test_a_mailbox_with_links_is_refused_and_works_again_once_they_are_gone(self):
+        private = os.path.join(self.temp.name, "private")
+        os.makedirs(private)
+        for name in ("notes.md", "20260101-000000_diary.md"):
+            with open(os.path.join(private, name), "w") as file:
+                file.write("never leaves")
+        note, folder = os.path.join(private, "notes.md"), private
+        cases = {
+            "a file in the inbox": ("120000", note, "q/bob/20260101-000000_x.md"),
+            "the inbox": ("120000", folder, "q/bob"),
+            "shared turns": ("120000", folder, "r/bob"),
+            "where answers go": ("120000", folder, "a/bob"),
+            "where comments go": ("120000", folder, "c/bob"),
+            "a whole channel": ("120000", folder, "a"),
+            "daily": ("120000", folder, "daily"),
+            "milestones": ("120000", note, "milestones.md"),
+            "a relative one": ("120000", "../../private", "c/ann"),
+            "another repository": ("160000", "1" * 40, "q/bob"),
+        }
+        code = """
+from breglib import daemon as d, mailbox as m
+service, config = d.Daemon(), d.load_config()
+service._check_mailbox(config)
+print(service.link["link"], "|", service.link["error"], "|", len(m.unanswered(config)))
+"""
+        before = {name: os.stat(os.path.join(private, name)).st_mtime_ns for name in os.listdir(private)}
+        for i, (case, entry) in enumerate(cases.items(), 1):
+            with self.subTest(case):
+                self.push_tree(entry, start_over=True)
+                state, why, waiting = self.bob.python(code).split(" | ")
+                self.assertEqual((state, waiting), ("error", "0"))
+                self.assertIn("isn't a plain file", why, "the owner has to be told")
+                self.assertIn("isn't a plain file", self.bob.run("milestone", "Kept meanwhile %d" % i).stdout)
+                links = [
+                    name
+                    for at, folders, names in os.walk(self.bob.box)
+                    for name in folders + names
+                    if os.path.islink(os.path.join(at, name))
+                ]
+                self.assertEqual(links, [])
+                self.push_tree(start_over=True)
+                self.assertEqual(self.bob.python(code), "ok |  | 0", "nobody has to repair anything here")
+                self.bob.python(self.DELIVER)
+                self.assertIn("Kept meanwhile %d" % i, self.ann_sees("milestones.md"))
+        self.assertEqual(
+            before, {name: os.stat(os.path.join(private, name)).st_mtime_ns for name in os.listdir(private)}
+        )
+        log = subprocess.check_output(["git", "-C", os.path.join(self.temp.name, "mailbox.git"), "log", "-p", "main"])
+        self.assertNotIn(b"never leaves", log)
+        self.assertEqual([n for n in os.listdir(self.bob.home) if ".broken-" in n], [], "refusing isn't repairing")
+
+    def ann_sees(self, path):
+        subprocess.run(["git", "-C", self.ann.box, "pull", "-q", "--rebase"], check=True)
+        with open(os.path.join(self.ann.box, path), encoding="utf-8") as file:
+            return file.read()
+
+    def test_a_link_an_older_version_let_in_is_neither_followed_nor_kept(self):
+        """The copy on this computer can still have them. Then the server's tree is the same and nothing gets fetched."""
+        private = os.path.join(self.temp.name, "private")
+        os.makedirs(private)
+        name = "20260101-000000_diary.md"
+        with open(os.path.join(private, name), "w") as file:
+            file.write("never leaves")
+        targets = {"q/bob": private, "a/ann": private, "c/ann": private, "milestones.md": private + "/" + name}
+        self.push_tree(*[("120000", target, path) for path, target in targets.items()])
+        subprocess.run(["git", "-C", self.bob.box, "pull", "-q"], check=True)
+        self.assertTrue(os.path.islink(self.bob.box + "/q/bob"))
+        self.bob.python(
+            """
+import os
+from breglib import mailbox as m, hooks
+c = m.load_config()
+box, name = c["box"], %r
+assert m.unanswered(c) == [] and m.conversations(c) == ([], 0)
+assert m.read_message(os.path.join(box, "a/ann", name)) is None
+assert m.read_message(os.path.join(box, "../private", name)) is None
+hooks._remember_sent(name, "s")
+assert hooks._collect_comments(c, "s") == ""
+for attempt in (
+    lambda: m._write(os.path.join(box, "a/ann/new.md"), "x"),
+    lambda: m._write(os.path.join(box, "milestones.md"), "x"),
+    lambda: m._write(os.path.join(box, "../escaped.md"), "x"),
+    lambda: m._with_row(os.path.join(box, "milestones.md"), "| row |"),
+):
+    try:
+        attempt()
+    except RuntimeError as error:
+        assert str(error) == m.NOT_PLAIN, error
+    else:
+        raise AssertionError("went through a link")
+"""
+            % name
+        )
+        self.assertEqual(os.listdir(private), [name])
+        self.push_tree(start_over=True)
+        self.bob.python("from breglib.mailbox import pull; pull()")
+        self.assertEqual([path for path in targets if os.path.lexists(os.path.join(self.bob.box, path))], [])
+        # The same links, but Git knows nothing of them
+        for path, target in targets.items():
+            os.makedirs(os.path.dirname(os.path.join(self.bob.box, path)), exist_ok=True)
+            os.symlink(target, os.path.join(self.bob.box, path))
+        self.bob.run("milestone", "Lease signed")
+        self.assertFalse(os.path.islink(self.bob.box + "/milestones.md"))
+        self.assertNotIn("never leaves", self.ann_sees("milestones.md"))
+        with open(os.path.join(private, name)) as file:
+            self.assertEqual(file.read(), "never leaves")
+
+    def test_a_new_copy_of_the_mailbox_never_makes_links(self):
+        self.push_tree(("120000", self.temp.name, "q/bob"))
+        with open(self.bob.box + "/.git/index", "wb") as file:
+            file.write(b"not an index")
+        pull = "from breglib.mailbox import pull\ntry: pull()\nexcept RuntimeError as error: print(error)"
+        for _ in range(2):
+            self.assertIn("isn't a plain file", self.bob.python(pull))
+        self.assertEqual(
+            len([n for n in os.listdir(self.bob.home) if ".broken-" in n]), 1, "one repair, not one a poll"
+        )
+        self.assertFalse(os.path.islink(self.bob.box + "/q/bob"))
+        setting = ["git", "-C", self.bob.box, "config", "core.symlinks"]
+        self.assertEqual(subprocess.check_output(setting, text=True).strip(), "false", "also for Git used by hand")
+        self.push_tree(start_over=True)
+        self.assertEqual(self.bob.python(pull), "")
+
     def test_upgrading_again_recovers_only_local_work_from_the_older_version(self):
         """A downgrade can leave new local commits in a copy the newer version has already handled."""
         self.ann.python(self.DELIVER)

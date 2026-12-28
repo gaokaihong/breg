@@ -17,7 +17,7 @@ import time
 from breglib.access import describe_sessions, is_conversation_shared, permission
 from breglib.agent import AGENT_MARK
 from breglib.config import FileLock, load_config, log, read_json, run_path, write_json
-from breglib.mailbox import SENT, is_quiet, read_text, send, shorten, visible_text, wait_for_reply
+from breglib.mailbox import SENT, is_quiet, read_message, read_text, send, shorten, visible_text, wait_for_reply
 from breglib.record import conversation_title, describe_turn, split_reply, was_automatic
 from breglib.redact import known_secrets, redact
 
@@ -236,7 +236,7 @@ def _collect_comments(config, session):
         for name, owner in read_json(run_path("sent.json"), {}).items():
             if owner != session or name in given:
                 continue
-            text = read_text(os.path.join(config["box"], "c", config["peer"], name))
+            text = read_message(os.path.join(config["box"], "c", config["peer"], name))
             if text is None:
                 continue
             record, reply = split_reply(text)
