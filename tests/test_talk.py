@@ -61,6 +61,10 @@ def header(text):
     return {line.split(": ", 1)[0]: json.loads(line.split(": ", 1)[1]) for line in head.split("\n")}, body.strip()
 
 
+class Digits(str):
+    """A number that goes into a record digit by digit: from Python 3.11 on, an int of 5,000 digits can't be printed."""
+
+
 class TalkTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1832,7 +1836,10 @@ breg.ask("How long is the lease?", True, False)
         reply.update(to=asker, answered_at=at.isoformat(timespec="seconds"), **{"seconds": 41, **fields})
         files = []
         for folder, fields, body in ((folders[0], record, asked), (folders[1], reply, replied)):
-            lines = "\n".join("%s: %s" % (key, json.dumps(value)) for key, value in {**fields, "breg": "1.7.0"}.items())
+            lines = "\n".join(
+                "%s: %s" % (key, value if isinstance(value, Digits) else json.dumps(value))
+                for key, value in {**fields, "breg": "1.7.0"}.items()
+            )
             files.append(("100644", "---\n%s\n---\n\n%s\n" % (lines, body), "%s/%s/%s" % (folder, answerer, name)))
         self.push_tree(*files)
         return name
@@ -1958,7 +1965,7 @@ breg.ask("How long is the lease?", True, False)
         self.assertIn("ann's answering agent> In exports/2026.", page)
         self.assertNotIn("Couldn't list", page)
         # A number that is no number of seconds, an answer of nothing but line breaks, and a question of a megabyte
-        digits = 10**5000
+        digits = Digits("1" + "0" * 5000)
         self.exchange("bob", "long", "Q " * 60000, "TOP" + "\n" * 290 + "BOTTOM", **by_agent, seconds=digits)
         self.exchange("bob", "huge", "And this one?", "x" * 300000, ago=50, **by_agent)
         self.exchange("bob", "minus", "And this?", "Short.", ago=40, **{**by_agent, "seconds": -5})
