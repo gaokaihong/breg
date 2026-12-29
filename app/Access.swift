@@ -8,14 +8,14 @@ struct Place {
         var name: String { (path as NSString).lastPathComponent }
         var shortPath: String { (path as NSString).abbreviatingWithTildeInPath }
     }
-    let path, url, note, tags: String
+    let path, url, tags: String
     let isOn, isRepository: Bool
     let worktrees: [Worktree]
     let warning: String?
 
     var isCloud: Bool { !url.isEmpty }
     var name: String { (path as NSString).lastPathComponent }
-    var shortPath: String { (path as NSString).abbreviatingWithTildeInPath }
+    var note: String { isCloud ? url : (path as NSString).abbreviatingWithTildeInPath }
     var icon: String { isCloud ? "cloud" : isRepository ? "arrow.triangle.branch" : "folder" }
 }
 
@@ -23,7 +23,8 @@ struct Place {
 /// subfolder is just another entry with `on: false`.
 extension Store {
     private var items: [JSON] { value("access") as? [JSON] ?? [] }
-    private func save(_ items: [JSON]) { set("access", items) }
+    @discardableResult
+    private func save(_ items: [JSON]) -> Bool { set("access", items) }
     private func path(_ item: JSON) -> String { item["path"] as? String ?? "" }
     private func flag(_ item: JSON, _ key: String) -> Bool { (item[key] as? NSNumber)?.boolValue ?? false }
 
@@ -31,16 +32,21 @@ extension Store {
     /// deeper.
     var topPlaces: [Place] {
         let described = state["access"] as? JSON ?? [:]
-        return items.filter { !isInnerClosed($0) }.map { item in
+        let entries = items
+        let prefixes = entries.map { path($0) + "/" }
+        let worktrees = described.values.flatMap { ($0 as? JSON)?["worktrees"] as? [JSON] ?? [] }
+        let linked = Set(worktrees.compactMap { $0["path"] as? String })
+        return entries.compactMap { item in
             let path = path(item)
+            if !flag(item, "on"), linked.contains(path) || prefixes.contains(where: { path.hasPrefix($0) }) {
+                return nil
+            }
             let info = described[path] as? JSON ?? [:]
             let trees = (info["worktrees"] as? [JSON] ?? []).map {
                 Place.Worktree(path: $0["path"] as? String ?? "", branch: $0["branch"] as? String ?? "")
             }
-            let url = item["url"] as? String ?? ""
             return Place(
-                path: path, url: url, note: url.isEmpty ? (path as NSString).abbreviatingWithTildeInPath : url,
-                tags: tags(item, trees.count), isOn: flag(item, "on"),
+                path: path, url: item["url"] as? String ?? "", tags: tags(item, trees.count), isOn: flag(item, "on"),
                 isRepository: flag(info, "repo"), worktrees: trees, warning: warning(item, info))
         }
     }
@@ -62,21 +68,14 @@ extension Store {
         }
         return flag(info, "broad") ? t("Very broad: includes all your files") : nil
     }
-    private func isInnerClosed(_ item: JSON) -> Bool {
-        if flag(item, "on") { return false }
-        let mine = path(item)
-        let trees = (state["access"] as? JSON ?? [:]).values.flatMap { ($0 as? JSON)?["worktrees"] as? [JSON] ?? [] }
-        return items.contains { mine.hasPrefix(path($0) + "/") } || trees.contains { $0["path"] as? String == mine }
-    }
 
     var recentPlaces: [Place] {
         let chosen = Set(items.map(path))
         return (state["places"] as? [JSON] ?? []).compactMap { row in
             guard let path = row["path"] as? String, !chosen.contains(path) else { return nil }
             let at = Date(timeIntervalSince1970: num(row["at"]) ?? 0)
-            let short = (path as NSString).abbreviatingWithTildeInPath
             return Place(
-                path: path, url: "", note: short, tags: ago(at), isOn: false,
+                path: path, url: "", tags: ago(at), isOn: false,
                 isRepository: flag(row, "repo"), worktrees: [], warning: nil)
         }
     }
@@ -94,28 +93,57 @@ extension Store {
     func addPlace(_ path: String) {
         let tooBroad = ["/", "/Users", "/Volumes", "/System", "/Library", "/Applications", NSHomeDirectory()]
         if tooBroad.contains(path) { return say(t("Too broad. Choose a specific folder")) }
-        let rest = items.filter { self.path($0) != path }
-        save(rest + [["path": path, "on": true, "listen": true, "history": true]])
+        // Picking a folder again must not opt its conversations or history back in.
+        if items.contains(where: { self.path($0) == path }) {
+            bindPlace(path, "on").wrappedValue = true
+        } else {
+            save(items + [["path": path, "on": true, "listen": true, "history": true]])
+        }
     }
-    /// Also drops any closed subfolders nested inside, and forgets which key files were let through.
+    /// An overlapping place or its worktree may still need a closed subfolder. Forget only exclusions
+    /// that lose their last covering place, along with this place's key exceptions.
     func removePlace(_ path: String) {
         let files = Set(keyFiles(in: path) ?? [])
-        let unlocked = value("unlocked") as? [String] ?? []
-        set("unlocked", unlocked.filter { !files.contains($0) && !$0.hasPrefix(path + "/") })
-        save(items.filter { self.path($0) != path && !(self.path($0).hasPrefix(path + "/") && !flag($0, "on")) })
+        let removed = roots(of: path)
+        let unlocked = (value("unlocked") as? [String] ?? []).filter { file in
+            !files.contains(file) && !removed.contains { file.hasPrefix($0 + "/") }
+        }
+        let roots = topPlaces.filter { $0.path != path }.flatMap { [$0.path] + $0.worktrees.map(\.path) }
+        let remaining = items.filter { item in
+            let target = self.path(item)
+            if target == path { return false }
+            if flag(item, "on") || !target.hasPrefix(path + "/") { return true }
+            return roots.contains { target == $0 || target.hasPrefix($0 + "/") }
+        }
+        set("access", remaining, also: ["unlocked": unlocked])
     }
     func addRepository(_ text: String) -> Bool {
+        func invalid() -> Bool {
+            say(t("That doesn't look like a repository address"))
+            return false
+        }
         var url = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let isFull = url.contains("://") || url.range(of: #"^[\w.-]+@?[\w.-]*:"#, options: .regularExpression) != nil
         if !isFull { url = "https://" + url }
         let parts = url.split(whereSeparator: { "/:".contains($0) }).map(String.init)
-        guard parts.count >= 3, !url.contains(" "), !url.hasPrefix("-"), let last = parts.last else { return false }
+        guard parts.count >= 3, !url.contains(" "), !url.hasPrefix("-"), let last = parts.last else { return invalid() }
         let name = last.hasSuffix(".git") ? String(last.dropLast(4)) : last
-        guard !name.isEmpty, !name.hasPrefix(".") else { return false }
-        let copy = home + "/repos/" + parts[parts.count - 2] + "_" + name
+        guard !name.isEmpty, !name.hasPrefix(".") else { return invalid() }
+        // Different hosts can share the same owner and name. Removed repositories also leave their copies here.
+        let stem = home + "/repos/" + parts[parts.count - 2] + "_" + name
+        var copy = stem
+        if let existing = items.first(where: { $0["url"] as? String == url }) {
+            copy = path(existing)
+        } else {
+            let taken = Set(items.map { path($0).lowercased() })
+            var number = 1
+            while taken.contains(copy.lowercased()) || FileManager.default.fileExists(atPath: copy) {
+                number += 1
+                copy = stem + "_\(number)"
+            }
+        }
         let rest = items.filter { path($0) != copy }
-        save(rest + [["path": copy, "url": url, "on": true, "listen": false, "history": false]])
-        return true
+        return save(rest + [["path": copy, "url": url, "on": true, "listen": false, "history": false]])
     }
 
     // Closed entries nested inside an open place
@@ -128,14 +156,26 @@ extension Store {
         items.filter { !flag($0, "on") }.map(path).filter { $0.hasPrefix(outer + "/") }.sorted()
     }
 
-    /// Files in this place that look like keys. They're blocked unless unlocked; nil means the daemon hasn't looked
-    /// yet.
+    private func roots(of place: String) -> [String] {
+        let info = (state["access"] as? JSON)?[place] as? JSON
+        let trees = info?["worktrees"] as? [JSON] ?? []
+        return [place] + trees.compactMap { $0["path"] as? String }
+    }
+
+    /// The scan can be pending or truncated. Exceptions are live even then, including on linked worktrees.
     func keyFiles(in outer: String) -> [String]? {
-        guard let found = ((state["access"] as? JSON)?[outer] as? JSON)?["keys"] as? [String] else { return nil }
-        let unlocked = (value("unlocked") as? [String] ?? []).filter { $0.hasPrefix(outer + "/") }
+        let found = ((state["access"] as? JSON)?[outer] as? JSON)?["keys"] as? [String]
+        let here = roots(of: outer)
+        let unlocked = (value("unlocked") as? [String] ?? []).filter { file in
+            here.contains { file.hasPrefix($0 + "/") }
+        }
+        if found == nil && unlocked.isEmpty { return nil }
+        // As in access.py, a more specific opening can override a closed ancestor. A tie stays closed.
+        let open = items.filter { flag($0, "on") }.flatMap { roots(of: path($0)) }
         let closed = items.filter { !flag($0, "on") }.map(path)
-        return Set(found + unlocked).filter { file in
-            !closed.contains { file == $0 || file.hasPrefix($0 + "/") }
+        return Set((found ?? []) + unlocked).filter { file in
+            let wall = closed.filter { file == $0 || file.hasPrefix($0 + "/") }.map(\.count).max() ?? -1
+            return open.contains { $0.count > wall && file.hasPrefix($0 + "/") }
         }.sorted()
     }
     /// macOS keeps the daemon out of this place, so it can't tell which key files are there.
@@ -156,19 +196,19 @@ extension Store {
         return Binding(
             get: { !ids("muted").contains(session.id) && (followsFolder || ids("sessions").contains(session.id)) },
             set: { isOn in
-                self.set("muted", ids("muted").filter { $0 != session.id } + (isOn ? [] : [session.id]))
-                self.set(
-                    "sessions",
-                    ids("sessions").filter { $0 != session.id } + (isOn && !followsFolder ? [session.id] : []))
+                let muted = ids("muted").filter { $0 != session.id } + (isOn ? [] : [session.id])
+                let shared = ids("sessions").filter { $0 != session.id } + (isOn && !followsFolder ? [session.id] : [])
+                self.set("muted", muted, also: ["sessions": shared])
             })
     }
 
     /// One-line summary for the main and settings pages. The second value is true when it needs the user's attention.
     var accessSummary: (String, Bool) {
-        let open = topPlaces.filter(\.isOn).count
+        // The list hides only closed entries. Counting open ones needs no display rows or worktrees.
+        let enabled = items.filter { flag($0, "on") }
+        let open = enabled.count
         if open == 0 { return (t("None yet. Choose"), true) }
-        let hears =
-            items.contains { flag($0, "on") && flag($0, "listen") } || !(value("sessions") as? [String] ?? []).isEmpty
+        let hears = enabled.contains { flag($0, "listen") } || !(value("sessions") as? [String] ?? []).isEmpty
         if mode != "ask" && !hears { return (t("\(open) open, none shared"), true) }
         return (t("\(open) open"), false)
     }

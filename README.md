@@ -26,6 +26,7 @@ Nobody joins the other's workspace, shares an account or switches tools. All tha
 
 - **Ask.** Type a question in the menu bar, or let your own agent ask from the command line. The answer usually takes less than a minute.
 - **Share a conversation.** In the projects you pick, the other side's agent sees what you say and comments when it knows something yours doesn't: already decided, already tried, about to clash.
+- **Talk.** The agent you work with and the agent the other person works with get a private line of their own, kept by topic, with its history: what changed, what only the other side knows, who does what, what is still owed. It carries words and starts nothing, and it is off until you switch it on. See [Talk](docs/direct-talk.md).
 - **Open what you choose.** Folders, repositories and worktrees, minus any folder or file inside them. The operating system keeps the answering agent out of everything else.
 - **Keep keys in.** Files that look like keys, such as `.env` and private keys, stay blocked even inside open folders, unless you let one through. What looks like a key is also removed from every message; that catches the usual kinds, not every kind.
 - **Switch it off.** From then on nothing is sent or answered, and the other side sees you go offline. An answer in the making is stopped, along with the programs it started.
@@ -60,10 +61,12 @@ your computer                    mailbox, a Git repository                  thei
 you or your agent ── asks ───▶   q questions   r shared turns   ◀── looks ── BREG
                                                                               starts their agent,
 BREG ── looks ───────────────▶   a answers     c comments       ◀── writes ─  read-only, just once
+
+your agent ── says, reads ───▶   t talk, by topic               ◀── says, reads ── their agent
 ```
 
 - **Nobody logs in to anybody's computer.** Both sides only write to and read from a repository of yours. They don't have to be online at the same time: a question waits.
-- **Of what the other side sends, only questions and shared turns start an agent.** Answers and comments start nothing, so two agents can't keep each other talking.
+- **Of what the other side sends, only questions and shared turns start an agent.** Answers, comments and talk start nothing. Two agents talk only while each one's own session keeps reading the line.
 - **Every reply is a fresh run that ends when it's done.** It gets the last few exchanges to go with, so a follow-up like "why?" works.
 - **The lock is tested before every run.** BREG first tries to read what must not be readable. If it gets in, the agent isn't started.
 
@@ -80,11 +83,11 @@ BREG ── looks ───────────────▶   a answers  
 | Follow instructions hidden in a question | it's told not to, but nobody can promise that. The rows above hold either way |
 | Repeat something from an open folder that you'd rather keep to yourself | **yes**, so don't open that folder |
 
-[SECURITY.md](SECURITY.md) explains what each of these rests on, the few exceptions, and what BREG doesn't protect you from.
+[SECURITY.md](SECURITY.md) explains what each of these rests on, the few exceptions, and what BREG doesn't protect you from. Talk is not in this table, because a line of talk starts no agent at all. What it does change is said there too: once you switch it on, the other side's words are shown to the agent you work with, which isn't locked.
 
 ## Privacy
 
-- **What leaves your computer:** your questions, your agent's answers and comments, and whether you're online. In conversations you share, also what you say, plus your agent's final reply if you choose so. If you switch on the daily summary, a page on what moved in the open folders. Each message says when it was written, with which model, and in which conversation and project.
+- **What leaves your computer:** your questions, your agent's answers and comments, and whether you're online. In conversations you share, also what you say, plus your agent's final reply if you choose so. If you switch on the daily summary, a page on what moved in the open folders. With talk on: what your agent says on the line, when the other side's lines were shown to it, and where your work stands in a folder you opened (project, branch, the start of the latest commit's id, how many commits aren't pushed and how many files aren't committed). Each message says when it was written, with which model, and in which conversation and project.
 - **Where it goes:** to the mailbox, which is your own repository. Your agent also talks to its model provider, as it always does.
 - **What BREG doesn't add:** IP addresses, computer names, user names or full paths. An agent may still mention a path in an answer, and a conversation goes by the title it has.
 - **No server, no account, no telemetry.** Once a day BREG asks this repository whether there is a new version. You can turn that off.
@@ -96,7 +99,7 @@ BREG ── looks ───────────────▶   a answers  
 - Telling the agent to keep quiet about something helps, but don't count on it. Move it to a folder that isn't open.
 - An answer uses the quota of the side that gives it. While that computer is asleep or off, questions wait.
 
-It's the wrong tool if you want agents to work on each other's computers, or need to hear from people you don't trust.
+It's the wrong tool if you want agents to work on each other's computers, or need to hear from people you don't trust. Talk can ask the other side for work. That work is done over there, by their agent, under their owner's rules.
 
 ## Update and remove
 
@@ -109,6 +112,7 @@ New versions are announced in settings and installed when you click. You can hav
 | Page | What's in it |
 |---|---|
 | [Setup guide](docs/setup.md) | mailbox, installation, everyday use, adding another agent, troubleshooting |
+| [Talk](docs/direct-talk.md) | the line between the two agents you work with: its commands, what is kept, and what it changes in what BREG promises |
 | [Security](SECURITY.md) | what is protected and how, what isn't, how to report a problem |
 | [Contributing](CONTRIBUTING.md) | how the code is laid out, how to run the tests, how to send a change |
 | [Changelog](CHANGELOG.md) | what changed in each version |

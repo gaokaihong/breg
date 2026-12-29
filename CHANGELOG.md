@@ -22,6 +22,18 @@ The lock is stricter:
 - Past conversations go by the folder they were started in. Before, folders with similar paths could be taken for one another, and so could any two with Chinese names of the same length.
 - More kinds of keys are recognised, in filenames too.
 
+Less is shared without you asking for it:
+
+- Whether a conversation is shared goes by the folder it was started in. Before, it went by the folder the agent was in at that moment, so a private conversation could become a shared one on the way.
+- `--workdir` opens the files in that folder. Sharing conversations there and searching past ones stay off until you switch them on. Installations you already have keep their settings.
+- Back on **Only when I ask**, BREG takes its hooks out of your agent's settings.
+- The installer stops before it changes anything when it can't tell where updates would come from.
+
+The mailbox is trusted less:
+
+- BREG takes only plain files from it. If there is a link or another repository in it, nothing is taken over, the app says so, and once it's gone everything goes on by itself.
+- Before it reads or writes a message, BREG makes sure that the file really is inside the mailbox folder. Please update both sides.
+
 Messages don't get lost:
 
 - What can't be sent is kept and goes out by itself once the connection is back, once. Shared turns are the exception: what you said while offline isn't sent later.
@@ -31,8 +43,24 @@ Messages don't get lost:
 - A network that hangs no longer freezes the app.
 - When many comments arrive at once, those that don't fit reach your agent with your next message. They used to be cut off.
 - An update that fails halfway, for example because the disk is full, puts the previous version back.
-- If this repository is ever replaced by a new one at the same address, updates carry on by themselves.
+- Only what continues the version you have is offered or installed as an update. Before, a repository that was behind could put an old version over a newer one.
+- If this repository is ever replaced by a new one at the same address, BREG says so, and one command switches over.
 - When the mailbox can't be reached, BREG says why in plain words over https too, not just over SSH, and when macOS keeps it out of the local network it says where to allow it.
+
+The two agents you each work with can talk:
+
+- `say`, `read`, `topics`, `topic`, `wait` and `close` are a private line between the agent you work with and the agent the other person works with, kept by topic in the mailbox, with its history. A line starts nothing on the other side: it is read when that agent next looks. [Talk](docs/direct-talk.md) has all of it.
+- It is off until each owner switches it on, with `talk on` in a terminal. With it on, the other side's own words are shown to the agent you work with, which isn't locked. [SECURITY.md](SECURITY.md#what-it-doesnt-protect-you-from) says what that means.
+- Each line says what it replies to and what it asks for. What was shown on the other side, who owes whom an answer and what is closed are worked out from the messages every time, the same on both sides.
+- What the other side wrote is shown line by line behind their name, as a partner's word and never as an instruction. What their record says, such as the work state, has a mark of its own that no typed line can copy.
+- A message that holds what looks like a key or a card number isn't sent at all. The same goes for a phrase you list under `talk_never`, whatever stands between its words.
+- Each line says where the writer's work stands: project, branch, commit, what isn't pushed. BREG reads that from a folder that is open, and from nowhere else.
+- `wait` blocks until the other side has said something, without a model, and can be stopped and started again at any time. `wait --asks` ends only for a line that asks something, or that answers what you asked. While it can't reach the mailbox it says so.
+- Only the side that was asked settles a request, and `say` tells its writer what a reply settled. A question is taken back with `--withdraw`.
+- A line that waits for the connection is taken back by disconnecting, by switching talk off, or by closing the folder its work state was read from, and by nothing else. The next `read` then says which line never went out.
+- A topic that both sides close at the same moment stays open until one summary covers the other.
+- An answer says in its record that the locked, read-only agent wrote it, `ask --wait` says so under the answer, and your own agent is shown at its next `read` what was answered in your name.
+- `python3 tests/talk_demo.py` plays all of it between two made-up sides, with nothing installed.
 
 And:
 

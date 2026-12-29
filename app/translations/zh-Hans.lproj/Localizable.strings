@@ -37,7 +37,7 @@
 "Remove from list" = "从列表里移除";
 "Not used now: set to “Only when I ask”" = "主页选的是“我问了才说”，现在不旁听";
 "New conversations here are included" = "以后在这里新开的对话也算";
-"Recent conversations; off means neither shared nor searchable" = "最近的对话，关掉的不旁听也不给查";
+"Recent conversations · Turning one off here also hides it from search. Turning off folder sharing alone doesn't." = "最近的对话 · 在这里手动关掉一条，也会禁止搜索它。只关目录旁听，仍按历史开关处理。";
 "Untitled" = "没有标题";
 "Folders and files inside to keep private" = "里面不开放的文件夹和文件";
 "Reopen" = "恢复开放";
@@ -182,6 +182,7 @@
 "wk" = "周";
 
 /* app/Store.swift */
+"Couldn't save settings. Check config.json and try again" = "没能保存设置，请检查 config.json 后再试";
 "%@ didn't start, so the previous version was restored" = "%@ 没装成，已退回原来的版本";
 "Not checked yet" = "还没检查过";
 "Up to date, checked %@" = "已经是最新，%@查过";
@@ -212,8 +213,10 @@
 "This computer may read the mailbox but not write to it. Ask whoever owns the repository for write access" = "这台电脑能读信箱，但不能写。让仓库的主人给你写的权限";
 "The mailbox server wants a sign-in that Git on this computer doesn't have, or no longer accepts the one it has. Sign in with Git once, or use an SSH address" = "信箱要登录，这台电脑的 Git 没有登录过，或者原来的登录失效了。用 Git 登录一次，或者改用 SSH 地址";
 "Can't reach the mailbox. The network is down, the server is off, or it didn't let this computer in" = "连不上信箱：网络不通、那台机器没开，或者没让这台电脑进";
+"Something in the mailbox isn't a plain file, so BREG takes nothing from it and sends nothing. Its name is in run/breg.log. Once it's removed from the mailbox, everything goes on by itself" = "信箱里有一样东西不是普通文件，所以 BREG 先不收也不发。名字记在 run/breg.log 里。从信箱里删掉它以后，会自己恢复";
 "The mailbox server took too long to respond" = "信箱所在的机器太久没有回应";
 "BREG is switched off. Turn the connection on first" = "现在是断开的，先打开连接";
+"Can't read config.json. Check the settings file before reconnecting" = "读不到 config.json。请先检查设置文件，再重新连接";
 "It's saved on this computer and goes out once the connection is back. No need to ask again." = "先存在这台电脑上了，连上以后自动发，不用再问一遍。";
 
 /* Why our own agent didn't answer (core/breglib/agent.py, lock.py, process.py, daemon.py, access.py) */
@@ -228,9 +231,12 @@
 "This computer has no sandbox-exec to lock the agent in with, so it wasn't used" = "这台电脑上没有 sandbox-exec，锁不住代理，所以没有用它来答";
 "Some programs the agent started didn't stop. Restarting this computer will stop them" = "代理起的程序有几个没停下来，重启这台电脑就会停";
 "Timed out" = "等太久了";
+"Can't verify the source. Remove this entry and add it again" = "无法核实来源。请把仓库从列表移除，再重新添加";
 
 /* Updates (core/breglib/updates.py) */
 "The source on this computer has been changed, so the update wasn't merged" = "本机改过源码，没有自动合并";
+"Couldn't check local changes, so the update wasn't merged" = "无法确认本机有没有改动，没有合并更新";
+"The source repository doesn't continue the version that runs here, so it isn't offered as an update. To switch to it anyway, run python3 ~/.breg/core/breg.py update switch" = "源码仓库不是从这里在用的版本接着来的，所以不当作更新。要换过去，请运行 python3 ~/.breg/core/breg.py update switch";
 "Installing" = "正在安装";
 
 /* What BREG writes in place of an agent; %@ is the name of whoever's agent it is (core/breglib/responder.py) */

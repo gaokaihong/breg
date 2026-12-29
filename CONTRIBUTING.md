@@ -21,12 +21,16 @@ docs/             setup guide, pictures and the script that takes them
 | `access.py`, `places.py`, `keyfiles.py`, `codex_threads.py` | what is open, what could be, files that look like keys, past Codex conversations |
 | `lock.py`, `process.py`, `redact.py` | keeping an agent in, stopping it, removing keys from messages |
 | `hooks.py`, `record.py` | sharing conversations; the header on every message |
+| `talk.py` | the line between the two owners' own agents: topics, lines, marks and summaries, and the commands for them |
 | `updates.py`, `config.py` | new versions; settings |
 
 ## Trying a change
 
 ```sh
-python3 -m unittest discover tests      # about three minutes, no network, no quota
+python3 -m unittest discover tests      # all of them: about 15 minutes, no network, no quota
+python3 -m unittest discover -s tests -p test_talk.py   # one file; this one takes about 7 minutes
+python3 -m unittest discover -s tests -k wait           # or only the tests with this word in their name
+python3 tests/talk_demo.py              # talk between two made-up sides, as a transcript; nothing is installed
 uvx ruff check . && uvx ruff format .   # style
 ./build.sh                              # the app; Apple's command line tools are enough
 python3 docs/screenshots.py /tmp/shots  # pictures of the main pages

@@ -5,7 +5,8 @@ a crash, a power cut, the lid closed halfway through a push. The mailbox folder 
 thrown away at any time. This folder can't.
 
 An item that carries an answer also carries the permission it was made under, and is dropped if the owner has taken
-that back by the time it can go out.
+that back by the time it can go out. Whoever wrote it is gone by then, so it can leave a note for that case: the note
+is kept in run/dropped/ until somebody has been told.
 """
 
 import os
@@ -14,24 +15,28 @@ import time
 from breglib.access import Permission
 from breglib.config import log, read_json, run_path, write_json
 
-_dropped = set()
 
-
-def put(files, message, allowed=None, until=None):
+def put(files, message, allowed=None, until=None, if_dropped=None):
     """files is {path in the mailbox: content}. Returns the item's id. `until` is for what must go out now or not at all:
-    past that time it's dropped, even if whoever put it here was killed before cleaning up."""
+    past that time it's dropped, even if whoever put it here was killed before cleaning up. `if_dropped` is what
+    dropped() hands back should the item be dropped."""
     item = "%d-%d-%s" % (time.time_ns(), os.getpid(), os.path.basename(next(iter(files)))[:60])
     under = allowed.save() if allowed else None
-    write_json(
-        _path(item), {"files": files, "message": message, "under": under, "until": until, "at": int(time.time())}
-    )
+    fields = {"files": files, "message": message, "under": under, "until": until, "at": int(time.time())}
+    write_json(_path(item), {**fields, "if_dropped": if_dropped} if if_dropped else fields)
     return item
 
 
 def items():
     """{id: item}, oldest first."""
-    names = sorted(name[:-5] for name in os.listdir(_folder()) if name.endswith(".json"))
-    return {name: item for name, item in ((name, read_json(_path(name), None)) for name in names) if item}
+    folder = _folder()
+    files = ((name[:-5], name) for name in os.listdir(folder) if name.endswith(".json"))
+    waiting = {}
+    for item_id, name in sorted(files):
+        item = read_json(os.path.join(folder, name), None)
+        if item:
+            waiting[item_id] = item
+    return waiting
 
 
 def paths():
@@ -46,22 +51,48 @@ def remove(item):
         pass
 
 
-def drop_what_is_no_longer_allowed():
-    """Returns the paths that must not go out any more."""
-    gone = set()
-    for name, item in items().items():
+def drop_what_is_no_longer_allowed(batch):
+    """Drop revoked entries and return the affected paths. Another entry may still use that path."""
+    changed = set()
+    for name, item in list(batch.items()):
         is_late = item.get("until") and time.time() > item["until"]
         if is_late or (item["under"] and not Permission.load(item["under"])()):
             why = "This couldn't go out in time" if is_late else "Permission was taken back before this went out"
             log("%s, so it won't: %s" % (why, name))
-            _dropped.add(name)
             remove(name)
-            gone.update(item["files"])
-    return gone
+            del batch[name]
+            changed.update(item["files"])
+            if item.get("if_dropped"):
+                write_json(os.path.join(run_path("dropped"), name + ".json"), item["if_dropped"])
+    return changed
 
 
-def was_dropped(item):
-    return item in _dropped
+def dropped():
+    """{item: the note its writer left} for what was dropped and nobody has been told of yet, oldest first."""
+    folder = run_path("dropped")
+    try:
+        names = sorted(name for name in os.listdir(folder) if name.endswith(".json"))
+    except OSError:
+        return {}
+    notes = {name[:-5]: read_json(os.path.join(folder, name), None) for name in names}
+    return {item: note for item, note in notes.items() if note}
+
+
+def told(item):
+    """Somebody was told that this item was dropped, so its note can go."""
+    try:
+        os.remove(os.path.join(run_path("dropped"), item + ".json"))
+    except FileNotFoundError:
+        pass
+
+
+def pending(item):
+    # An unreadable queue file hasn't been acknowledged. Do not confuse it with a missing file.
+    try:
+        os.stat(_path(item))
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def _folder():
