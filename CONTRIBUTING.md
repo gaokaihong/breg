@@ -27,7 +27,9 @@ docs/             setup guide, pictures and the script that takes them
 ## Trying a change
 
 ```sh
-python3 -m unittest discover tests      # about three minutes, no network, no quota
+python3 -m unittest discover tests      # all of them: about 15 minutes, no network, no quota
+python3 -m unittest discover -s tests -p test_talk.py   # one file; this one takes about 7 minutes
+python3 -m unittest discover -s tests -k wait           # or only the tests with this word in their name
 python3 tests/talk_demo.py              # talk between two made-up sides, as a transcript; nothing is installed
 uvx ruff check . && uvx ruff format .   # style
 ./build.sh                              # the app; Apple's command line tools are enough

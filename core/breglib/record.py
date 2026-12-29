@@ -57,7 +57,7 @@ def split_record(text):
         key, _, value = line.partition(": ")
         try:
             fields[key] = json.loads(value)
-        except ValueError:
+        except (ValueError, RecursionError):  # the second for brackets nested a hundred thousand deep
             fields[key] = value  # accept unquoted values from manual edits
     return fields, match.group(2).strip()
 

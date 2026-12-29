@@ -5,7 +5,8 @@ a crash, a power cut, the lid closed halfway through a push. The mailbox folder 
 thrown away at any time. This folder can't.
 
 An item that carries an answer also carries the permission it was made under, and is dropped if the owner has taken
-that back by the time it can go out.
+that back by the time it can go out. Whoever wrote it is gone by then, so it can leave a note for that case: the note
+is kept in run/dropped/ until somebody has been told.
 """
 
 import os
@@ -15,14 +16,14 @@ from breglib.access import Permission
 from breglib.config import log, read_json, run_path, write_json
 
 
-def put(files, message, allowed=None, until=None):
+def put(files, message, allowed=None, until=None, if_dropped=None):
     """files is {path in the mailbox: content}. Returns the item's id. `until` is for what must go out now or not at all:
-    past that time it's dropped, even if whoever put it here was killed before cleaning up."""
+    past that time it's dropped, even if whoever put it here was killed before cleaning up. `if_dropped` is what
+    dropped() hands back should the item be dropped."""
     item = "%d-%d-%s" % (time.time_ns(), os.getpid(), os.path.basename(next(iter(files)))[:60])
     under = allowed.save() if allowed else None
-    write_json(
-        _path(item), {"files": files, "message": message, "under": under, "until": until, "at": int(time.time())}
-    )
+    fields = {"files": files, "message": message, "under": under, "until": until, "at": int(time.time())}
+    write_json(_path(item), {**fields, "if_dropped": if_dropped} if if_dropped else fields)
     return item
 
 
@@ -61,7 +62,28 @@ def drop_what_is_no_longer_allowed(batch):
             remove(name)
             del batch[name]
             changed.update(item["files"])
+            if item.get("if_dropped"):
+                write_json(os.path.join(run_path("dropped"), name + ".json"), item["if_dropped"])
     return changed
+
+
+def dropped():
+    """{item: the note its writer left} for what was dropped and nobody has been told of yet, oldest first."""
+    folder = run_path("dropped")
+    try:
+        names = sorted(name for name in os.listdir(folder) if name.endswith(".json"))
+    except OSError:
+        return {}
+    notes = {name[:-5]: read_json(os.path.join(folder, name), None) for name in names}
+    return {item: note for item, note in notes.items() if note}
+
+
+def told(item):
+    """Somebody was told that this item was dropped, so its note can go."""
+    try:
+        os.remove(os.path.join(run_path("dropped"), item + ".json"))
+    except FileNotFoundError:
+        pass
 
 
 def pending(item):

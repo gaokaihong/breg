@@ -335,13 +335,13 @@ SENT, WAITING, REFUSED = "sent", "waiting", "refused"
 Outcome = namedtuple("Outcome", "state why")  # why: what kept it from going out, in words for the owner
 
 
-def publish(files, message, allowed=None):
+def publish(files, message, allowed=None, if_dropped=None):
     """Hand files ({path in the mailbox: content}) to the peer.
 
     SENT means the server has them, REFUSED that the owner has taken back what `allowed` stands for. If it doesn't work
-    out right now they're WAITING, and the daemon keeps trying.
+    out right now they're WAITING, and the daemon keeps trying. `if_dropped` is a note for outbox.dropped().
     """
-    return _hand_over(outbox.put(files, message, allowed), files)
+    return _hand_over(outbox.put(files, message, allowed, if_dropped=if_dropped), files)
 
 
 def add_milestone(text):
@@ -649,11 +649,11 @@ def read_message(path):
     return None if _leads_astray(path) else read_text(path)
 
 
-def read_as_written(path, limit):
+def read_as_written(path, limit, box=None):
     """A file in the mailbox with nothing taken out, for a reader that takes the record off first. None if it's
-    missing, a link leads there, or it has more than `limit` bytes."""
+    missing, a link leads there, or it has more than `limit` bytes. Whoever reads many passes the mailbox's folder."""
     try:
-        if _leads_astray(path) or os.path.getsize(path) > limit:
+        if _leads_astray(path, box) or os.path.getsize(path) > limit:
             return None
         with open(path, encoding="utf-8", errors="ignore") as file:
             return file.read()

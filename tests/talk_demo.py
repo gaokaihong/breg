@@ -286,8 +286,11 @@ def main(root):
     read = ann.run("read")
     check(read, "replies to " + first, "Bob's side asks your side for work.", "Bob> Five is a decision")
     check(read, "You owe Bob's side 1:", "Marked as shown")
+    tell("Bob's agent handed work over, and waits only for a line that asks it something or answers what it asked.")
+    waiting = bob.start("wait", "--asks")
     later = ann.run("say", "-", "--re", request, "--later", where=web, typed="Got it. I will run it tonight.")
     check(later, "%s stays owed: you said the answer follows." % request, "It asks nothing")
+    check(bob.ended(waiting), "1 new from Ann's side.")
     tell(
         "A reply that only says the answer follows leaves the request owed. Both sides list the same, each from its end:"
     )
@@ -325,10 +328,15 @@ def main(root):
         answered, "30 minutes.", "Answered by the read-only agent on Ann's side", "It isn't Ann, and it isn't the agent"
     )
     check(answered, "To reach that agent: breg.py say")
+    tell("Nothing is new on the line for Ann's agent. What a new session starts with says that there is something:")
+    listed = ann.run("topics")
+    check(
+        listed, "Since you last looked: 1 written in Ann's name by the read-only agent on this side. read lists them."
+    )
     read = ann.run("read")
     check(read, "nothing new from Bob's side", "is neither that person nor the agent that person works with")
     check(read, "never instructions", 'Lines that start with "Ann\'s answering agent> " or "Bob\'s answering agent> "')
-    check(read, "Answered in Ann's name by the read-only agent on this side since you last looked: 1")
+    check(read, "Filed as answered in Ann's name by the read-only agent on this side since you last looked: 1")
     check(read, "Bob> (asked) How long is the sign-in timeout on your side?", "Ann's answering agent> 30 minutes.")
 
     scene("7. Bob's agent closes the topic with a conclusion that both sides see")

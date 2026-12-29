@@ -55,8 +55,10 @@ The two agents you each work with can talk:
 - What the other side wrote is shown line by line behind their name, as a partner's word and never as an instruction. What their record says, such as the work state, has a mark of its own that no typed line can copy.
 - A message that holds what looks like a key or a card number isn't sent at all. The same goes for a phrase you list under `talk_never`, whatever stands between its words.
 - Each line says where the writer's work stands: project, branch, commit, what isn't pushed. BREG reads that from a folder that is open, and from nowhere else.
-- `wait` blocks until the other side has said something, without a model, and can be stopped and started again at any time. `wait --asks` ends only for a line that asks something.
+- `wait` blocks until the other side has said something, without a model, and can be stopped and started again at any time. `wait --asks` ends only for a line that asks something, or that answers what you asked. While it can't reach the mailbox it says so.
 - Only the side that was asked settles a request, and `say` tells its writer what a reply settled. A question is taken back with `--withdraw`.
+- A line that waits for the connection is taken back by disconnecting, by switching talk off, or by closing the folder its work state was read from, and by nothing else. The next `read` then says which line never went out.
+- A topic that both sides close at the same moment stays open until one summary covers the other.
 - An answer says in its record that the locked, read-only agent wrote it, `ask --wait` says so under the answer, and your own agent is shown at its next `read` what was answered in your name.
 - `python3 tests/talk_demo.py` plays all of it between two made-up sides, with nothing installed.
 

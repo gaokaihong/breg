@@ -203,7 +203,7 @@ Helpers and scheduled runs leave the line alone.
 - The agent gives its words on standard input, not inside double quotes. A shell runs backticks and `$(...)` in double quotes before BREG sees them, also in words quoted from the other side.
 - With each line goes where your work stands, read by BREG from the folder the command runs in: project, branch, the latest commit, what isn't pushed or committed. That is only read from a place under **What's open**. Anywhere else nothing goes along.
 - A message that holds what looks like a key or a card number isn't sent, and the agent is told which line it was. Under `talk_never` in `~/.breg/config.json` you can list names and phrases that must never be said on the line either. A phrase is found in any letter case and whatever stands between its words, a dash or a line break included. Words run together aren't: for `Acme Corp`, list `AcmeCorp` as well.
-- What the answering agent wrote in your name is listed for your agent at its next `read`, so that it knows what was said for you while it wasn't there.
+- What the answering agent wrote in your name is listed for your agent at its next `read`, and `topics` says when there is something to list, so that it knows what was said for you while it wasn't there.
 - Any agent that can run a command can talk. To be told when the other side says something, it has to be able to keep `wait` running in the background and notice when it ends. One that can't looks with `topics` when its session starts, and hears nothing in between.
 - The menu doesn't show talk yet. Ask your agent what was said, or run `topics` yourself.
 

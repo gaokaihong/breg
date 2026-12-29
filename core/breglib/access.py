@@ -209,6 +209,16 @@ def permission(config, *switches, sharing=None):
     return Permission(switches, opened)
 
 
+def permission_to_say(config, *switches, folder=None):
+    """For what the owner's own agent says, where no answering agent has read anything: these switches and, if something
+    was read from a folder, that folder. What else is open or muted has no part in what was said, so closing or muting
+    something else takes nothing back."""
+    opened = {"read": [], "deny": [], "history": [], "history_off": [], "unlocked": []}
+    if folder:
+        opened.update(read=[real(folder)], deny=reach(config)["deny"])
+    return Permission(switches, opened)
+
+
 def _is_on(config, switch):
     for key in switch.split("."):
         config = config[key]
@@ -239,7 +249,7 @@ def _still_covers(now, before):
     old_history = {"read": before["history"], "deny": before.get("history_off", [])}
     if any(allows(before, path) and allows(old_history, path) for path in now["history_off"]):
         return False
-    if set(now["muted"]) - set(before["muted"]):
+    if "muted" in before and set(now["muted"]) - set(before["muted"]):  # permission_to_say() names no conversation
         return False
     return all(set(before[key]) <= set(now[key]) for key in ("history", "unlocked"))
 
